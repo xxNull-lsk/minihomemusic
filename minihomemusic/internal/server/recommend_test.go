@@ -1,0 +1,438 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"minihomemusic/internal/config"
+	"minihomemusic/internal/model"
+)
+
+type recommendOnlineFake struct {
+	t         *testing.T
+	mu        sync.Mutex
+	results   map[string][]model.Track
+	downloads []fakeDownloadCall
+}
+
+func (f *recommendOnlineFake) Search(_ context.Context, query string, limit int) ([]model.Track, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, tracks := range f.results {
+		if strings.Contains(query, key) {
+			out := append([]model.Track(nil), tracks...)
+			if limit > 0 && len(out) > limit {
+				out = out[:limit]
+			}
+			return out, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *recommendOnlineFake) Resolve(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (f *recommendOnlineFake) Stream(w http.ResponseWriter, _ *http.Request, _, _ string) {
+	http.Error(w, "not implemented", http.StatusNotImplemented)
+}
+
+func (f *recommendOnlineFake) DownloadTrack(_ context.Context, source, id, destDir, baseName string) (string, error) {
+	f.mu.Lock()
+	f.downloads = append(f.downloads, fakeDownloadCall{Source: source, ID: id, DestDir: destDir, BaseName: baseName})
+	f.mu.Unlock()
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return "", err
+	}
+	target := filepath.Join(destDir, baseName+".wav")
+	writeWAV(f.t, target, 8000, 800)
+	return target, nil
+}
+
+func (f *recommendOnlineFake) downloadCalls() []fakeDownloadCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakeDownloadCall(nil), f.downloads...)
+}
+
+func TestParseAISongSuggestions(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		max     int
+		want    int
+		title   string
+		artist  string
+		wantErr bool
+	}{
+		{
+			name:    "object songs with fenced prose",
+			content: "好的：\n```json\n{\"songs\":[{\"title\":\"晴天\",\"artist\":\"周杰伦\",\"reason\":\"热门\"},{\"title\":\"七里香\",\"artist\":\"周杰伦\"}]}\n```",
+			max:     8,
+			want:    2,
+			title:   "晴天",
+			artist:  "周杰伦",
+		},
+		{
+			name:    "plain array strings and limit",
+			content: `["晴天 - 周杰伦", "七里香 - 周杰伦", "稻香 - 周杰伦"]`,
+			max:     2,
+			want:    2,
+			title:   "晴天",
+			artist:  "周杰伦",
+		},
+		{
+			name:    "dedupe and messy title",
+			content: `{"recommendations":[{"name":"《晴天》","singer":"周杰伦"},{"title":"晴天","artist":"周杰伦"},{"title":"","artist":"x"}]}`,
+			max:     5,
+			want:    1,
+			title:   "晴天",
+			artist:  "周杰伦",
+		},
+		{name: "empty songs", content: `{"songs":[]}`, wantErr: true},
+		{name: "not json", content: `没有推荐`, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseAISongSuggestions(tc.content, tc.max)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got %+v", got)
+				}
+				return
+			}
+			if err != nil || len(got) != tc.want {
+				t.Fatalf("parseAISongSuggestions = %+v, %v; want %d", got, err, tc.want)
+			}
+			if got[0].Title != tc.title || got[0].Artist != tc.artist {
+				t.Fatalf("first suggestion = %+v", got[0])
+			}
+		})
+	}
+}
+
+func TestRefreshSmartRecommendationsWithAI(t *testing.T) {
+	var llmCalls int
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		llmCalls++
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatalf("llm request: %v", err)
+		}
+		if req.Model != "recommend-model" || len(req.Messages) != 2 ||
+			!strings.Contains(req.Messages[1].Content, "周杰伦") ||
+			!strings.Contains(req.Messages[1].Content, "轻音乐") ||
+			!strings.Contains(req.Messages[1].Content, "2 首") {
+			t.Errorf("llm request = %+v", req)
+		}
+		content := `{"songs":[{"title":"晴天","artist":"周杰伦","reason":"热门"},{"title":"七里香","artist":"周杰伦","reason":"经典"}]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer llm.Close()
+
+	fake := &recommendOnlineFake{
+		t: t,
+		results: map[string][]model.Track{
+			"晴天":  {onlineCandidate("1", "晴天", "周杰伦")},
+			"七里香": {onlineCandidate("2", "七里香", "周杰伦")},
+		},
+	}
+	env := newTestEnv(t)
+	env.srv.setOnline(fake)
+	if _, err := env.store.Update(func(c *config.Config) error {
+		c.AISelectEnabled = false
+		c.AIRecommendEnabled = true
+		c.AIAPIURL = llm.URL + "/v1"
+		c.AIModel = "recommend-model"
+		c.AIRecommendThemes = []config.AIRecommendTheme{{
+			ID:           "theme-hot",
+			Name:         "热门歌曲",
+			Keywords:     "周杰伦, 轻音乐",
+			Directory:    "智能推荐",
+			ScheduleTime: "08:00",
+			VoiceCommand: "刷新热门歌曲",
+			Count:        2,
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := env.srv.refreshSmartRecommendations(context.Background(), "test")
+	if err != nil {
+		t.Fatalf("refreshSmartRecommendations: %v", err)
+	}
+	if result.Directory != "智能推荐" || result.Total != 2 || result.Added != 2 || result.Skipped != 0 || result.Failed != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if !strings.Contains(result.Message, "新增 2 首") {
+		t.Fatalf("message = %q", result.Message)
+	}
+	for _, name := range []string{"晴天-周杰伦.wav", "七里香-周杰伦.wav"} {
+		if _, err := os.Stat(filepath.Join(env.musicDir, "智能推荐", name)); err != nil {
+			t.Fatalf("expected recommendation file %s: %v", name, err)
+		}
+	}
+	playlists := env.srv.getLibrary().Playlists()
+	found := false
+	for _, playlist := range playlists {
+		if playlist.Name == "智能推荐" && playlist.Kind == "folder" && playlist.Count == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("智能推荐 playlist missing: %+v", playlists)
+	}
+	if len(fake.downloadCalls()) != 2 {
+		t.Fatalf("downloads = %+v", fake.downloadCalls())
+	}
+
+	// Second refresh through the HTTP API reuses cached files, so nothing is downloaded again.
+	resp := env.request(http.MethodPost, "/api/recommend/refresh", nil)
+	env.expectStatus(resp, http.StatusOK)
+	apiResult := decodeBody[SmartRecommendResult](t, resp)
+	if apiResult.Added != 0 || apiResult.Skipped != 2 || apiResult.Failed != 0 {
+		t.Fatalf("second refresh result = %+v", apiResult)
+	}
+	if len(fake.downloadCalls()) != 2 {
+		t.Fatalf("cached songs downloaded again: %+v", fake.downloadCalls())
+	}
+	if llmCalls != 2 {
+		t.Fatalf("llm calls = %d, want 2", llmCalls)
+	}
+}
+
+func TestRefreshSmartRecommendationsPartialFailureAndNoAI(t *testing.T) {
+	t.Run("AI not configured", func(t *testing.T) {
+		env := newTestEnv(t)
+		if _, err := env.srv.refreshSmartRecommendations(context.Background(), "test"); err == nil ||
+			!strings.Contains(err.Error(), "请先在系统设置中配置 AI") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("partial failure reports message", func(t *testing.T) {
+		llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			content := `{"songs":[{"title":"能找到","artist":"歌手"},{"title":"找不到","artist":"歌手"}]}`
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": content}}},
+			})
+		}))
+		defer llm.Close()
+		fake := &recommendOnlineFake{t: t, results: map[string][]model.Track{
+			"能找到": {onlineCandidate("1", "能找到", "歌手")},
+		}}
+		env := newTestEnv(t)
+		env.srv.setOnline(fake)
+		if _, err := env.store.Update(func(c *config.Config) error {
+			c.AIAPIURL = llm.URL + "/v1"
+			c.AIModel = "m"
+			c.AIRecommendThemes = []config.AIRecommendTheme{{
+				ID:           "hot",
+				Name:         "热门歌曲",
+				Directory:    "智能推荐",
+				ScheduleTime: "08:00",
+				VoiceCommand: "刷新热门歌曲",
+				Count:        2,
+			}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		result, err := env.srv.refreshSmartRecommendations(context.Background(), "test")
+		if err != nil {
+			t.Fatalf("partial failure should not error: %v", err)
+		}
+		if result.Added != 1 || result.Failed != 1 || !strings.Contains(result.Message, "失败 1 首") {
+			t.Fatalf("result = %+v", result)
+		}
+	})
+}
+
+func TestVoiceRefreshSmartRecommendation(t *testing.T) {
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		content := `{"songs":[{"title":"晴天","artist":"周杰伦","reason":"热门"}]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer llm.Close()
+	fake := &recommendOnlineFake{t: t, results: map[string][]model.Track{
+		"晴天": {onlineCandidate("1", "晴天", "周杰伦")},
+	}}
+	env := newTestEnv(t)
+	env.srv.setOnline(fake)
+	if _, err := env.store.Update(func(c *config.Config) error {
+		c.AIAPIURL = llm.URL + "/v1"
+		c.AIModel = "m"
+		c.AIRecommendThemes = []config.AIRecommendTheme{{
+			ID:           "hot",
+			Name:         "热门歌曲",
+			Directory:    "智能推荐",
+			ScheduleTime: "08:00",
+			VoiceCommand: "刷新热门歌曲",
+			Count:        1,
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	intent, result, err := env.srv.handleVoiceQuery(
+		context.Background(),
+		model.Device{DID: "did-1", DeviceID: "dev-1"},
+		"小爱同学，刷新智能推荐歌单",
+		env.store.Get(),
+	)
+	if err != nil {
+		t.Fatalf("handleVoiceQuery: %v", err)
+	}
+	if intent != "refresh_recommend" || !strings.Contains(result, "智能推荐已刷新") || !strings.Contains(result, "新增 1 首") {
+		t.Fatalf("intent/result = %q / %q", intent, result)
+	}
+	if _, err := os.Stat(filepath.Join(env.musicDir, "智能推荐", "晴天-周杰伦.wav")); err != nil {
+		t.Fatalf("voice recommendation file missing: %v", err)
+	}
+}
+
+func TestMultipleRecommendThemesAndVoiceCommands(t *testing.T) {
+	var mu sync.Mutex
+	var prompts []string
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.Unmarshal(body, &req)
+		prompt := ""
+		if len(req.Messages) > 1 {
+			prompt = req.Messages[1].Content
+		}
+		mu.Lock()
+		prompts = append(prompts, prompt)
+		mu.Unlock()
+		var content string
+		switch {
+		case strings.Contains(prompt, "轻音乐"):
+			content = `{"songs":[{"title":"月光","artist":"久石让","reason":"放松"}]}`
+		case strings.Contains(prompt, "钢琴曲"):
+			content = `{"songs":[{"title":"致爱丽丝","artist":"贝多芬","reason":"经典"}]}`
+		default:
+			content = `{"songs":[{"title":"晴天","artist":"周杰伦","reason":"热门"}]}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer llm.Close()
+	fake := &recommendOnlineFake{t: t, results: map[string][]model.Track{
+		"月光":   {onlineCandidate("1", "月光", "久石让")},
+		"致爱丽丝": {onlineCandidate("2", "致爱丽丝", "贝多芬")},
+	}}
+	env := newTestEnv(t)
+	env.srv.setOnline(fake)
+	if _, err := env.store.Update(func(c *config.Config) error {
+		c.AIAPIURL = llm.URL + "/v1"
+		c.AIModel = "m"
+		c.AIRecommendThemes = []config.AIRecommendTheme{
+			{ID: "light", Name: "轻音乐", Keywords: "钢琴, 放松", Directory: "智能推荐/轻音乐", ScheduleTime: "08:00", VoiceCommand: "刷新轻音乐", Count: 1},
+			{ID: "piano", Name: "钢琴曲", Keywords: "古典, 贝多芬", Directory: "智能推荐/钢琴曲", ScheduleTime: "20:30", VoiceCommand: "刷新钢琴曲", Count: 1},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Refresh one theme by ID.
+	lightResult, err := env.srv.refreshSmartRecommendationTheme(context.Background(), "light", "test")
+	if err != nil {
+		t.Fatalf("refresh light: %v", err)
+	}
+	if lightResult.ThemeID != "light" || lightResult.ThemeName != "轻音乐" || lightResult.Directory != "智能推荐/轻音乐" || lightResult.Added != 1 {
+		t.Fatalf("light result = %+v", lightResult)
+	}
+	if _, err := os.Stat(filepath.Join(env.musicDir, "智能推荐", "轻音乐", "月光-久石让.wav")); err != nil {
+		t.Fatalf("light file missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.musicDir, "智能推荐", "钢琴曲")); !os.IsNotExist(err) {
+		t.Fatalf("piano directory should not exist yet: %v", err)
+	}
+
+	// Custom theme voice command with wake word and punctuation triggers only that theme.
+	intent, result, err := env.srv.handleVoiceQuery(
+		context.Background(),
+		model.Device{DID: "did-1", DeviceID: "dev-1"},
+		"小爱同学，刷新钢琴曲。",
+		env.store.Get(),
+	)
+	if err != nil {
+		t.Fatalf("voice refresh piano: %v", err)
+	}
+	if intent != "refresh_recommend" || !strings.Contains(result, "新增 1 首") {
+		t.Fatalf("piano voice intent/result = %q / %q", intent, result)
+	}
+	if _, err := os.Stat(filepath.Join(env.musicDir, "智能推荐", "钢琴曲", "致爱丽丝-贝多芬.wav")); err != nil {
+		t.Fatalf("piano file missing: %v", err)
+	}
+
+	// Generic voice command refreshes all themes and reuses cached files.
+	_, result, err = env.srv.handleVoiceQuery(
+		context.Background(),
+		model.Device{DID: "did-1", DeviceID: "dev-1"},
+		"刷新智能推荐歌单",
+		env.store.Get(),
+	)
+	if err != nil {
+		t.Fatalf("voice refresh all: %v", err)
+	}
+	if !strings.Contains(result, "轻音乐") || !strings.Contains(result, "钢琴曲") || !strings.Contains(result, "已缓存 1 首") {
+		t.Fatalf("all refresh result = %q", result)
+	}
+	if len(fake.downloadCalls()) != 2 {
+		t.Fatalf("unexpected extra downloads: %+v", fake.downloadCalls())
+	}
+
+	// Per-theme HTTP refresh returns the single theme result.
+	apiResp := env.request(http.MethodPost, "/api/recommend/refresh", map[string]any{"theme_id": "light"})
+	env.expectStatus(apiResp, http.StatusOK)
+	apiResult := decodeBody[SmartRecommendResult](t, apiResp)
+	if apiResult.ThemeID != "light" || apiResult.Skipped != 1 || apiResult.Added != 0 {
+		t.Fatalf("per-theme API result = %+v", apiResult)
+	}
+
+	// AI prompt included the theme name, keywords and per-theme count.
+	mu.Lock()
+	allPrompts := append([]string(nil), prompts...)
+	mu.Unlock()
+	foundKeyword := false
+	for _, prompt := range allPrompts {
+		if strings.Contains(prompt, "轻音乐") && strings.Contains(prompt, "钢琴, 放松") && strings.Contains(prompt, "1 首") {
+			foundKeyword = true
+		}
+	}
+	if !foundKeyword {
+		t.Fatalf("prompts did not contain theme settings: %+v", allPrompts)
+	}
+	if strings.Contains(strings.Join(allPrompts, "\n"), "20:30") {
+		t.Fatalf("schedule time unexpectedly sent to model")
+	}
+	_ = result
+}

@@ -1,0 +1,1254 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"minihomemusic/internal/config"
+	"minihomemusic/internal/library"
+	"minihomemusic/internal/model"
+	"minihomemusic/internal/online"
+	"minihomemusic/internal/player"
+	"minihomemusic/internal/xiaomi"
+)
+
+type settingsDTO struct {
+	Account           string                    `json:"account"`
+	PasswordSet       bool                      `json:"password_set"`
+	CookieSet         bool                      `json:"cookie_set"`
+	Hostname          string                    `json:"hostname"`
+	Port              int                       `json:"port"`
+	MusicPath         string                    `json:"music_path"`
+	DeviceDID         string                    `json:"device_did"`
+	Proxy             string                    `json:"proxy"`
+	ExcludeDirs       []string                  `json:"exclude_dirs"`
+	OnlineSource      string                    `json:"online_source"`
+	PluginListURL     string                    `json:"plugin_list_url"`
+	VoiceEnabled      bool                      `json:"voice_enabled"`
+	FadeEnabled       bool                      `json:"fade_enabled"`
+	PlaylistStartMode string                    `json:"playlist_start_mode"`
+	PlaylistPlayMode  string                    `json:"playlist_play_mode"`
+	AISelectEnabled   bool                      `json:"ai_select_enabled"`
+	AIAPIURL          string                    `json:"ai_api_url"`
+	AIAPIKeySet       bool                      `json:"ai_api_key_set"`
+	AIModel           string                    `json:"ai_model"`
+	AIRecommendThemes []config.AIRecommendTheme `json:"ai_recommend_themes"`
+}
+
+type systemInfoDTO struct {
+	Version       string    `json:"version"`
+	Port          int       `json:"port"`
+	Bind          string    `json:"bind"`
+	ConfigPath    string    `json:"config_path"`
+	MusicPath     string    `json:"music_path"`
+	LANURLs       []string  `json:"lan_urls"`
+	StartedAt     time.Time `json:"started_at"`
+	UptimeSeconds int64     `json:"uptime_seconds"`
+}
+
+type libraryEvent struct {
+	Status    library.Status   `json:"status"`
+	Playlists []model.Playlist `json:"playlists"`
+}
+
+type devicesPayload struct {
+	Devices     []model.Device `json:"devices"`
+	SelectedDID string         `json:"selected_did"`
+	Error       string         `json:"error,omitempty"`
+}
+
+type settingsEnvelope struct {
+	Settings settingsDTO   `json:"settings"`
+	System   systemInfoDTO `json:"system"`
+	Bound    bool          `json:"bound"`
+}
+
+func settingsFromConfig(c config.Config) settingsDTO {
+	excludes := []string(c.ExcludeDirs)
+	if excludes == nil {
+		excludes = []string{}
+	}
+	return settingsDTO{
+		Account:           c.Account,
+		PasswordSet:       c.Password != "",
+		CookieSet:         c.Cookie != "",
+		Hostname:          c.Hostname,
+		Port:              c.Port,
+		MusicPath:         c.MusicPath,
+		DeviceDID:         c.DeviceDID,
+		Proxy:             c.Proxy,
+		ExcludeDirs:       excludes,
+		OnlineSource:      c.OnlineSource,
+		PluginListURL:     c.PluginListURL,
+		VoiceEnabled:      c.VoiceEnabled,
+		FadeEnabled:       c.FadeEnabled,
+		PlaylistStartMode: c.PlaylistStartMode,
+		PlaylistPlayMode:  c.PlaylistPlayMode,
+		AISelectEnabled:   c.AISelectEnabled,
+		AIAPIURL:          c.AIAPIURL,
+		AIAPIKeySet:       c.AIAPIKey != "",
+		AIModel:           c.AIModel,
+		AIRecommendThemes: append([]config.AIRecommendTheme(nil), c.AIRecommendThemes...),
+	}
+}
+
+func (s *Server) systemInfo() systemInfoDTO {
+	c := s.cfg.Get()
+	return systemInfoDTO{
+		Version:       s.version,
+		Port:          c.Port,
+		Bind:          c.Bind,
+		ConfigPath:    s.cfg.Path(),
+		MusicPath:     s.cfg.MusicDir(),
+		LANURLs:       lanURLs(c.Port),
+		StartedAt:     s.started,
+		UptimeSeconds: int64(time.Since(s.started).Seconds()),
+	}
+}
+
+func (s *Server) setDeviceError(message string) {
+	s.deviceErrMu.Lock()
+	s.deviceError = message
+	s.deviceErrMu.Unlock()
+}
+
+func (s *Server) getDeviceError() string {
+	s.deviceErrMu.RLock()
+	defer s.deviceErrMu.RUnlock()
+	return s.deviceError
+}
+
+func (s *Server) devicesPayload() devicesPayload {
+	devices := s.xiaomi.Devices()
+	if devices == nil {
+		devices = []model.Device{}
+	}
+	return devicesPayload{
+		Devices:     devices,
+		SelectedDID: s.cfg.Get().DeviceDID,
+		Error:       s.getDeviceError(),
+	}
+}
+
+func (s *Server) refreshDevices(ctx context.Context) (devicesPayload, error) {
+	s.deviceMu.Lock()
+	defer s.deviceMu.Unlock()
+	devices, err := s.xiaomi.RefreshDevices(ctx)
+	if err != nil {
+		s.setDeviceError(err.Error())
+		payload := s.devicesPayload()
+		s.broker.Publish("devices", payload)
+		return payload, err
+	}
+	s.setDeviceError("")
+	selected := s.cfg.Get().DeviceDID
+	found := false
+	for _, device := range devices {
+		if device.DID == selected {
+			found = true
+			break
+		}
+	}
+	if len(devices) > 0 && !found {
+		selected = devices[0].DID
+		_, _ = s.cfg.Update(func(c *config.Config) error {
+			c.DeviceDID = selected
+			return nil
+		})
+	}
+	s.player.SetDefaultDevice(selected)
+	payload := devicesPayload{Devices: devices, SelectedDID: selected}
+	s.broker.Publish("devices", payload)
+	return payload, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("请求体包含多余内容")
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":         "ok",
+		"version":        s.version,
+		"uptime_seconds": int64(time.Since(s.started).Seconds()),
+	})
+}
+
+func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
+	c := s.cfg.Get()
+	lib := s.getLibrary()
+	favorites := lib.Favorites()
+	if favorites == nil {
+		favorites = []model.Track{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":      s.version,
+		"bound":        s.xiaomi.Configured(),
+		"settings":     settingsFromConfig(c),
+		"system":       s.systemInfo(),
+		"devices":      s.devicesPayload(),
+		"library":      libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()},
+		"favorites":    favorites,
+		"player":       s.player.State(),
+		"capabilities": map[string]any{"online_sources": []string{online.SourceNetease}, "musicfree_plugins": true},
+	})
+}
+
+func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.systemInfo())
+}
+
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	source := s.logSource
+	s.mu.RUnlock()
+	text := "日志缓冲尚未启用\n"
+	if source != nil {
+		if value := source(); strings.TrimSpace(value) != "" {
+			text = value
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if r.URL.Query().Get("download") != "" {
+		w.Header().Set("Content-Disposition", `attachment; filename="minihomemusic.log"`)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, text)
+}
+
+func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, settingsEnvelope{
+		Settings: settingsFromConfig(s.cfg.Get()),
+		System:   s.systemInfo(),
+		Bound:    s.xiaomi.Configured(),
+	})
+}
+
+func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
+	var patch struct {
+		Account           *string                    `json:"account"`
+		Password          *string                    `json:"password"`
+		Cookie            *string                    `json:"cookie"`
+		Hostname          *string                    `json:"hostname"`
+		MusicPath         *string                    `json:"music_path"`
+		DeviceDID         *string                    `json:"device_did"`
+		Proxy             *string                    `json:"proxy"`
+		ExcludeDirs       *[]string                  `json:"exclude_dirs"`
+		PluginListURL     *string                    `json:"plugin_list_url"`
+		MigrateMusicFiles *bool                      `json:"migrate_music_files"`
+		VoiceEnabled      *bool                      `json:"voice_enabled"`
+		FadeEnabled       *bool                      `json:"fade_enabled"`
+		PlaylistStartMode *string                    `json:"playlist_start_mode"`
+		PlaylistPlayMode  *string                    `json:"playlist_play_mode"`
+		AISelectEnabled   *bool                      `json:"ai_select_enabled"`
+		AIAPIURL          *string                    `json:"ai_api_url"`
+		AIAPIKey          *string                    `json:"ai_api_key"`
+		AIModel           *string                    `json:"ai_model"`
+		AIRecommendThemes *[]config.AIRecommendTheme `json:"ai_recommend_themes"`
+	}
+	if err := decodeJSON(r, &patch); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	before := s.cfg.Get()
+	var migrationOldDir, migrationNewDir string
+	if patch.MusicPath != nil {
+		value := strings.TrimSpace(*patch.MusicPath)
+		if value == "" {
+			writeError(w, http.StatusBadRequest, "音乐目录不能为空")
+			return
+		}
+		newAbs, absErr := filepath.Abs(value)
+		if absErr != nil {
+			writeError(w, http.StatusBadRequest, "解析音乐目录失败: "+absErr.Error())
+			return
+		}
+		if !sameMusicDirectory(before.MusicPath, value) {
+			if err := validateMusicDirectoryTarget(value); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if patch.MigrateMusicFiles != nil && *patch.MigrateMusicFiles {
+				oldAbs, oldErr := filepath.Abs(before.MusicPath)
+				if oldErr != nil {
+					writeError(w, http.StatusBadRequest, "解析原音乐目录失败: "+oldErr.Error())
+					return
+				}
+				if err := validateMusicMigrationPaths(oldAbs, newAbs); err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				migrationOldDir, migrationNewDir = oldAbs, newAbs
+			}
+		}
+	}
+	if patch.Proxy != nil {
+		if _, err := online.New(strings.TrimSpace(*patch.Proxy)); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	updated, err := s.cfg.Update(func(c *config.Config) error {
+		if patch.Account != nil {
+			c.Account = strings.TrimSpace(*patch.Account)
+		}
+		if patch.Password != nil && *patch.Password != "" {
+			c.Password = *patch.Password
+		}
+		if patch.Cookie != nil && strings.TrimSpace(*patch.Cookie) != "" {
+			c.Cookie = strings.TrimSpace(*patch.Cookie)
+		}
+		if patch.Hostname != nil {
+			c.Hostname = strings.TrimSpace(*patch.Hostname)
+		}
+		if patch.MusicPath != nil {
+			value := strings.TrimSpace(*patch.MusicPath)
+			if value == "" {
+				return errors.New("音乐目录不能为空")
+			}
+			c.MusicPath = value
+		}
+		if patch.DeviceDID != nil {
+			c.DeviceDID = strings.TrimSpace(*patch.DeviceDID)
+		}
+		if patch.Proxy != nil {
+			c.Proxy = strings.TrimSpace(*patch.Proxy)
+		}
+		if patch.ExcludeDirs != nil {
+			c.ExcludeDirs = config.CSVList(*patch.ExcludeDirs)
+		}
+		if patch.PluginListURL != nil {
+			value := strings.TrimSpace(*patch.PluginListURL)
+			if value != "" && !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") {
+				return errors.New("插件列表地址需以 http:// 或 https:// 开头")
+			}
+			c.PluginListURL = value
+		}
+		if patch.VoiceEnabled != nil {
+			c.VoiceEnabled = *patch.VoiceEnabled
+		}
+		if patch.FadeEnabled != nil {
+			c.FadeEnabled = *patch.FadeEnabled
+		}
+		if patch.PlaylistStartMode != nil {
+			c.PlaylistStartMode = strings.TrimSpace(*patch.PlaylistStartMode)
+		}
+		if patch.PlaylistPlayMode != nil {
+			c.PlaylistPlayMode = strings.TrimSpace(*patch.PlaylistPlayMode)
+		}
+		if patch.AISelectEnabled != nil {
+			c.AISelectEnabled = *patch.AISelectEnabled
+		}
+		if patch.AIAPIURL != nil {
+			c.AIAPIURL = strings.TrimSpace(*patch.AIAPIURL)
+		}
+		if patch.AIAPIKey != nil {
+			if value := strings.TrimSpace(*patch.AIAPIKey); value != "" {
+				c.AIAPIKey = value
+			}
+		}
+		if patch.AIModel != nil {
+			c.AIModel = strings.TrimSpace(*patch.AIModel)
+		}
+		if patch.AIRecommendThemes != nil {
+			c.AIRecommendThemes = append([]config.AIRecommendTheme(nil), (*patch.AIRecommendThemes)...)
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if migrationOldDir != "" {
+		migration, migrateErr := migrateMusicDirectory(migrationOldDir, migrationNewDir)
+		if migrateErr != nil {
+			_ = s.applyConfigChange(before, updated)
+			writeError(w, http.StatusInternalServerError, "配置已保存，但迁移旧音乐目录文件失败: "+migrateErr.Error())
+			return
+		}
+		s.logger.Info("已迁移音乐目录文件",
+			"from", migrationOldDir,
+			"to", migrationNewDir,
+			"moved", migration.Moved,
+			"skipped", migration.Skipped,
+		)
+	}
+	if err := s.applyConfigChange(before, updated); err != nil {
+		writeError(w, http.StatusInternalServerError, "配置已保存，但应用部分设置失败: "+err.Error())
+		return
+	}
+	s.syncAIThemeFolders(before, updated)
+	writeJSON(w, http.StatusOK, settingsEnvelope{
+		Settings: settingsFromConfig(s.cfg.Get()),
+		System:   s.systemInfo(),
+		Bound:    s.xiaomi.Configured(),
+	})
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) applyConfigChange(before, after config.Config) error {
+	if before.MusicPath != after.MusicPath || !equalStrings(before.ExcludeDirs, after.ExcludeDirs) {
+		if err := os.MkdirAll(s.cfg.MusicDir(), 0o755); err != nil {
+			return fmt.Errorf("创建音乐目录失败: %w", err)
+		}
+		newLib := library.New(s.cfg.MusicDir(), filepath.Join(s.cfg.Dir(), "favorites.json"), after.ExcludeDirs)
+		newLib.SetOnChange(s.publishLibrary)
+		s.setLibrary(newLib)
+		s.startScan(newLib)
+	}
+	if before.Proxy != after.Proxy {
+		svc, err := online.New(after.Proxy)
+		if err != nil {
+			return err
+		}
+		s.setOnline(svc)
+		if s.plugins != nil {
+			if err := s.plugins.SetProxy(after.Proxy); err != nil {
+				return err
+			}
+		}
+	}
+	if before.Account != after.Account || before.Password != after.Password || before.Cookie != after.Cookie {
+		s.xiaomi.SetCredentials(after.Account, after.Password, after.Cookie)
+		s.setDeviceError("")
+		s.broker.Publish("devices", s.devicesPayload())
+	}
+	if before.Hostname != after.Hostname && after.Hostname != "" {
+		s.player.SetBaseURL(after.Hostname)
+	}
+	if before.DeviceDID != after.DeviceDID {
+		s.player.SetDefaultDevice(after.DeviceDID)
+	}
+	if before.FadeEnabled != after.FadeEnabled {
+		s.xiaomi.SetFadeEnabled(after.FadeEnabled)
+	}
+	return nil
+}
+
+func (s *Server) handleDevicesGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.devicesPayload())
+}
+
+func (s *Server) handleDevicesRefresh(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	payload, err := s.refreshDevices(ctx)
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, xiaomi.ErrNotConfigured) || errors.Is(err, xiaomi.ErrNeedVerify) {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) selectedDeviceDID() string {
+	if did := s.cfg.Get().DeviceDID; did != "" {
+		return did
+	}
+	if devices := s.xiaomi.Devices(); len(devices) > 0 {
+		return devices[0].DID
+	}
+	return ""
+}
+
+func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
+	did := strings.TrimSpace(r.URL.Query().Get("did"))
+	if did == "" {
+		did = s.selectedDeviceDID()
+	}
+	if did == "" {
+		writeError(w, http.StatusBadRequest, "请先选择或刷新小爱音箱")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	status, err := s.xiaomi.PlayerStatus(ctx, did)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"did": did, "status": status})
+}
+
+func (s *Server) handleQRStart(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	result, err := s.xiaomi.StartQRLogin(ctx)
+	if err != nil {
+		s.logger.Warn("生成米家登录二维码失败", "error", err.Error())
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.logger.Info("已生成米家登录二维码", "expires_in", result.ExpiresIn)
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleQRStatus(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	status, err := s.xiaomi.QRStatus(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handleDeviceTTS(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DID  string `json:"did"`
+		Text string `json:"text"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	did := strings.TrimSpace(body.DID)
+	if did == "" {
+		did = s.selectedDeviceDID()
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" {
+		text = "小爱同学，MiniHomeMusic 已经连接"
+	}
+	if len([]rune(text)) > 120 {
+		writeError(w, http.StatusBadRequest, "语音内容过长（最多 120 字）")
+		return
+	}
+	if did == "" {
+		writeError(w, http.StatusBadRequest, "请先选择或刷新小爱音箱")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := s.xiaomi.TTS(ctx, did, text); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleLibraryStatus(w http.ResponseWriter, r *http.Request) {
+	lib := s.getLibrary()
+	writeJSON(w, http.StatusOK, libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()})
+}
+
+func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
+	playlists := s.getLibrary().Playlists()
+	if playlists == nil {
+		playlists = []model.Playlist{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"playlists": playlists})
+}
+
+func (s *Server) handleLibraryTracks(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	playlistID := q.Get("id")
+	if playlistID == "" {
+		playlistID = q.Get("playlist")
+	}
+	if playlistID == "" {
+		playlistID = "all"
+	}
+	query := q.Get("q")
+	tracks, total := s.getLibrary().Tracks(playlistID, query)
+	if tracks == nil {
+		tracks = []model.Track{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"playlist": playlistID,
+		"query":    query,
+		"total":    total,
+		"tracks":   tracks,
+	})
+}
+
+func (s *Server) handleLibraryRefresh(w http.ResponseWriter, r *http.Request) {
+	lib := s.getLibrary()
+	if lib.Status().Scanning {
+		writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "status": lib.Status()})
+		return
+	}
+	s.startScan(lib)
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
+}
+
+func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	data, mime, err := s.getLibrary().Cover(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	lyrics, err := s.getLibrary().Lyrics(id)
+	if err != nil {
+		if errors.Is(err, library.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "歌曲不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lyrics": lyrics})
+}
+
+func (s *Server) handleFavoritesGet(w http.ResponseWriter, r *http.Request) {
+	favorites := s.getLibrary().Favorites()
+	if favorites == nil {
+		favorites = []model.Track{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"favorites": favorites})
+}
+
+func (s *Server) handleFavoriteToggle(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Track    model.Track `json:"track"`
+		Favorite bool        `json:"favorite"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	track, err := s.sanitizeTrack(body.Track)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	favorites, err := s.getLibrary().SetFavorite(track, body.Favorite)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if favorites == nil {
+		favorites = []model.Track{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"favorites": favorites})
+}
+
+func (s *Server) sanitizeTrack(track model.Track) (model.Track, error) {
+	switch track.Type {
+	case "local":
+		canonical, ok := s.getLibrary().Track(track.ID)
+		if !ok {
+			return model.Track{}, errors.New("本地歌曲不存在或已移出曲库")
+		}
+		return canonical, nil
+	case "online":
+		if pluginID, itemID := pluginTrackRef(track); pluginID != "" {
+			return s.sanitizePluginTrack(track, pluginID, itemID)
+		}
+		source := strings.ToLower(strings.TrimSpace(track.Source))
+		if source == "" {
+			source = online.SourceNetease
+		}
+		if source != online.SourceNetease {
+			return model.Track{}, errors.New("不支持的在线音源")
+		}
+		remoteID := strings.TrimSpace(track.RemoteID)
+		if remoteID == "" {
+			parts := strings.Split(track.ID, ":")
+			if len(parts) >= 3 {
+				remoteID = parts[2]
+			}
+		}
+		if remoteID == "" {
+			return model.Track{}, errors.New("缺少在线歌曲 ID")
+		}
+		for _, char := range remoteID {
+			if char < '0' || char > '9' {
+				return model.Track{}, errors.New("无效的在线歌曲 ID")
+			}
+		}
+		clean := track
+		clean.ID = "online:" + online.SourceNetease + ":" + remoteID
+		clean.Type = "online"
+		clean.Source = online.SourceNetease
+		clean.RemoteID = remoteID
+		clean.StreamURL = "/api/stream/online?source=" + online.SourceNetease + "&id=" + remoteID
+		clean.Title = strings.TrimSpace(clean.Title)
+		if clean.Title == "" {
+			clean.Title = "未知歌曲"
+		}
+		clean.Artist = strings.TrimSpace(clean.Artist)
+		clean.Album = strings.TrimSpace(clean.Album)
+		if clean.Duration < 0 || clean.Duration > 24*3600 {
+			clean.Duration = 0
+		}
+		if strings.HasPrefix(clean.Cover, "http://") {
+			clean.Cover = "https://" + strings.TrimPrefix(clean.Cover, "http://")
+		}
+		if !strings.HasPrefix(clean.Cover, "https://") {
+			clean.Cover = ""
+		}
+		clean.Path = ""
+		clean.PlaylistID = ""
+		clean.PlaylistName = ""
+		clean.Filename = ""
+		return clean, nil
+	default:
+		return model.Track{}, errors.New("未知歌曲类型")
+	}
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	query := strings.TrimSpace(q.Get("q"))
+	if query == "" {
+		query = strings.TrimSpace(q.Get("keyword"))
+	}
+	source := strings.TrimSpace(q.Get("source"))
+	if source == "" {
+		source = s.cfg.Get().OnlineSource
+	}
+	if source == "" {
+		source = online.SourceNetease
+	}
+	if source != online.SourceNetease && source != "all" && !strings.HasPrefix(source, "plugin:") {
+		if mgr := s.getPlugins(); mgr == nil {
+			writeError(w, http.StatusBadRequest, "不支持的在线音源: "+source)
+			return
+		} else if _, ok := mgr.Plugin(source); !ok {
+			writeError(w, http.StatusBadRequest, "不支持的在线音源: "+source)
+			return
+		}
+	}
+	limit := 20
+	if raw := q.Get("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	if query == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"query": "", "source": source, "total": 0, "results": []model.Track{}})
+		return
+	}
+	results, warnings, err := s.searchTracks(r.Context(), source, query, limit)
+	if err != nil {
+		status := http.StatusBadGateway
+		if strings.Contains(err.Error(), "不支持的在线音源") {
+			status = http.StatusBadRequest
+		} else if strings.Contains(err.Error(), "在线音乐服务不可用") {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	if results == nil {
+		results = []model.Track{}
+	}
+	payload := map[string]any{
+		"query":   query,
+		"source":  source,
+		"total":   len(results),
+		"results": results,
+	}
+	if len(warnings) > 0 {
+		payload["warnings"] = warnings
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func contentTypeForExt(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".mp3":
+		return "audio/mpeg"
+	case ".flac":
+		return "audio/flac"
+	case ".m4a", ".mp4", ".m4b":
+		return "audio/mp4"
+	case ".aac":
+		return "audio/aac"
+	case ".wav":
+		return "audio/wav"
+	case ".ogg", ".oga", ".opus":
+		return "audio/ogg"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func (s *Server) handleLocalStream(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	s.logger.Info("本地音频流请求", "id", id, "remote", r.RemoteAddr, "range", r.Header.Get("Range"))
+	filePath, ok := s.getLibrary().FilePath(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentTypeForExt(filepath.Ext(filePath)))
+	w.Header().Set("Cache-Control", "private, max-age=0")
+	http.ServeContent(w, r, filepath.Base(filePath), info.ModTime(), f)
+}
+
+func (s *Server) handleOnlineStream(w http.ResponseWriter, r *http.Request) {
+	source := r.URL.Query().Get("source")
+	if source == "" {
+		source = online.SourceNetease
+	}
+	id := r.URL.Query().Get("id")
+	s.logger.Info("在线音频流请求", "source", source, "id", id, "remote", r.RemoteAddr, "range", r.Header.Get("Range"))
+	svc := s.getOnline()
+	if svc == nil {
+		http.Error(w, "在线音乐服务不可用", http.StatusServiceUnavailable)
+		return
+	}
+	svc.Stream(w, r, source, id)
+}
+
+func (s *Server) handlePlayerGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.player.State())
+}
+
+func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Track     *model.Track  `json:"track"`
+		Queue     []model.Track `json:"queue"`
+		Index     *int          `json:"index"`
+		Target    string        `json:"target"`
+		DeviceDID string        `json:"device_did"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	if body.Track == nil && len(body.Queue) == 0 {
+		writeError(w, http.StatusBadRequest, "缺少要播放的歌曲")
+		return
+	}
+
+	var queue []model.Track
+	var selected model.Track
+	selectedIndex := 0
+	if len(body.Queue) > 0 {
+		indexMap := make(map[int]int, len(body.Queue))
+		invalidSelected := false
+		for i, item := range body.Queue {
+			clean, err := s.sanitizeTrack(item)
+			if err != nil {
+				if body.Index != nil && *body.Index == i {
+					invalidSelected = true
+				}
+				continue
+			}
+			indexMap[i] = len(queue)
+			queue = append(queue, clean)
+		}
+		if invalidSelected {
+			writeError(w, http.StatusBadRequest, "选中的歌曲无效")
+			return
+		}
+		if len(queue) == 0 {
+			writeError(w, http.StatusBadRequest, "播放队列中没有有效歌曲")
+			return
+		}
+		found := -1
+		if body.Index != nil {
+			if mapped, ok := indexMap[*body.Index]; ok {
+				found = mapped
+			}
+		}
+		if found < 0 && body.Track != nil {
+			clean, err := s.sanitizeTrack(*body.Track)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			for i := range queue {
+				if queue[i].ID == clean.ID {
+					found = i
+					break
+				}
+			}
+			if found < 0 {
+				// The requested track was supplied separately; prepend it.
+				queue = append([]model.Track{clean}, queue...)
+				found = 0
+			}
+		}
+		if found < 0 {
+			found = 0
+		}
+		selectedIndex = found
+		selected = queue[found]
+	} else {
+		clean, err := s.sanitizeTrack(*body.Track)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		queue = []model.Track{clean}
+		selected = clean
+		selectedIndex = 0
+	}
+
+	state := s.player.State()
+	target := body.Target
+	if target == "" {
+		target = state.Target
+	}
+	if target == "" {
+		target = player.TargetBrowser
+	}
+	if target != player.TargetBrowser && target != player.TargetSpeaker {
+		writeError(w, http.StatusBadRequest, "未知播放目标")
+		return
+	}
+	did := strings.TrimSpace(body.DeviceDID)
+	if did == "" {
+		did = state.DeviceDID
+	}
+	if did == "" {
+		did = s.selectedDeviceDID()
+	}
+	if target == player.TargetSpeaker && did == "" {
+		writeError(w, http.StatusBadRequest, "请先连接并选择小爱音箱")
+		return
+	}
+
+	if selected.Type == "online" {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		if selected.PluginID != "" || strings.HasPrefix(selected.Source, "plugin:") {
+			mgr := s.getPlugins()
+			if mgr == nil {
+				cancel()
+				writeError(w, http.StatusBadRequest, "插件系统不可用")
+				return
+			}
+			_, err := mgr.Resolve(ctx, selected, "standard")
+			cancel()
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		} else {
+			svc := s.getOnline()
+			if svc == nil {
+				cancel()
+				writeError(w, http.StatusServiceUnavailable, "在线音乐服务不可用")
+				return
+			}
+			_, err := svc.Resolve(ctx, selected.Source, selected.RemoteID)
+			cancel()
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+	}
+
+	result, err := s.player.Play(r.Context(), player.PlayRequest{
+		Track:     &selected,
+		Queue:     queue,
+		Index:     &selectedIndex,
+		Target:    target,
+		DeviceDID: did,
+		BaseURL:   s.requestBaseURL(r),
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handlePlayerPause(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state, err := s.player.Pause(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerResume(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state, err := s.player.Resume(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerStop(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state, err := s.player.Stop(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerNext(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Auto bool `json:"auto"`
+	}
+	if err := decodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state, err := s.player.Next(ctx, body.Auto)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerPrev(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state, err := s.player.Previous(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerMode(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	state, err := s.player.SetMode(body.Mode)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerVolume(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Volume int `json:"volume"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	state, err := s.player.SetVolume(ctx, body.Volume)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerTarget(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Target    string `json:"target"`
+		DeviceDID string `json:"device_did"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	did := strings.TrimSpace(body.DeviceDID)
+	if did == "" {
+		did = s.selectedDeviceDID()
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state, err := s.player.SetTarget(ctx, body.Target, did, s.requestBaseURL(r))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerSeek(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Position float64 `json:"position"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	state, err := s.player.Seek(body.Position)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handlePlayerSync(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Position float64 `json:"position"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	s.player.SyncPosition(body.Position)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Index int `json:"index"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state, err := s.player.RemoveFromQueue(ctx, body.Index)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleQueueClear(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	state := s.player.ClearQueue(ctx)
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache, no-transform")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	events, unsubscribe := s.broker.Subscribe()
+	defer unsubscribe()
+
+	sendInitial := func(name string, payload any) bool {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return true
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !sendInitial("player", s.player.State()) {
+		return
+	}
+	lib := s.getLibrary()
+	if lib != nil && !sendInitial("library", libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()}) {
+		return
+	}
+	if !sendInitial("devices", s.devicesPayload()) {
+		return
+	}
+
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Name, event.Data); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}

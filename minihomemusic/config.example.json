@@ -1,0 +1,38 @@
+{
+  "account": "",
+  "password": "",
+  "cookie": "",
+  "hostname": "http://192.168.1.10:8090",
+  "bind": "0.0.0.0",
+  "port": 8090,
+  "music_path": "./music",
+  "device_did": "",
+  "proxy": "",
+  "exclude_dirs": ["tmp", "cache", "@eaDir", ".git"],
+  "online_source": "netease",
+  "plugin_list_url": "https://raw.gitcode.com/maotoumao/MusicFreePlugins/raw/master/plugins.json",
+  "voice_enabled": true,
+  "fade_enabled": true,
+  "playlist_start_mode": "random",
+  "playlist_play_mode": "shuffle",
+  "ai_select_enabled": false,
+  "ai_api_url": "",
+  "ai_api_key": "",
+  "ai_model": "",
+  "ai_recommend_themes": [
+    {
+      "id": "theme-hot",
+      "name": "热门歌曲",
+      "keywords": "",
+      "directory": "热门歌曲",
+      "schedule_time": "08:00",
+      "schedule_mode": "daily",
+      "schedule_weekdays": [],
+      "schedule_interval_days": 2,
+      "schedule_start_date": "",
+      "voice_command": "刷新本地热门歌曲",
+      "count": 8,
+      "schedule_enabled": false
+    }
+  ]
+}

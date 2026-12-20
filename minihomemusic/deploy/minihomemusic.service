@@ -1,0 +1,15 @@
+[Unit]
+Description=MiniHomeMusic (小家音乐台) - local music library, online search and Xiaomi speaker control
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/minihomemusic
+ExecStart=/opt/minihomemusic/minihomemusic -config /opt/minihomemusic/conf/setting.json
+Restart=on-failure
+RestartSec=3
+Environment=TZ=Asia/Shanghai
+
+[Install]
+WantedBy=multi-user.target

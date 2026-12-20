@@ -1,0 +1,1073 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"minihomemusic/internal/config"
+	"minihomemusic/internal/model"
+	"minihomemusic/internal/player"
+	"minihomemusic/internal/plugins"
+)
+
+const voiceUsageHint = `支持：“播放本地歌曲 卡农”“播放歌曲 卡农”“播放音乐 卡农”“播放 卡农”“播放周杰伦的歌”“播放本地歌单 纯音乐”“播放歌单 纯音乐”“下一首”“上一首”“暂停”“继续”“停止/停/关闭”“刷新智能推荐歌单”“随机播放”“单曲循环”“全部循环”“顺序播放”“加入收藏”“取消收藏”`
+
+const (
+	// voiceAutoDownloadDir is the dedicated folder under the music directory
+	// for songs downloaded automatically when a voice request misses the local
+	// library.
+	voiceAutoDownloadDir      = "自动下载"
+	voiceAutoDownloadLimit    = 5
+	voiceAutoDownloadAttempts = 5
+)
+
+type voiceExactCommand struct {
+	intent string
+	arg    string
+}
+
+var voiceExactCommands = map[string]voiceExactCommand{
+	"下一首":      {intent: "next"},
+	"下一曲":      {intent: "next"},
+	"下一首歌":     {intent: "next"},
+	"切歌":       {intent: "next"},
+	"换一首":      {intent: "next"},
+	"上一首":      {intent: "prev"},
+	"上一曲":      {intent: "prev"},
+	"上一首歌":     {intent: "prev"},
+	"暂停":       {intent: "pause"},
+	"暂停播放":     {intent: "pause"},
+	"暂停音乐":     {intent: "pause"},
+	"继续":       {intent: "resume"},
+	"继续播放":     {intent: "resume"},
+	"恢复播放":     {intent: "resume"},
+	"停":        {intent: "stop"},
+	"停下":       {intent: "stop"},
+	"停一下":      {intent: "stop"},
+	"停播":       {intent: "stop"},
+	"停止":       {intent: "stop"},
+	"停止播放":     {intent: "stop"},
+	"停止播放歌曲":   {intent: "stop"},
+	"停止播放音乐":   {intent: "stop"},
+	"停止音乐":     {intent: "stop"},
+	"停止歌曲":     {intent: "stop"},
+	"关机":       {intent: "stop"},
+	"关闭":       {intent: "stop"},
+	"关闭播放":     {intent: "stop"},
+	"关闭音乐":     {intent: "stop"},
+	"关闭歌曲":     {intent: "stop"},
+	"关掉":       {intent: "stop"},
+	"关掉音乐":     {intent: "stop"},
+	"关掉播放":     {intent: "stop"},
+	"结束播放":     {intent: "stop"},
+	"别放了":      {intent: "stop"},
+	"不要放了":     {intent: "stop"},
+	"刷新智能推荐歌单": {intent: "refresh_recommend"},
+	"刷新智能推荐":   {intent: "refresh_recommend"},
+	"更新智能推荐歌单": {intent: "refresh_recommend"},
+	"刷新推荐歌单":   {intent: "refresh_recommend"},
+	"随机播放":     {intent: "mode", arg: "shuffle"},
+	"单曲循环":     {intent: "mode", arg: "repeat_one"},
+	"全部循环":     {intent: "mode", arg: "repeat_all"},
+	"列表循环":     {intent: "mode", arg: "repeat_all"},
+	"循环播放":     {intent: "mode", arg: "repeat_all"},
+	"顺序播放":     {intent: "mode", arg: "sequence"},
+	"加入收藏":     {intent: "favorite_add"},
+	"收藏歌曲":     {intent: "favorite_add"},
+	"收藏这首歌":    {intent: "favorite_add"},
+	"喜欢这首歌":    {intent: "favorite_add"},
+	"取消收藏":     {intent: "favorite_remove"},
+	"取消喜欢":     {intent: "favorite_remove"},
+	"播放本地收藏":   {intent: "play_playlist", arg: "收藏"},
+	"播放本地收藏歌单": {intent: "play_playlist", arg: "收藏"},
+}
+
+var voicePlaylistPrefixes = []string{"播放本地歌单", "播放本地列表", "播放歌单", "播放列表"}
+
+// Longer phrases must come before their shorter suffixes.
+var voiceSongPrefixes = []string{"播放本地歌曲", "播放本地音乐", "播放歌曲", "播放音乐"}
+
+func normalizeVoiceQuery(query string) string {
+	q := strings.TrimSpace(query)
+	q = strings.Trim(q, "。！？!?，,.;；:：\"“”‘’ ")
+	for _, wake := range []string{"小爱同学", "小爱音箱"} {
+		if strings.HasPrefix(q, wake) {
+			q = strings.TrimSpace(strings.TrimPrefix(q, wake))
+			q = strings.TrimLeft(q, "，,。. ")
+		}
+	}
+	for _, polite := range []string{"请帮我", "帮我", "请", "麻烦"} {
+		if strings.HasPrefix(q, polite) {
+			q = strings.TrimSpace(strings.TrimPrefix(q, polite))
+			break
+		}
+	}
+	return strings.TrimSpace(q)
+}
+
+func cleanVoiceArg(arg string) string {
+	arg = strings.TrimSpace(arg)
+	arg = strings.TrimLeft(arg, "：:，,。. 　")
+	arg = strings.TrimSpace(arg)
+	if strings.HasPrefix(arg, "的") {
+		arg = strings.TrimSpace(strings.TrimPrefix(arg, "的"))
+	}
+	return strings.Trim(arg, "。！？!?，,.;；:：\"“”‘’ ")
+}
+
+// parseVoiceCommand maps a spoken query to a supported control intent.
+func parseVoiceCommand(query string) (intent, arg string) {
+	q := normalizeVoiceQuery(query)
+	if q == "" {
+		return "", ""
+	}
+	compact := strings.NewReplacer(" ", "", "　", "").Replace(q)
+	if command, ok := voiceExactCommands[compact]; ok {
+		return command.intent, command.arg
+	}
+	if trimmed := strings.TrimRight(compact, "吧啊呀呢吗嘛"); trimmed != compact {
+		if command, ok := voiceExactCommands[trimmed]; ok {
+			return command.intent, command.arg
+		}
+	}
+	for _, prefix := range voicePlaylistPrefixes {
+		if strings.HasPrefix(q, prefix) {
+			return "play_playlist", cleanVoiceArg(strings.TrimPrefix(q, prefix))
+		}
+		if strings.HasPrefix(compact, prefix) {
+			return "play_playlist", cleanVoiceArg(strings.TrimPrefix(compact, prefix))
+		}
+	}
+	for _, prefix := range voiceSongPrefixes {
+		if strings.HasPrefix(q, prefix) {
+			return "play_song", cleanVoiceArg(strings.TrimPrefix(q, prefix))
+		}
+		if strings.HasPrefix(compact, prefix) {
+			return "play_song", cleanVoiceArg(strings.TrimPrefix(compact, prefix))
+		}
+	}
+	// Prefixless "播放..." expressions are handled after the explicit forms
+	// above: "播放xxx的歌" targets a playlist/artist, while "播放xxx" first
+	// tries a local song, then a local playlist, then online search.
+	if strings.HasPrefix(q, "播放") {
+		restRaw := strings.TrimSpace(strings.TrimPrefix(q, "播放"))
+		restCompact := strings.NewReplacer(" ", "", "　", "").Replace(restRaw)
+		for _, suffix := range []string{"的歌曲", "的歌"} {
+			if strings.HasSuffix(restCompact, suffix) {
+				name := strings.TrimSpace(strings.TrimSuffix(restCompact, suffix))
+				if name != "" {
+					return "play_artist", cleanVoiceArg(name)
+				}
+				break
+			}
+		}
+		return "play_flexible", cleanVoiceArg(restRaw)
+	}
+	return "", ""
+}
+
+func voiceScore(query string, track model.Track) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" || track.Type != "local" {
+		return 0
+	}
+	compactQ := strings.NewReplacer(" ", "", "-", "", "_", "").Replace(q)
+	title := strings.ToLower(strings.TrimSpace(track.Title))
+	artist := strings.ToLower(strings.TrimSpace(track.Artist))
+	album := strings.ToLower(strings.TrimSpace(track.Album))
+	filename := strings.ToLower(strings.TrimSpace(track.Filename))
+	compactTitle := strings.NewReplacer(" ", "", "-", "", "_", "").Replace(title)
+	compactFilename := strings.NewReplacer(" ", "", "-", "", "_", "").Replace(filename)
+
+	switch {
+	case title == q || (compactTitle != "" && compactTitle == compactQ):
+		return 1000
+	case strings.Contains(title, q) || (compactTitle != "" && strings.Contains(compactTitle, compactQ)):
+		return 750
+	case title != "" && strings.Contains(q, title):
+		return 650
+	case artist != "" && strings.Contains(artist, q):
+		return 450
+	case album != "" && strings.Contains(album, q):
+		return 350
+	case filename != "" && (strings.Contains(filename, q) || strings.Contains(compactFilename, compactQ)):
+		return 300
+	}
+	haystack := strings.Join([]string{title, artist, album, filename}, " ")
+	allTokens := true
+	count := 0
+	for _, token := range strings.Fields(q) {
+		count++
+		if !strings.Contains(haystack, token) {
+			allTokens = false
+			break
+		}
+	}
+	if allTokens && count > 0 {
+		return 200
+	}
+	return 0
+}
+
+func bestLocalTrack(tracks []model.Track, query string) (model.Track, bool) {
+	bestScore := 0
+	var best model.Track
+	for _, track := range tracks {
+		score := voiceScore(query, track)
+		if score > bestScore {
+			bestScore = score
+			best = track
+		}
+	}
+	return best, bestScore > 0
+}
+
+func compactMatchText(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	return strings.NewReplacer(" ", "", "　", "", "-", "", "_", "").Replace(value)
+}
+
+func onlineMatchScore(query string, track model.Track) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 0
+	}
+	compactQ := compactMatchText(q)
+	title := strings.ToLower(strings.TrimSpace(track.Title))
+	artist := strings.ToLower(strings.TrimSpace(track.Artist))
+	album := strings.ToLower(strings.TrimSpace(track.Album))
+	compactTitle := compactMatchText(title)
+	switch {
+	case title != "" && title == q:
+		return 1000
+	case compactTitle != "" && compactTitle == compactQ:
+		return 1000
+	case title != "" && strings.Contains(title, q):
+		return 800
+	case compactTitle != "" && strings.Contains(compactTitle, compactQ):
+		return 800
+	case title != "" && strings.Contains(q, title):
+		return 700
+	case artist != "" && (strings.Contains(artist, q) || strings.Contains(compactMatchText(artist), compactQ)):
+		return 500
+	case album != "" && strings.Contains(album, q):
+		return 400
+	}
+	haystack := strings.Join([]string{title, artist, album}, " ")
+	compactHaystack := compactMatchText(haystack)
+	tokens := strings.Fields(q)
+	if len(tokens) > 0 {
+		for _, token := range tokens {
+			if !strings.Contains(haystack, token) && !strings.Contains(compactHaystack, compactMatchText(token)) {
+				return 0
+			}
+		}
+		return 300
+	}
+	if compactQ != "" && strings.Contains(compactHaystack, compactQ) {
+		return 250
+	}
+	return 0
+}
+
+// rankVoiceOnlineTracks orders search results by match quality while keeping
+// the search engine order for equal scores.
+func rankVoiceOnlineTracks(query string, tracks []model.Track) []model.Track {
+	type scoredTrack struct {
+		track model.Track
+		score int
+		order int
+	}
+	scored := make([]scoredTrack, 0, len(tracks))
+	for i, track := range tracks {
+		if strings.TrimSpace(track.RemoteID) == "" {
+			continue
+		}
+		score := onlineMatchScore(query, track)
+		if score <= 0 {
+			continue
+		}
+		scored = append(scored, scoredTrack{track: track, score: score, order: i})
+	}
+	sort.SliceStable(scored, func(i, j int) bool {
+		if scored[i].score != scored[j].score {
+			return scored[i].score > scored[j].score
+		}
+		return scored[i].order < scored[j].order
+	})
+	out := make([]model.Track, len(scored))
+	for i := range scored {
+		out[i] = scored[i].track
+	}
+	return out
+}
+
+func safeDownloadBaseName(track model.Track) string {
+	clean := func(raw string) string {
+		var b strings.Builder
+		for _, r := range strings.TrimSpace(raw) {
+			switch {
+			case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' || r < 0x20 || r == 0x7f:
+				b.WriteRune(' ')
+			default:
+				b.WriteRune(r)
+			}
+		}
+		return strings.Join(strings.Fields(b.String()), " ")
+	}
+	artist := clean(track.Artist)
+	title := clean(track.Title)
+	name := title
+	if artist != "" && title != "" {
+		name = title + "-" + artist
+	} else if title == "" {
+		name = artist
+	}
+	if name == "" {
+		name = "online-" + clean(track.RemoteID)
+	}
+	if runes := []rune(name); len(runes) > 100 {
+		name = strings.TrimSpace(string(runes[:100]))
+	}
+	name = strings.Trim(name, ". ")
+	if name == "" {
+		name = "online-" + clean(track.RemoteID)
+	}
+	return name
+}
+
+// autoDownloadVoiceTrack searches the online source for query, downloads the
+// best matching playable result into the dedicated auto-download folder and
+// indexes it in the local library.
+func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (model.Track, bool, error) {
+	lib := s.getLibrary()
+	if lib == nil {
+		return model.Track{}, false, errors.New("曲库不可用")
+	}
+	svc := s.getOnline()
+	mgr := s.getPlugins()
+	if svc == nil && mgr == nil {
+		return model.Track{}, false, errors.New("在线音乐服务不可用")
+	}
+
+	s.voiceDownloadMu.Lock()
+	defer s.voiceDownloadMu.Unlock()
+
+	// Another concurrent request may have downloaded the song while waiting.
+	if all, _ := lib.Tracks("all", ""); len(all) > 0 {
+		if match, ok := bestLocalTrack(all, query); ok {
+			return match, false, nil
+		}
+	}
+
+	s.logger.Info("曲库未找到匹配歌曲，开始在线搜索", "query", query)
+	var (
+		builtin      []model.Track
+		builtinErr   error
+		pluginTracks []model.Track
+		pluginErrs   []plugins.PluginSearchError
+		wg           sync.WaitGroup
+	)
+	if svc != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			builtin, builtinErr = svc.Search(ctx, query, voiceAutoDownloadLimit)
+		}()
+	}
+	if mgr != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pluginTracks, pluginErrs = mgr.SearchEnabled(ctx, query, voiceAutoDownloadLimit)
+		}()
+	}
+	wg.Wait()
+	var lastErr error
+	if builtinErr != nil {
+		lastErr = builtinErr
+		s.logger.Warn("自动下载：内置在线音源搜索失败", "query", query, "error", builtinErr.Error())
+	}
+	for _, item := range pluginErrs {
+		s.logger.Warn("自动下载：MusicFree 插件搜索失败", "plugin", item.PluginName, "error", item.Error)
+	}
+	for i := range builtin {
+		if builtin[i].Provider == "" {
+			builtin[i].Provider = "网易云"
+		}
+	}
+	merged := builtin
+	if len(pluginTracks) > 0 {
+		lists := make([][]model.Track, 0, 2)
+		if len(builtin) > 0 {
+			lists = append(lists, builtin)
+		}
+		lists = append(lists, pluginTracks)
+		merged = interleaveTracks(lists, voiceAutoDownloadLimit*2)
+	}
+	candidates := rankVoiceOnlineTracks(query, merged)
+	if len(candidates) == 0 {
+		if lastErr != nil {
+			return model.Track{}, false, fmt.Errorf("曲库中没有找到“%s”的匹配歌曲，在线搜索失败: %w", query, lastErr)
+		}
+		return model.Track{}, false, fmt.Errorf("曲库和在线搜索都没有找到与“%s”匹配的歌曲", query)
+	}
+	if aiCfg := s.cfg.Get(); aiCfg.AISelectEnabled {
+		aiCandidates := candidates
+		if len(aiCandidates) > aiSelectionCandidateLimit {
+			aiCandidates = aiCandidates[:aiSelectionCandidateLimit]
+		}
+		s.logger.Info("AI 自动选歌开始", "query", query, "model", aiCfg.AIModel, "candidates", len(aiCandidates))
+		aiIndex, aiReason, aiErr := s.selectTrackWithAI(ctx, aiCfg, query, aiCandidates)
+		switch {
+		case aiErr != nil:
+			s.logger.Warn("AI 自动选歌失败，回退到本地匹配排序", "query", query, "error", aiErr.Error())
+		case aiIndex < 0:
+			s.logger.Info("AI 自动选歌未找到匹配歌曲", "query", query, "reason", aiReason)
+			return model.Track{}, false, fmt.Errorf("AI 未在搜索结果中选出与“%s”匹配的歌曲", query)
+		default:
+			selected := candidates[aiIndex]
+			selectedProvider := selected.Provider
+			if selectedProvider == "" {
+				selectedProvider = selected.Source
+			}
+			s.logger.Info("AI 自动选歌完成",
+				"query", query,
+				"title", selected.Title,
+				"artist", selected.Artist,
+				"provider", selectedProvider,
+				"index", aiIndex+1,
+				"reason", aiReason,
+			)
+			reordered := make([]model.Track, 0, len(candidates))
+			reordered = append(reordered, selected)
+			for i, candidate := range candidates {
+				if i == aiIndex {
+					continue
+				}
+				reordered = append(reordered, candidate)
+			}
+			candidates = reordered
+		}
+	}
+	downloadDir := filepath.Join(lib.MusicDir(), voiceAutoDownloadDir)
+	attempts := 0
+	for _, candidate := range candidates {
+		if attempts >= voiceAutoDownloadAttempts || ctx.Err() != nil {
+			break
+		}
+		attempts++
+		sourceLabel := candidate.Provider
+		if sourceLabel == "" {
+			sourceLabel = candidate.Source
+		}
+		s.logger.Info("开始下载在线歌曲",
+			"query", query,
+			"title", candidate.Title,
+			"artist", candidate.Artist,
+			"source", sourceLabel,
+			"plugin_id", candidate.PluginID,
+			"remote_id", candidate.RemoteID,
+			"dir", downloadDir,
+		)
+		baseName := safeDownloadBaseName(candidate)
+		var path string
+		var downloadErr error
+		if pluginID, _ := pluginTrackRef(candidate); pluginID != "" {
+			if mgr == nil {
+				downloadErr = errors.New("插件系统不可用")
+			} else {
+				path, downloadErr = mgr.DownloadTrack(ctx, candidate, downloadDir, baseName)
+			}
+		} else if svc != nil {
+			path, downloadErr = svc.DownloadTrack(ctx, candidate.Source, candidate.RemoteID, downloadDir, baseName)
+		} else {
+			downloadErr = errors.New("在线音乐服务不可用")
+		}
+		if downloadErr != nil {
+			lastErr = downloadErr
+			s.logger.Warn("在线歌曲下载失败",
+				"query", query,
+				"title", candidate.Title,
+				"artist", candidate.Artist,
+				"source", sourceLabel,
+				"plugin_id", candidate.PluginID,
+				"remote_id", candidate.RemoteID,
+				"error", downloadErr.Error(),
+			)
+			continue
+		}
+		track, refreshErr := lib.RefreshFile(path)
+		if refreshErr != nil {
+			lastErr = refreshErr
+			s.logger.Warn("将下载歌曲加入曲库失败", "path", path, "error", refreshErr.Error())
+			continue
+		}
+		s.logger.Info("在线歌曲下载完成",
+			"query", query,
+			"track_id", track.ID,
+			"title", track.Title,
+			"artist", track.Artist,
+			"playlist", track.PlaylistName,
+			"path", path,
+		)
+		return track, true, nil
+	}
+	if ctx.Err() != nil {
+		return model.Track{}, false, ctx.Err()
+	}
+	if lastErr != nil {
+		return model.Track{}, false, fmt.Errorf("在线搜索到“%s”，但下载失败: %w", candidates[0].Title, lastErr)
+	}
+	return model.Track{}, false, fmt.Errorf("在线搜索到“%s”，但没有可下载的歌曲", candidates[0].Title)
+}
+
+func (s *Server) voiceBaseURL(cfg config.Config) string {
+	if base := strings.TrimSpace(cfg.Hostname); base != "" {
+		return strings.TrimRight(base, "/")
+	}
+	if urls := lanURLs(cfg.Port); len(urls) > 0 {
+		return strings.TrimRight(urls[0], "/")
+	}
+	return ""
+}
+
+func (s *Server) findVoiceDevice(cfg config.Config, requestedDID string) (model.Device, bool) {
+	devices := s.xiaomi.Devices()
+	want := strings.TrimSpace(requestedDID)
+	if want == "" {
+		want = strings.TrimSpace(cfg.DeviceDID)
+	}
+	if want != "" {
+		for _, device := range devices {
+			if device.DID == want || device.DeviceID == want {
+				return device, true
+			}
+		}
+		return model.Device{}, false
+	}
+	if len(devices) > 0 {
+		return devices[0], true
+	}
+	return model.Device{}, false
+}
+
+func (s *Server) findVoicePlaylist(cfg config.Config, arg string) (model.Playlist, bool) {
+	arg = strings.TrimSpace(arg)
+	lib := s.getLibrary()
+	playlists := lib.Playlists()
+	aliases := map[string]string{
+		"收藏": "favorites", "我的收藏": "favorites",
+		"最近": "recent", "最近添加": "recent",
+		"全部": "all", "全部歌曲": "all", "所有歌曲": "all",
+	}
+	if id, ok := aliases[arg]; ok {
+		for _, playlist := range playlists {
+			if playlist.ID == id {
+				return playlist, true
+			}
+		}
+	}
+	if arg == "" {
+		return model.Playlist{}, false
+	}
+	lower := strings.ToLower(arg)
+	var contains []model.Playlist
+	for _, playlist := range playlists {
+		name := strings.ToLower(playlist.Name)
+		if name == lower || strings.EqualFold(playlist.ID, arg) {
+			return playlist, true
+		}
+		if strings.Contains(name, lower) {
+			contains = append(contains, playlist)
+		}
+	}
+	if len(contains) > 0 {
+		sort.SliceStable(contains, func(i, j int) bool {
+			return len([]rune(contains[i].Name)) < len([]rune(contains[j].Name))
+		})
+		return contains[0], true
+	}
+	return model.Playlist{}, false
+}
+
+func trackTitle(track *model.Track) string {
+	if track == nil {
+		return ""
+	}
+	if strings.TrimSpace(track.Artist) != "" {
+		return fmt.Sprintf("《%s》 - %s", track.Title, track.Artist)
+	}
+	return fmt.Sprintf("《%s》", track.Title)
+}
+
+func (s *Server) playOnSpeaker(ctx context.Context, device model.Device, queue []model.Track, index int, baseURL string) error {
+	if len(queue) == 0 {
+		return errors.New("可播放列表为空")
+	}
+	if baseURL == "" {
+		return errors.New("未配置主机地址（hostname），小爱音箱无法访问本机音频流")
+	}
+	if index < 0 || index >= len(queue) {
+		index = 0
+	}
+	// Stop any native XiaoAi response/playback before replacing it with our stream.
+	stopCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	_ = s.xiaomi.Stop(stopCtx, device.DID)
+	cancel()
+	_, err := s.player.Play(ctx, player.PlayRequest{
+		Track:     &queue[index],
+		Queue:     queue,
+		Index:     &index,
+		Target:    player.TargetSpeaker,
+		DeviceDID: device.DID,
+		BaseURL:   baseURL,
+	})
+	return err
+}
+
+func playlistStartModeForConfig(cfg config.Config) string {
+	if cfg.PlaylistStartMode == "first" {
+		return "first"
+	}
+	return "random"
+}
+
+func playlistPlayModeForConfig(cfg config.Config) string {
+	if cfg.PlaylistPlayMode == "repeat_all" {
+		return "repeat_all"
+	}
+	return "shuffle"
+}
+
+func (s *Server) playPlaylistQueueOnSpeaker(ctx context.Context, device model.Device, cfg config.Config, queue []model.Track, baseURL string) (int, error) {
+	if len(queue) == 0 {
+		return 0, errors.New("可播放列表为空")
+	}
+	mode := player.ModeShuffle
+	if playlistPlayModeForConfig(cfg) == "repeat_all" {
+		mode = player.ModeRepeatAll
+	}
+	if _, err := s.player.SetMode(mode); err != nil {
+		return 0, err
+	}
+	index := 0
+	if playlistStartModeForConfig(cfg) == "random" {
+		index = rand.IntN(len(queue))
+	}
+	if err := s.playOnSpeaker(ctx, device, queue, index, baseURL); err != nil {
+		return 0, err
+	}
+	return index, nil
+}
+
+func (s *Server) playRandomAllOnSpeaker(ctx context.Context, device model.Device, baseURL string) (int, error) {
+	lib := s.getLibrary()
+	tracks, _ := lib.Tracks("all", "")
+	if len(tracks) == 0 {
+		return 0, errors.New("曲库为空，无法随机播放")
+	}
+	if _, err := s.player.SetMode(player.ModeShuffle); err != nil {
+		return 0, err
+	}
+	index := rand.IntN(len(tracks))
+	if err := s.playOnSpeaker(ctx, device, tracks, index, baseURL); err != nil {
+		return 0, err
+	}
+	return len(tracks), nil
+}
+
+func (s *Server) playVoiceTrackMatch(ctx context.Context, device model.Device, match model.Track, baseURL string) (model.Track, error) {
+	lib := s.getLibrary()
+	playlistID := match.PlaylistID
+	if playlistID == "" {
+		playlistID = "all"
+	}
+	queue, _ := lib.Tracks(playlistID, "")
+	index := -1
+	for i := range queue {
+		if queue[i].ID == match.ID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		queue = []model.Track{match}
+		index = 0
+	}
+	if err := s.playOnSpeaker(ctx, device, queue, index, baseURL); err != nil {
+		return model.Track{}, err
+	}
+	return queue[index], nil
+}
+
+func voiceArtistTracks(tracks []model.Track, query string) []model.Track {
+	target := compactMatchText(query)
+	if target == "" {
+		return nil
+	}
+	out := make([]model.Track, 0)
+	for _, track := range tracks {
+		if track.Type != "local" {
+			continue
+		}
+		artist := compactMatchText(track.Artist)
+		if artist == "" {
+			continue
+		}
+		if artist == target || strings.Contains(artist, target) || strings.Contains(target, artist) {
+			out = append(out, track)
+		}
+	}
+	return out
+}
+
+// handleVoiceQuery parses and executes one spoken command. A zero intent with
+// nil error means the phrase was not matched by MiniHomeMusic.
+func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, query string, cfg config.Config) (intent, result string, err error) {
+	intent, arg := parseVoiceCommand(query)
+	if intent == "" {
+		if theme, ok := matchThemeVoiceCommand(cfg, query); ok {
+			intent = "refresh_recommend"
+			arg = theme.ID
+		}
+	}
+	if intent == "" {
+		return "", "", nil
+	}
+	s.logger.Info("语音指令匹配", "did", device.DID, "query", query, "intent", intent, "arg", arg)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	lib := s.getLibrary()
+
+	switch intent {
+	case "play_song":
+		if arg == "" {
+			count, err := s.playRandomAllOnSpeaker(ctx, device, s.voiceBaseURL(cfg))
+			if err != nil {
+				return intent, "", err
+			}
+			return intent, fmt.Sprintf("随机播放全部歌曲（%d 首）", count), nil
+		}
+		all, _ := lib.Tracks("all", "")
+		match, ok := bestLocalTrack(all, arg)
+		downloaded := false
+		if !ok {
+			s.logger.Info("曲库未找到匹配歌曲，尝试自动在线搜索下载", "query", arg)
+			var err error
+			match, downloaded, err = s.autoDownloadVoiceTrack(ctx, arg)
+			if err != nil {
+				return intent, "", err
+			}
+		}
+		played, err := s.playVoiceTrackMatch(ctx, device, match, s.voiceBaseURL(cfg))
+		if err != nil {
+			return intent, "", err
+		}
+		if downloaded {
+			return intent, "曲库未找到，已自动搜索下载并播放" + trackTitle(&played), nil
+		}
+		return intent, "播放本地歌曲" + trackTitle(&played), nil
+
+	case "play_flexible":
+		if arg == "" {
+			count, err := s.playRandomAllOnSpeaker(ctx, device, s.voiceBaseURL(cfg))
+			if err != nil {
+				return intent, "", err
+			}
+			return intent, fmt.Sprintf("随机播放全部歌曲（%d 首）", count), nil
+		}
+		baseURL := s.voiceBaseURL(cfg)
+		all, _ := lib.Tracks("all", "")
+		if match, ok := bestLocalTrack(all, arg); ok {
+			played, err := s.playVoiceTrackMatch(ctx, device, match, baseURL)
+			if err != nil {
+				return intent, "", err
+			}
+			return intent, "播放本地歌曲" + trackTitle(&played), nil
+		}
+		if playlist, ok := s.findVoicePlaylist(cfg, arg); ok {
+			queue, _ := lib.Tracks(playlist.ID, "")
+			if len(queue) > 0 {
+				if _, err := s.playPlaylistQueueOnSpeaker(ctx, device, cfg, queue, baseURL); err != nil {
+					return intent, "", err
+				}
+				return intent, fmt.Sprintf("播放本地歌单“%s”（%d 首）", playlist.Name, len(queue)), nil
+			}
+		}
+		s.logger.Info("曲库中没有匹配歌曲或歌单，尝试自动在线搜索下载", "query", arg)
+		match, _, err := s.autoDownloadVoiceTrack(ctx, arg)
+		if err != nil {
+			return intent, "", err
+		}
+		played, err := s.playVoiceTrackMatch(ctx, device, match, baseURL)
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, "曲库未找到，已自动搜索下载并播放" + trackTitle(&played), nil
+
+	case "play_artist":
+		if arg == "" {
+			return intent, "", errors.New("语音口令缺少歌手或歌单名，例如：播放周杰伦的歌")
+		}
+		baseURL := s.voiceBaseURL(cfg)
+		if playlist, ok := s.findVoicePlaylist(cfg, arg); ok {
+			queue, _ := lib.Tracks(playlist.ID, "")
+			if len(queue) > 0 {
+				if _, err := s.playPlaylistQueueOnSpeaker(ctx, device, cfg, queue, baseURL); err != nil {
+					return intent, "", err
+				}
+				return intent, fmt.Sprintf("播放歌单“%s”（%d 首）", playlist.Name, len(queue)), nil
+			}
+		}
+		all, _ := lib.Tracks("all", "")
+		if artistTracks := voiceArtistTracks(all, arg); len(artistTracks) > 0 {
+			if _, err := s.playPlaylistQueueOnSpeaker(ctx, device, cfg, artistTracks, baseURL); err != nil {
+				return intent, "", err
+			}
+			return intent, fmt.Sprintf("播放 %s 的歌曲（%d 首）", arg, len(artistTracks)), nil
+		}
+		s.logger.Info("没有找到对应的歌单或本地歌手歌曲，尝试自动在线搜索下载", "query", arg)
+		match, _, err := s.autoDownloadVoiceTrack(ctx, arg)
+		if err != nil {
+			return intent, "", err
+		}
+		played, err := s.playVoiceTrackMatch(ctx, device, match, baseURL)
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, "未找到对应歌单，已自动搜索下载并播放" + trackTitle(&played), nil
+
+	case "play_playlist":
+		if arg == "" {
+			return intent, "", errors.New("语音口令缺少歌单名，例如：播放歌单 纯音乐")
+		}
+		playlist, ok := s.findVoicePlaylist(cfg, arg)
+		if !ok {
+			return intent, "", fmt.Errorf("没有找到歌单“%s”", arg)
+		}
+		queue, _ := lib.Tracks(playlist.ID, "")
+		if len(queue) == 0 {
+			return intent, "", fmt.Errorf("歌单“%s”里没有可播放的歌曲", playlist.Name)
+		}
+		if _, err := s.playPlaylistQueueOnSpeaker(ctx, device, cfg, queue, s.voiceBaseURL(cfg)); err != nil {
+			return intent, "", err
+		}
+		return intent, fmt.Sprintf("播放本地歌单“%s”（%d 首）", playlist.Name, len(queue)), nil
+
+	case "next":
+		state, err := s.player.Next(ctx, false)
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, "下一首" + trackTitle(state.Track), nil
+	case "prev":
+		state, err := s.player.Previous(ctx)
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, "上一首" + trackTitle(state.Track), nil
+	case "pause":
+		state, err := s.player.Pause(ctx)
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, fmt.Sprintf("暂停播放: playing=%v", state.Playing), nil
+	case "resume":
+		state, err := s.player.Resume(ctx)
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, fmt.Sprintf("继续播放: playing=%v", state.Playing), nil
+	case "stop":
+		beforeState := s.player.State()
+		state, err := s.player.Stop(ctx)
+		if err != nil {
+			return intent, "", err
+		}
+		// If the server player was controlling the browser (or another device),
+		// also stop the speaker that heard the command so native playback or a
+		// stale stream cannot keep playing.
+		playerStoppedDevice := beforeState.Target == player.TargetSpeaker && beforeState.DeviceDID == device.DID
+		if !playerStoppedDevice && strings.TrimSpace(device.DID) != "" {
+			stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			stopErr := s.xiaomi.Stop(stopCtx, device.DID)
+			cancel()
+			if stopErr != nil {
+				return intent, "", fmt.Errorf("停止小爱音箱失败: %w", stopErr)
+			}
+		}
+		return intent, fmt.Sprintf("停止播放: playing=%v", state.Playing), nil
+	case "mode":
+		state, err := s.player.SetMode(arg)
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, "播放模式已切换为 " + state.Mode, nil
+	case "refresh_recommend":
+		var result SmartRecommendResult
+		var err error
+		if strings.TrimSpace(arg) != "" {
+			result, err = s.refreshSmartRecommendationTheme(ctx, arg, "voice")
+		} else {
+			result, err = s.refreshAllSmartRecommendations(ctx, "voice")
+		}
+		if err != nil {
+			return intent, "", err
+		}
+		return intent, result.Message, nil
+	case "favorite_add", "favorite_remove":
+		state := s.player.State()
+		if state.Track == nil {
+			return intent, "", errors.New("当前没有正在播放的歌曲")
+		}
+		add := intent == "favorite_add"
+		if _, err := lib.SetFavorite(*state.Track, add); err != nil {
+			return intent, "", err
+		}
+		if add {
+			return intent, "已收藏" + trackTitle(state.Track), nil
+		}
+		return intent, "已取消收藏" + trackTitle(state.Track), nil
+	default:
+		return "", "", nil
+	}
+}
+
+func sleepWithContext(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (s *Server) voiceLoop(ctx context.Context) {
+	s.logger.Info("语音口令轮询已启动", "interval", "2s")
+	lastTimes := make(map[string]int64)
+	var lastErrAt time.Time
+	var lastErrText string
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		cfg := s.cfg.Get()
+		if !cfg.VoiceEnabled {
+			if !sleepWithContext(ctx, 3*time.Second) {
+				return
+			}
+			continue
+		}
+		device, ok := s.findVoiceDevice(cfg, "")
+		if !ok {
+			if !sleepWithContext(ctx, 3*time.Second) {
+				return
+			}
+			continue
+		}
+		if _, seen := lastTimes[device.DID]; !seen {
+			lastTimes[device.DID] = time.Now().UnixMilli()
+			s.logger.Info("语音口令开始监听设备",
+				"did", device.DID, "name", device.Name, "hardware", device.Hardware, "interval", "2s")
+		}
+
+		pollCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		records, err := s.xiaomi.LatestConversation(pollCtx, device.DeviceID, device.Hardware)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			text := err.Error()
+			if text != lastErrText || time.Since(lastErrAt) > 60*time.Second {
+				s.logger.Warn("读取小爱语音对话失败", "did", device.DID, "error", text)
+				lastErrText = text
+				lastErrAt = time.Now()
+			}
+			if !sleepWithContext(ctx, 3*time.Second) {
+				return
+			}
+			continue
+		}
+		lastErrText = ""
+
+		sort.SliceStable(records, func(i, j int) bool { return records[i].Time < records[j].Time })
+		for _, record := range records {
+			if record.Time <= lastTimes[device.DID] {
+				continue
+			}
+			lastTimes[device.DID] = record.Time
+			query := strings.TrimSpace(record.Query)
+			if query == "" {
+				continue
+			}
+			s.logger.Info("语音识别到新指令", "did", device.DID, "query", query)
+			intent, result, handleErr := s.handleVoiceQuery(ctx, device, query, cfg)
+			if handleErr != nil {
+				s.logger.Warn("语音指令执行失败", "query", query, "intent", intent, "error", handleErr.Error())
+			} else if intent == "" {
+				s.logger.Info("语音指令未匹配", "query", query, "hint", voiceUsageHint)
+			} else {
+				s.logger.Info("语音指令执行完成", "query", query, "intent", intent, "result", result)
+			}
+		}
+		if !sleepWithContext(ctx, 2*time.Second) {
+			return
+		}
+	}
+}
+
+// handleVoiceCommand exposes the same command executor over HTTP for testing
+// and automation without speaking to a physical speaker.
+func (s *Server) handleVoiceCommand(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DID   string `json:"did"`
+		Query string `json:"query"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	query := strings.TrimSpace(body.Query)
+	if query == "" {
+		writeError(w, http.StatusBadRequest, "缺少语音文本 query")
+		return
+	}
+	cfg := s.cfg.Get()
+	device, ok := s.findVoiceDevice(cfg, body.DID)
+	if !ok {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		_, _ = s.refreshDevices(ctx)
+		cancel()
+		device, ok = s.findVoiceDevice(cfg, body.DID)
+	}
+	if !ok {
+		writeError(w, http.StatusBadRequest, "没有可用的已连接小爱音箱")
+		return
+	}
+	s.logger.Info("收到模拟语音指令", "did", device.DID, "query", query)
+	intent, result, err := s.handleVoiceQuery(r.Context(), device, query, cfg)
+	if err != nil {
+		s.logger.Warn("语音指令执行失败", "query", query, "intent", intent, "error", err.Error())
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if intent == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"matched": false, "query": query, "hint": voiceUsageHint})
+		return
+	}
+	s.logger.Info("语音指令执行完成", "query", query, "intent", intent, "result", result)
+	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "intent": intent, "result": result})
+}

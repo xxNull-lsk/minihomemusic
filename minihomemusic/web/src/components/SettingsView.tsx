@@ -1,0 +1,2074 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ChangeEvent } from 'react'
+import { api } from '../api'
+import type {
+  AIRecommendTheme,
+  DevicesPayload,
+  LibraryEvent,
+  LocalFolderInfo,
+  PluginInfo,
+  PluginStoreItem,
+  Settings,
+  SettingsEnvelope,
+  SettingsPatch,
+  SystemInfo,
+  ThemeScheduleMode,
+} from '../types'
+import {
+  IconCheck,
+  IconDownload,
+  IconFolder,
+  IconHeadphones,
+  IconLibrary,
+  IconNote,
+  IconPlus,
+  IconQrCode,
+  IconRefresh,
+  IconSearch,
+  IconSettings,
+  IconSpeaker,
+  IconTrash,
+} from '../icons'
+import { cx, formatBytes, formatDateTime, formatTotalDuration, isAIThemeFolderName } from '../utils'
+import { QRLoginPanel } from './QRLogin'
+import { DirectoryPicker } from './DirectoryPicker'
+
+export type SettingsCategoryId = 'account' | 'playback' | 'library' | 'plugins' | 'ai' | 'network' | 'about'
+
+export interface ThemeActionRequest {
+  type: 'create' | 'delete'
+  themeId?: string
+  nonce: number
+}
+
+const settingsCategories = [
+  { id: 'account' as const, label: '账号与音箱', icon: IconSpeaker },
+  { id: 'playback' as const, label: '播放与访问', icon: IconHeadphones },
+  { id: 'library' as const, label: '本地曲库', icon: IconLibrary },
+  { id: 'plugins' as const, label: '下载插件', icon: IconDownload },
+  { id: 'ai' as const, label: 'AI 推荐', icon: IconNote },
+  { id: 'network' as const, label: '在线与网络', icon: IconSearch },
+  { id: 'about' as const, label: '关于', icon: IconSettings },
+] as const
+
+interface SettingsViewProps {
+  settings: Settings
+  system: SystemInfo
+  devices: DevicesPayload
+  library: LibraryEvent
+  plugins: PluginInfo[]
+  category: SettingsCategoryId
+  onCategoryChange: (category: SettingsCategoryId) => void
+  themeActionRequest?: ThemeActionRequest | null
+  onThemeActionHandled?: () => void
+  onSettingsSaved: (envelope: SettingsEnvelope) => void
+  onDevicesRefreshed: (payload: DevicesPayload) => void
+  onPluginsRefresh: () => Promise<void>
+  onRefreshLibrary: () => void
+  onToast: (kind: 'success' | 'error' | 'info', text: string) => void
+}
+
+interface SettingsForm {
+  account: string
+  password: string
+  cookie: string
+  hostname: string
+  musicPath: string
+  deviceDid: string
+  proxy: string
+  pluginListUrl: string
+  excludeDirs: string
+  voiceEnabled: boolean
+  fadeEnabled: boolean
+  playlistStartMode: 'first' | 'random'
+  playlistPlayMode: 'repeat_all' | 'shuffle'
+  aiSelectEnabled: boolean
+  aiApiUrl: string
+  aiApiKey: string
+  aiModel: string
+  aiRecommendThemes: AIRecommendTheme[]
+}
+
+function formFromSettings(settings: Settings): SettingsForm {
+  return {
+    account: settings.account || '',
+    password: '',
+    cookie: '',
+    hostname: settings.hostname || '',
+    musicPath: settings.music_path || '',
+    deviceDid: settings.device_did || '',
+    proxy: settings.proxy || '',
+    pluginListUrl: settings.plugin_list_url || '',
+    excludeDirs: (settings.exclude_dirs || []).join(', '),
+    voiceEnabled: settings.voice_enabled !== false,
+    fadeEnabled: settings.fade_enabled !== false,
+    playlistStartMode: settings.playlist_start_mode === 'first' ? 'first' : 'random',
+    playlistPlayMode: settings.playlist_play_mode === 'repeat_all' ? 'repeat_all' : 'shuffle',
+    aiSelectEnabled: Boolean(settings.ai_select_enabled),
+    aiApiUrl: settings.ai_api_url || '',
+    aiApiKey: '',
+    aiModel: settings.ai_model || '',
+    aiRecommendThemes: (settings.ai_recommend_themes || []).map((theme) => ({ ...theme })),
+  }
+}
+
+function parseExcludes(raw: string): string[] {
+  return raw
+    .split(/[,，\n]/)
+    .map((value) => value.trim())
+    .filter(Boolean)
+}
+
+const themeWeekdayOptions = [
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
+  { value: 7, label: '周日' },
+] as const
+
+function localDateInputValue(date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function formatThemeSchedule(theme: AIRecommendTheme): string {
+  const times = theme.schedule_time || '08:00'
+  if (theme.schedule_mode === 'weekdays') {
+    const selected = themeWeekdayOptions.filter((day) => (theme.schedule_weekdays || []).includes(day.value))
+    if (selected.length === 0) return `未选择星期 · ${times}`
+    return `每周${selected.map((day) => day.label.replace('周', '')).join('、')} ${times}`
+  }
+  if (theme.schedule_mode === 'interval') {
+    const days = theme.schedule_interval_days || 2
+    const start = theme.schedule_start_date ? `，从 ${theme.schedule_start_date} 起` : ''
+    return `每 ${days} 天${start} ${times}`
+  }
+  return `每天 ${times}`
+}
+
+export function SettingsView({
+  settings,
+  system,
+  devices,
+  library,
+  plugins,
+  category,
+  onCategoryChange,
+  themeActionRequest,
+  onThemeActionHandled,
+  onSettingsSaved,
+  onDevicesRefreshed,
+  onPluginsRefresh,
+  onRefreshLibrary,
+  onToast,
+}: SettingsViewProps) {
+  const [form, setForm] = useState<SettingsForm>(() => formFromSettings(settings))
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState('')
+  const [deviceError, setDeviceError] = useState('')
+  const [ttsBusy, setTtsBusy] = useState(false)
+  const [pluginUrl, setPluginUrl] = useState('')
+  const [pluginBusy, setPluginBusy] = useState('')
+  const [pluginError, setPluginError] = useState('')
+  const [storeLoading, setStoreLoading] = useState(false)
+  const [storeItems, setStoreItems] = useState<PluginStoreItem[]>([])
+  const [storeLoaded, setStoreLoaded] = useState(false)
+  const [variableDrafts, setVariableDrafts] = useState<Record<string, Record<string, string>>>({})
+  const [recommendBusy, setRecommendBusy] = useState('')
+  const [aiTesting, setAiTesting] = useState(false)
+  const [aiTestResult, setAiTestResult] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [themeDialogMode, setThemeDialogMode] = useState<'create' | 'edit' | null>(null)
+  const [themeDraft, setThemeDraft] = useState<AIRecommendTheme | null>(null)
+  const [themeDialogError, setThemeDialogError] = useState('')
+  const [themeDeleteTarget, setThemeDeleteTarget] = useState<AIRecommendTheme | null>(null)
+  const [themeDeleteFolder, setThemeDeleteFolder] = useState(false)
+  const [pendingFolderDeletes, setPendingFolderDeletes] = useState<Array<{ id: string; name: string }>>([])
+  const [qrLoginOpen, setQrLoginOpen] = useState(false)
+  const [dirPickerOpen, setDirPickerOpen] = useState(false)
+  const [migrateMusicFiles, setMigrateMusicFiles] = useState(false)
+  const [libraryFolders, setLibraryFolders] = useState<LocalFolderInfo[]>([])
+  const [foldersLoading, setFoldersLoading] = useState(false)
+  const [folderDialogMode, setFolderDialogMode] = useState<'create' | 'rename' | 'delete' | null>(null)
+  const [folderDialogTarget, setFolderDialogTarget] = useState<LocalFolderInfo | null>(null)
+  const [folderNameInput, setFolderNameInput] = useState('')
+  const [folderBusy, setFolderBusy] = useState(false)
+  const [folderError, setFolderError] = useState('')
+
+  const aiManagedFolderCount = useMemo(
+    () => libraryFolders.filter((folder) => isAIThemeFolderName(folder.name, settings.ai_recommend_themes)).length,
+    [libraryFolders, settings.ai_recommend_themes],
+  )
+  const localLibraryFolders = useMemo(
+    () => libraryFolders.filter((folder) => !isAIThemeFolderName(folder.name, settings.ai_recommend_themes)),
+    [libraryFolders, settings.ai_recommend_themes],
+  )
+  const musicPathChanged = form.musicPath.trim() !== (settings.music_path || '')
+  const themeDeleteFolderInfo = useMemo(() => {
+    if (!themeDeleteTarget) return null
+    const raw = (themeDeleteTarget.directory || themeDeleteTarget.name || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+      .trim()
+    const top = raw.split('/').filter(Boolean)[0]?.trim().toLowerCase() || ''
+    if (!top) return null
+    return libraryFolders.find((folder) => folder.name.trim().toLowerCase() === top) || null
+  }, [themeDeleteTarget, libraryFolders])
+  const themeDeleteFolderEligible = useMemo(() => {
+    if (!themeDeleteTarget || !themeDeleteFolderInfo) return false
+    const raw = (themeDeleteTarget.directory || themeDeleteTarget.name || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+      .trim()
+    if (!raw || raw.includes('/')) return false
+    const target = raw.toLowerCase()
+    return !form.aiRecommendThemes.some((theme) => {
+      if (theme.id === themeDeleteTarget.id) return false
+      const other = (theme.directory || theme.name || '')
+        .replace(/\\/g, '/')
+        .replace(/^\/+|\/+$/g, '')
+        .trim()
+      const otherTop = other.split('/').filter(Boolean)[0]?.trim().toLowerCase() || ''
+      return otherTop === target
+    })
+  }, [themeDeleteTarget, themeDeleteFolderInfo, form.aiRecommendThemes])
+
+  useEffect(() => {
+    if (!themeActionRequest) return
+    if (themeActionRequest.type === 'create') {
+      openCreateThemeDialog()
+    } else if (themeActionRequest.type === 'delete') {
+      const target = form.aiRecommendThemes.find((theme) => theme.id === themeActionRequest.themeId)
+      if (target) openDeleteThemeDialog(target)
+    }
+    onThemeActionHandled?.()
+    // 仅在收到新的外部操作请求时执行一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [themeActionRequest?.nonce])
+
+  useEffect(() => {
+    if (!dirty) setForm(formFromSettings(settings))
+  }, [settings, dirty])
+
+  useEffect(() => {
+    if (devices.error) setDeviceError(devices.error)
+  }, [devices.error])
+
+  const loadLibraryFolders = useCallback(async () => {
+    setFoldersLoading(true)
+    try {
+      const response = await api.libraryFolders()
+      setLibraryFolders(response.folders || [])
+    } catch {
+      // 文件夹列表加载失败不影响其它设置项
+    } finally {
+      setFoldersLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadLibraryFolders()
+  }, [loadLibraryFolders, library.status.last_scan, library.status.tracks])
+
+  const update = <K extends keyof SettingsForm>(key: K, value: SettingsForm[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }))
+    setDirty(true)
+    setError('')
+    setAiTestResult(null)
+  }
+
+  const selectedDevice = useMemo(
+    () =>
+      devices.devices.find((device) => device.did === form.deviceDid) ||
+      devices.devices.find((device) => device.did === devices.selected_did) ||
+      devices.devices[0],
+    [devices, form.deviceDid],
+  )
+
+  const refreshDevices = async (announce: boolean) => {
+    setRefreshing(true)
+    setDeviceError('')
+    try {
+      const payload = await api.refreshDevices()
+      onDevicesRefreshed(payload)
+      setForm((prev) => ({ ...prev, deviceDid: payload.selected_did || prev.deviceDid }))
+      if (announce) {
+        if (payload.devices.length === 0) {
+          onToast('info', '已连接，但账号下没有可用的小爱音箱')
+        } else {
+          onToast('success', `已发现 ${payload.devices.length} 台小爱音箱`)
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '刷新设备失败'
+      setDeviceError(message)
+      onToast('error', message)
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const handleQRAuthenticated = async () => {
+    const payload = await api.refreshDevices()
+    onDevicesRefreshed(payload)
+    setDeviceError('')
+    setForm((prev) => ({ ...prev, deviceDid: payload.selected_did || prev.deviceDid }))
+    onToast(
+      payload.devices.length > 0 ? 'success' : 'info',
+      payload.devices.length > 0
+        ? `扫码登录成功，已发现 ${payload.devices.length} 台小爱音箱`
+        : '扫码登录成功，但账号下没有可用的小爱音箱',
+    )
+    setQrLoginOpen(false)
+  }
+
+  const save = async (
+    options: {
+      refresh?: boolean
+      silent?: boolean
+      themeOverride?: AIRecommendTheme[]
+      pendingDeletes?: Array<{ id: string; name: string }>
+    } = {},
+  ): Promise<boolean> => {
+    if (saving) return false
+    setSaving(true)
+    setError('')
+    const themesToSave = options.themeOverride ?? form.aiRecommendThemes
+    const willMigrateMusic = form.musicPath.trim() !== (settings.music_path || '') && migrateMusicFiles
+    const patch: SettingsPatch = {
+      account: form.account.trim(),
+      hostname: form.hostname.trim(),
+      music_path: form.musicPath.trim(),
+      device_did: form.deviceDid,
+      proxy: form.proxy.trim(),
+      plugin_list_url: form.pluginListUrl.trim(),
+      exclude_dirs: parseExcludes(form.excludeDirs),
+      voice_enabled: form.voiceEnabled,
+      fade_enabled: form.fadeEnabled,
+      playlist_start_mode: form.playlistStartMode,
+      playlist_play_mode: form.playlistPlayMode,
+      ai_select_enabled: form.aiSelectEnabled,
+      ai_api_url: form.aiApiUrl.trim(),
+      ai_model: form.aiModel.trim(),
+      ai_recommend_themes: themesToSave.map((theme) => ({
+        ...theme,
+        name: theme.name.trim(),
+        keywords: theme.keywords.trim(),
+        directory: theme.directory.trim(),
+        schedule_time: theme.schedule_time.trim(),
+        schedule_mode: theme.schedule_mode || 'daily',
+        schedule_weekdays: theme.schedule_weekdays || [],
+        schedule_start_date: (theme.schedule_start_date || '').trim(),
+        voice_command: theme.voice_command.trim(),
+      })),
+    }
+    if (form.password) patch.password = form.password
+    if (form.aiApiKey.trim()) patch.ai_api_key = form.aiApiKey.trim()
+    if (form.cookie.trim()) patch.cookie = form.cookie.trim()
+    if (willMigrateMusic) patch.migrate_music_files = true
+    const credentialsChanged =
+      form.account.trim() !== settings.account ||
+      form.password !== '' ||
+      form.cookie.trim() !== ''
+    try {
+      const envelope = await api.updateSettings(patch)
+      onSettingsSaved(envelope)
+      setForm(formFromSettings(envelope.settings))
+      setDirty(false)
+      setMigrateMusicFiles(false)
+      const folderDeletes = options.pendingDeletes ?? pendingFolderDeletes
+      const deletedNames: string[] = []
+      const deleteErrors: string[] = []
+      if (folderDeletes.length > 0) {
+        for (const item of folderDeletes) {
+          try {
+            await api.deleteFolderPlaylist(item.id)
+            deletedNames.push(item.name)
+          } catch (err) {
+            deleteErrors.push(`${item.name}（${err instanceof Error ? err.message : '删除失败'}）`)
+          }
+        }
+        setPendingFolderDeletes([])
+        await loadLibraryFolders()
+      }
+      if (deleteErrors.length > 0) {
+        onToast('error', `设置已保存，但歌单删除失败：${deleteErrors.join('；')}`)
+      } else if (deletedNames.length > 0) {
+        onToast('success', `设置已保存，已删除歌单「${deletedNames.join('、')}」`)
+      } else if (!options.silent) {
+        onToast('success', willMigrateMusic ? '设置已保存，已迁移原音乐目录文件' : '设置已保存')
+      }
+      if (options.refresh || credentialsChanged) {
+        await refreshDevices(true)
+      }
+      return true
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '保存设置失败'
+      setError(message)
+      onToast('error', message)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRefreshClick = () => {
+    if (dirty) {
+      void save({ refresh: true })
+    } else {
+      void refreshDevices(true)
+    }
+  }
+
+
+  const runPluginAction = async (key: string, action: () => Promise<void>) => {
+    if (pluginBusy) return
+    setPluginBusy(key)
+    setPluginError('')
+    try {
+      await action()
+      await onPluginsRefresh()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '插件操作失败'
+      setPluginError(message)
+      onToast('error', message)
+    } finally {
+      setPluginBusy('')
+    }
+  }
+
+  const handleInstallDirect = () => {
+    const url = pluginUrl.trim()
+    if (!url) return
+    void runPluginAction(`install:${url}`, async () => {
+      await api.installPlugin(url)
+      setPluginUrl('')
+      onToast('success', '插件已安装并启用')
+    })
+  }
+
+  const handleUploadPlugin = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    void runPluginAction(`upload:${file.name}`, async () => {
+      await api.uploadPlugin(file)
+      onToast('success', `插件「${file.name}」已上传并启用`)
+    })
+  }
+
+  const handleLoadStore = async () => {
+    if (storeLoading) return
+    setStoreLoading(true)
+    setPluginError('')
+    try {
+      const response = await api.fetchPluginStore(form.pluginListUrl.trim() || undefined)
+      setStoreItems(response.plugins || [])
+      setStoreLoaded(true)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '获取插件列表失败'
+      setPluginError(message)
+      onToast('error', message)
+    } finally {
+      setStoreLoading(false)
+    }
+  }
+
+  const handleInstallFromStore = (item: PluginStoreItem) => {
+    void runPluginAction(`store:${item.url}`, async () => {
+      await api.installPlugin(item.url)
+      setStoreItems((prev) =>
+        prev.map((entry) => (entry.url === item.url ? { ...entry, installed: true } : entry)),
+      )
+      onToast('success', `插件「${item.name}」已${item.installed ? '更新' : '安装'}`)
+    })
+  }
+
+  const handleTogglePlugin = (plugin: PluginInfo, enabled: boolean) => {
+    void runPluginAction(`toggle:${plugin.id}`, async () => {
+      await api.togglePlugin(plugin.id, enabled)
+    })
+  }
+
+  const handleUpdatePlugin = (plugin: PluginInfo) => {
+    void runPluginAction(`update:${plugin.id}`, async () => {
+      await api.updatePlugin(plugin.id)
+      onToast('success', `插件「${plugin.name}」已更新`)
+    })
+  }
+
+  const handleRemovePlugin = (plugin: PluginInfo) => {
+    if (!window.confirm(`确定移除插件「${plugin.name}」吗？`)) return
+    void runPluginAction(`remove:${plugin.id}`, async () => {
+      await api.removePlugin(plugin.id)
+      onToast('success', `插件「${plugin.name}」已移除`)
+    })
+  }
+
+  const handleMovePlugin = (plugin: PluginInfo, direction: -1 | 1) => {
+    const index = plugins.findIndex((item) => item.id === plugin.id)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= plugins.length) return
+    const ids = plugins.map((item) => item.id)
+    const [moved] = ids.splice(index, 1)
+    ids.splice(target, 0, moved)
+    void runPluginAction(`order:${plugin.id}`, async () => {
+      await api.reorderPlugins(ids)
+    })
+  }
+
+  const pluginVariableValue = (plugin: PluginInfo, key: string) => {
+    const draft = variableDrafts[plugin.id]
+    if (draft && key in draft) return draft[key]
+    return plugin.variable_values?.[key] || ''
+  }
+
+  const handlePluginVariableChange = (plugin: PluginInfo, key: string, value: string) => {
+    setVariableDrafts((prev) => ({
+      ...prev,
+      [plugin.id]: { ...(prev[plugin.id] || {}), [key]: value },
+    }))
+  }
+
+  const handleSavePluginVariables = (plugin: PluginInfo) => {
+    const values: Record<string, string> = {}
+    for (const variable of plugin.variables || []) {
+      values[variable.key] = pluginVariableValue(plugin, variable.key)
+    }
+    void runPluginAction(`vars:${plugin.id}`, async () => {
+      await api.savePluginVariables(plugin.id, values)
+      setVariableDrafts((prev) => {
+        const next = { ...prev }
+        delete next[plugin.id]
+        return next
+      })
+      onToast('success', `插件「${plugin.name}」配置已保存`)
+    })
+  }
+
+  const enabledPluginCount = plugins.filter((plugin) => plugin.enabled).length
+
+  const handleTestAI = async () => {
+    if (aiTesting) return
+    setAiTesting(true)
+    setAiTestResult(null)
+    try {
+      const result = await api.testAI({
+        ai_api_url: form.aiApiUrl.trim(),
+        ai_api_key: form.aiApiKey.trim(),
+        ai_model: form.aiModel.trim(),
+      })
+      const parts = [result.message || '连接成功']
+      if (result.model) parts.push(`模型：${result.model}`)
+      if (typeof result.latency_ms === 'number') parts.push(`${result.latency_ms}ms`)
+      if (result.reply) parts.push(`回复：${result.reply}`)
+      setAiTestResult({ kind: 'success', text: parts.join(' · ') })
+      onToast('success', 'AI 配置检测成功')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'AI 配置检测失败'
+      setAiTestResult({ kind: 'error', text: message })
+      onToast('error', message)
+    } finally {
+      setAiTesting(false)
+    }
+  }
+
+  const openCreateThemeDialog = () => {
+    const index = form.aiRecommendThemes.length + 1
+    const name = `主题${index}`
+    setThemeDraft({
+      id: `theme-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      keywords: '',
+      directory: name,
+      schedule_time: '08:00',
+      schedule_mode: 'daily',
+      schedule_weekdays: [1, 3, 5],
+      schedule_interval_days: 2,
+      schedule_start_date: localDateInputValue(),
+      voice_command: `刷新本地${name}`,
+      count: 8,
+      schedule_enabled: true,
+    })
+    setThemeDialogError('')
+    setThemeDialogMode('create')
+  }
+
+  const openEditThemeDialog = (theme: AIRecommendTheme) => {
+    setThemeDraft({
+      ...theme,
+      schedule_mode: theme.schedule_mode || 'daily',
+      schedule_weekdays: theme.schedule_weekdays?.length ? theme.schedule_weekdays : [1, 3, 5],
+      schedule_interval_days: theme.schedule_interval_days || 2,
+      schedule_start_date: theme.schedule_start_date || localDateInputValue(),
+    })
+    setThemeDialogError('')
+    setThemeDialogMode('edit')
+  }
+
+  const closeThemeDialog = () => {
+    setThemeDialogMode(null)
+    setThemeDraft(null)
+    setThemeDialogError('')
+  }
+
+  const updateThemeDraft = <K extends keyof AIRecommendTheme>(key: K, value: AIRecommendTheme[K]) => {
+    setThemeDraft((prev) => {
+      if (!prev) return prev
+      const next = { ...prev, [key]: value }
+      if (key === 'name' && typeof value === 'string') {
+        // 主题名称、下载目录和语音唤醒命令保持联动，修改名称时同步更新。
+        next.directory = value
+        next.voice_command = `刷新本地${value}`
+      }
+      return next
+    })
+    setThemeDialogError('')
+  }
+
+  const toggleThemeWeekday = (day: number) => {
+    setThemeDraft((prev) => {
+      if (!prev) return prev
+      const current = prev.schedule_weekdays || []
+      const nextDays = current.includes(day)
+        ? current.filter((item) => item !== day)
+        : [...current, day].sort((a, b) => a - b)
+      return { ...prev, schedule_weekdays: nextDays }
+    })
+    setThemeDialogError('')
+  }
+
+  const saveThemeDialog = () => {
+    if (!themeDraft || !themeDialogMode) return
+    const name = themeDraft.name.trim()
+    if (!name) {
+      setThemeDialogError('请填写主题名称')
+      return
+    }
+    const directory = themeDraft.directory.trim() || name
+    const voiceCommand = themeDraft.voice_command.trim() || `刷新本地${name}`
+    const scheduleMode: ThemeScheduleMode = themeDraft.schedule_mode || 'daily'
+    const scheduleWeekdays = Array.from(new Set(themeDraft.schedule_weekdays || [])).sort((a, b) => a - b)
+    const scheduleIntervalDays = Number(themeDraft.schedule_interval_days)
+    const scheduleStartDate = (themeDraft.schedule_start_date || '').trim()
+    if (scheduleMode === 'weekdays' && scheduleWeekdays.length === 0) {
+      setThemeDialogError('请至少选择一个定时星期')
+      return
+    }
+    if (
+      scheduleMode === 'interval' &&
+      (!Number.isInteger(scheduleIntervalDays) || scheduleIntervalDays < 1 || scheduleIntervalDays > 365)
+    ) {
+      setThemeDialogError('间隔天数需为 1-365 的整数')
+      return
+    }
+    if (scheduleMode === 'interval' && scheduleStartDate === '') {
+      setThemeDialogError('请选择间隔定时的开始日期')
+      return
+    }
+    const duplicate = form.aiRecommendThemes.some(
+      (theme) =>
+        !(themeDialogMode === 'edit' && theme.id === themeDraft.id) &&
+        theme.name.trim().toLowerCase() === name.toLowerCase(),
+    )
+    if (duplicate) {
+      setThemeDialogError('已存在同名主题，请更换主题名称')
+      return
+    }
+    const duplicateDir = form.aiRecommendThemes.some(
+      (theme) =>
+        !(themeDialogMode === 'edit' && theme.id === themeDraft.id) &&
+        theme.directory.trim().toLowerCase() === directory.toLowerCase(),
+    )
+    if (duplicateDir) {
+      setThemeDialogError('下载目录与其他主题重复，请更换下载目录')
+      return
+    }
+    const duplicateVoice = form.aiRecommendThemes.some(
+      (theme) =>
+        !(themeDialogMode === 'edit' && theme.id === themeDraft.id) &&
+        theme.voice_command.trim().toLowerCase() === voiceCommand.toLowerCase(),
+    )
+    if (duplicateVoice) {
+      setThemeDialogError('语音唤醒命令与其他主题重复，请更换')
+      return
+    }
+    const cleaned: AIRecommendTheme = {
+      ...themeDraft,
+      name,
+      directory,
+      voice_command: voiceCommand,
+      keywords: themeDraft.keywords.trim(),
+      schedule_time: themeDraft.schedule_time.trim() || '08:00',
+      schedule_mode: scheduleMode,
+      schedule_weekdays: scheduleWeekdays,
+      schedule_interval_days:
+        Number.isInteger(scheduleIntervalDays) && scheduleIntervalDays >= 1 ? scheduleIntervalDays : 2,
+      schedule_start_date: scheduleStartDate,
+      count: themeDraft.count || 8,
+    }
+    const nextThemes =
+      themeDialogMode === 'create'
+        ? [...form.aiRecommendThemes, cleaned]
+        : form.aiRecommendThemes.map((theme) => (theme.id === cleaned.id ? cleaned : theme))
+    setForm((prev) => ({
+      ...prev,
+      aiRecommendThemes: nextThemes,
+    }))
+    setDirty(true)
+    setError('')
+    closeThemeDialog()
+    void save({ themeOverride: nextThemes })
+  }
+
+  const openDeleteThemeDialog = (theme: AIRecommendTheme) => {
+    setThemeDeleteTarget(theme)
+    setThemeDeleteFolder(false)
+  }
+
+  const closeDeleteThemeDialog = () => {
+    setThemeDeleteTarget(null)
+    setThemeDeleteFolder(false)
+  }
+
+  const confirmDeleteTheme = () => {
+    const target = themeDeleteTarget
+    if (!target) return
+    const nextThemes = form.aiRecommendThemes.filter((theme) => theme.id !== target.id)
+    setForm((prev) => ({
+      ...prev,
+      aiRecommendThemes: nextThemes,
+    }))
+    let nextPending = pendingFolderDeletes
+    if (themeDeleteFolder && themeDeleteFolderEligible && themeDeleteFolderInfo) {
+      nextPending = pendingFolderDeletes.some((item) => item.id === themeDeleteFolderInfo.id)
+        ? pendingFolderDeletes
+        : [...pendingFolderDeletes, { id: themeDeleteFolderInfo.id, name: themeDeleteFolderInfo.name }]
+      setPendingFolderDeletes(nextPending)
+    }
+    setDirty(true)
+    setError('')
+    closeDeleteThemeDialog()
+    void save({ themeOverride: nextThemes, pendingDeletes: nextPending })
+  }
+
+  const openCreateFolderDialog = () => {
+    setFolderDialogMode('create')
+    setFolderDialogTarget(null)
+    setFolderNameInput('')
+    setFolderError('')
+  }
+
+  const openRenameFolderDialog = (folder: LocalFolderInfo) => {
+    setFolderDialogMode('rename')
+    setFolderDialogTarget(folder)
+    setFolderNameInput(folder.name)
+    setFolderError('')
+  }
+
+  const openDeleteFolderDialog = (folder: LocalFolderInfo) => {
+    setFolderDialogMode('delete')
+    setFolderDialogTarget(folder)
+    setFolderNameInput('')
+    setFolderError('')
+  }
+
+  const closeFolderDialog = () => {
+    if (folderBusy) return
+    setFolderDialogMode(null)
+    setFolderDialogTarget(null)
+    setFolderError('')
+  }
+
+  const submitFolderDialog = async () => {
+    if (!folderDialogMode || folderBusy) return
+    setFolderBusy(true)
+    setFolderError('')
+    try {
+      if (folderDialogMode === 'create') {
+        const name = folderNameInput.trim()
+        if (!name) throw new Error('请输入文件夹歌单名称')
+        const result = await api.createFolderPlaylist(name)
+        onToast('success', `文件夹歌单「${result.playlist.name}」已创建`)
+      } else if (folderDialogMode === 'rename') {
+        if (!folderDialogTarget) return
+        const name = folderNameInput.trim()
+        if (!name) throw new Error('请输入新的文件夹歌单名称')
+        await api.renameFolderPlaylist(folderDialogTarget.id, name)
+        onToast('success', `文件夹歌单已重命名为「${name}」`)
+      } else if (folderDialogMode === 'delete') {
+        if (!folderDialogTarget) return
+        await api.deleteFolderPlaylist(folderDialogTarget.id)
+        onToast('success', `文件夹歌单「${folderDialogTarget.name}」已删除`)
+      }
+      setFolderDialogMode(null)
+      setFolderDialogTarget(null)
+      await loadLibraryFolders()
+    } catch (err) {
+      setFolderError(err instanceof Error ? err.message : '文件夹歌单操作失败')
+    } finally {
+      setFolderBusy(false)
+    }
+  }
+
+  const handleRefreshRecommend = async (themeId?: string) => {
+    if (recommendBusy || saving) return
+    const busyKey = themeId || 'all'
+    setRecommendBusy(busyKey)
+    try {
+      // Newly created/edited themes must be persisted before the backend can
+      // look them up by ID, so save dirty settings automatically first.
+      if (dirty) {
+        const saved = await save({ silent: true })
+        if (!saved) return
+      }
+      const result = await api.refreshSmartRecommendations(themeId)
+      onToast(result.failed > 0 ? 'info' : 'success', result.message || '智能推荐已刷新')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '刷新智能推荐失败'
+      onToast('error', message)
+    } finally {
+      setRecommendBusy('')
+    }
+  }
+
+  const handleTTS = async () => {
+    const did = form.deviceDid || devices.selected_did || devices.devices[0]?.did || ''
+    if (!did) {
+      setDeviceError('请先保存账号并刷新设备')
+      return
+    }
+    setTtsBusy(true)
+    try {
+      await api.tts(did, '小爱同学，MiniHomeMusic 已经连接')
+      onToast('success', '已发送语音，听听音箱有没有回应')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '发送语音失败'
+      setDeviceError(message)
+      onToast('error', message)
+    } finally {
+      setTtsBusy(false)
+    }
+  }
+
+  const settingsCategory = category
+
+  useEffect(() => {
+    window.requestAnimationFrame(() => {
+      document.querySelector('.main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
+    })
+  }, [settingsCategory])
+
+  const selectSettingsCategory = (id: SettingsCategoryId) => {
+    onCategoryChange(id)
+    window.requestAnimationFrame(() => {
+      document.querySelector('.main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
+    })
+  }
+
+  return (
+    <div className="page settings-page">
+      <div className="settings-toolbar">
+        <div className={cx('save-state', dirty && 'is-dirty')}>
+          <span className="status-dot" />
+          {dirty ? '有未保存的修改' : '所有更改已保存'}
+        </div>
+        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !dirty}>
+          {saving ? '保存中…' : '保存更改'}
+        </button>
+      </div>
+
+      {error ? (
+        <div className="banner banner-error" role="alert">
+          {error}
+        </div>
+      ) : null}
+
+      <div className="settings-layout">
+        <aside className="settings-nav" aria-label="设置分类">
+          <nav>
+            {settingsCategories.map((category) => {
+              const Icon = category.icon
+              return (
+                <button
+                  key={category.id}
+                  type="button"
+                  className={cx('settings-nav-item', settingsCategory === category.id && 'is-active')}
+                  aria-current={settingsCategory === category.id ? 'page' : undefined}
+                  onClick={() => selectSettingsCategory(category.id)}
+                >
+                  <Icon size={17} />
+                  <span>{category.label}</span>
+                </button>
+              )
+            })}
+          </nav>
+        </aside>
+        <div className="settings-content">
+      <section className="settings-section" hidden={settingsCategory !== 'account'}>
+        <div className="section-heading">
+          <div>
+            <h2>小米账号与音箱</h2>
+            <p>登录小米账号后即可发现小爱音箱，并把音乐推送到音箱播放。</p>
+          </div>
+          <span className={cx('state-pill', devices.devices.length > 0 && 'is-ok')}>
+            {devices.devices.length > 0 ? `${devices.devices.length} 台设备` : '未连接设备'}
+          </span>
+        </div>
+        <div className="form-grid">
+          <label className="field">
+            <span>小米账号</span>
+            <input
+              type="text"
+              value={form.account}
+              onChange={(event) => update('account', event.target.value)}
+              placeholder="手机号、邮箱或小米 ID"
+              autoComplete="username"
+              spellCheck={false}
+            />
+          </label>
+          <label className="field">
+            <span>
+              密码
+              {settings.password_set ? <em className="saved-mark">已保存</em> : null}
+            </span>
+            <input
+              type="password"
+              value={form.password}
+              onChange={(event) => update('password', event.target.value)}
+              placeholder={settings.password_set ? '留空保持不变' : '输入小米账号密码'}
+              autoComplete="new-password"
+            />
+          </label>
+        </div>
+
+        <div className="account-qr-row">
+          <div className="account-qr-copy">
+            <span className="account-qr-icon" aria-hidden="true">
+              <IconQrCode size={20} />
+            </span>
+            <div>
+              <strong>使用米家 App 扫码登录</strong>
+              <span>推荐优先使用扫码登录，无需输入密码，也能避免新设备安全验证。</span>
+            </div>
+          </div>
+          <button type="button" className="btn btn-outline" onClick={() => setQrLoginOpen(true)}>
+            <IconQrCode size={16} />
+            扫码登录
+          </button>
+        </div>
+
+        <details className="advanced-details" open={!settings.password_set && settings.cookie_set}>
+          <summary>
+            使用 Cookie 登录（可选）
+            {settings.cookie_set ? <em className="saved-mark">已保存</em> : null}
+          </summary>
+          <label className="field">
+            <span>登录 Cookie</span>
+            <textarea
+              rows={2}
+              value={form.cookie}
+              onChange={(event) => update('cookie', event.target.value)}
+              placeholder={settings.cookie_set ? '留空保持不变' : 'userId=...; passToken=... 或 userId=...; serviceToken=...'}
+              spellCheck={false}
+            />
+            <small>遇到小米安全验证时，可填入从浏览器登录获取的 Cookie，或复用旧版目录中的 .mi.token。</small>
+          </label>
+        </details>
+
+        <div className="device-row">
+          <label className="field">
+            <span>默认小爱音箱</span>
+            <select
+              value={form.deviceDid}
+              onChange={(event) => update('deviceDid', event.target.value)}
+              disabled={devices.devices.length === 0}
+            >
+              <option value="">
+                {devices.devices.length === 0 ? '暂无设备，先保存并刷新' : '自动选择第一台设备'}
+              </option>
+              {devices.devices.map((device) => (
+                <option key={device.did} value={device.did}>
+                  {device.name}（{device.hardware || device.did}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="device-actions">
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={handleRefreshClick}
+              disabled={saving || refreshing}
+            >
+              <IconRefresh size={16} className={refreshing ? 'spin' : undefined} />
+              {refreshing ? '连接中…' : dirty ? '保存并连接设备' : '刷新设备'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => void handleTTS()}
+              disabled={ttsBusy || !selectedDevice}
+              title={selectedDevice ? '让音箱说一句话测试连接' : '连接设备后可用'}
+            >
+              <IconSpeaker size={16} />
+              {ttsBusy ? '发送中…' : '语音测试'}
+            </button>
+          </div>
+        </div>
+        {deviceError ? <p className="field-error">{deviceError}</p> : null}
+        <label className="toggle-field voice-toggle">
+          <input
+            type="checkbox"
+            checked={form.voiceEnabled}
+            onChange={(event) => update('voiceEnabled', event.target.checked)}
+          />
+          <span>
+            <strong>启用语音口令</strong>
+            <small>
+              开启后，对小爱说“播放本地歌曲 卡农”“播放歌曲 卡农”“播放 卡农”“播放周杰伦的歌”“播放歌单 纯音乐”“下一首”“暂停”“停止播放”等，MiniHomeMusic
+              会识别语音记录并在音箱上播放服务器曲库；曲库没有匹配歌曲或歌单时会自动在线搜索并下载到音乐目录的“自动下载”文件夹再播放。完整指令可在左侧“语音帮助”页面查看，也可在日志中查看匹配情况。
+            </small>
+          </span>
+        </label>
+        <p className="field-hint">
+          小米账号密码仅保存在本机的配置文件中。频繁登录可能触发小米风控，建议连接成功后不要反复刷新设备。
+        </p>
+      </section>
+
+      <section className="settings-section" hidden={settingsCategory !== 'playback'}>
+        <div className="section-heading">
+          <div>
+            <h2>播放与访问地址</h2>
+            <p>小爱音箱需要能访问这个地址来拉取音乐流。填写运行 MiniHomeMusic 这台电脑的局域网地址。</p>
+          </div>
+        </div>
+        <label className="field">
+          <span>主机地址</span>
+          <input
+            type="url"
+            value={form.hostname}
+            onChange={(event) => update('hostname', event.target.value)}
+            placeholder="http://192.168.1.10:8090"
+            spellCheck={false}
+          />
+          <small>留空时会自动使用当前浏览器访问的地址；用 localhost 打开网页时，音箱通常无法访问，建议填写局域网 IP。</small>
+        </label>
+        {system.lan_urls.length > 0 ? (
+          <div className="url-suggestions">
+            <span>本机检测到的地址</span>
+            <div>
+              {system.lan_urls.slice(0, 4).map((lanURL) => (
+                <button
+                  key={lanURL}
+                  type="button"
+                  className={cx('url-chip', form.hostname === lanURL && 'is-active')}
+                  onClick={() => update('hostname', lanURL)}
+                >
+                  {lanURL}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        <div className="form-grid playback-playlist-options">
+          <label className="field">
+            <span>播放歌单起始歌曲</span>
+            <select
+              value={form.playlistStartMode}
+              onChange={(event) =>
+                update('playlistStartMode', event.target.value as SettingsForm['playlistStartMode'])
+              }
+            >
+              <option value="random">从随机一首开始</option>
+              <option value="first">从第一首开始</option>
+            </select>
+            <small>点击“播放全部”或通过语音播放歌单时生效；默认从随机一首开始。</small>
+          </label>
+          <label className="field">
+            <span>播放歌单播放方式</span>
+            <select
+              value={form.playlistPlayMode}
+              onChange={(event) =>
+                update('playlistPlayMode', event.target.value as SettingsForm['playlistPlayMode'])
+              }
+            >
+              <option value="shuffle">随机播放</option>
+              <option value="repeat_all">顺序循环播放</option>
+            </select>
+            <small>开始播放歌单时会自动切换到所选播放模式；默认随机播放。</small>
+          </label>
+        </div>
+        <label className="toggle-field">
+          <input
+            type="checkbox"
+            checked={form.fadeEnabled}
+            onChange={(event) => update('fadeEnabled', event.target.checked)}
+          />
+          <span>
+            <strong>切歌渐入渐出</strong>
+            <small>
+              切换歌曲或自动下一首时，先淡出当前音量再淡入新歌。浏览器使用本地音量渐变；小爱音箱通过音量指令分步渐变，因此切歌时会多出约
+              1～3 秒的过渡时间（取决于音箱响应速度）。
+            </small>
+          </span>
+        </label>
+      </section>
+
+      <section className="settings-section" hidden={settingsCategory !== 'library'}>
+        <div className="section-heading">
+          <div>
+            <h2>本地曲库</h2>
+            <p>MiniHomeMusic 会递归扫描音乐目录，一级子文件夹会自动成为歌单。</p>
+          </div>
+          <span className="state-pill">{library.status.tracks} 首歌曲</span>
+        </div>
+        <div className="form-grid">
+          <div className="field">
+            <span>音乐目录</span>
+            <div className="path-input-row">
+              <input
+                type="text"
+                value={form.musicPath}
+                onChange={(event) => update('musicPath', event.target.value)}
+                placeholder="./music 或 /mnt/music"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => setDirPickerOpen(true)}
+              >
+                <IconFolder size={15} />
+                选择目录
+              </button>
+            </div>
+            <small>支持 mp3、flac、m4a、wav、ogg、opus、aac 等常见格式；也可以点击“选择目录”从根目录开始选择文件夹。</small>
+          </div>
+          <label className="field">
+            <span>忽略的文件夹</span>
+            <input
+              type="text"
+              value={form.excludeDirs}
+              onChange={(event) => update('excludeDirs', event.target.value)}
+              placeholder="tmp, cache, @eaDir"
+              spellCheck={false}
+            />
+            <small>用逗号分隔，扫描时会跳过这些文件夹。</small>
+          </label>
+        </div>
+        {musicPathChanged ? (
+          <label className="toggle-field migrate-music-toggle">
+            <input
+              type="checkbox"
+              checked={migrateMusicFiles}
+              onChange={(event) => setMigrateMusicFiles(event.target.checked)}
+            />
+            <span>
+              <strong>迁移原音乐目录下的文件</strong>
+              <small>
+                保存时会把原目录“{settings.music_path || './music'}”中的歌曲和子文件夹移动到新目录；不勾选则只切换音乐目录，原文件保留在原处。
+              </small>
+            </span>
+          </label>
+        ) : null}
+        <div className="library-status-row">
+          <span>
+            {library.status.scanning
+              ? '正在扫描音乐目录…'
+              : library.status.error
+                ? `上次扫描失败：${library.status.error}`
+                : `最近扫描：${formatDateTime(library.status.last_scan)}`}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onRefreshLibrary}
+            disabled={library.status.scanning}
+          >
+            <IconRefresh size={16} className={library.status.scanning ? 'spin' : undefined} />
+            {library.status.scanning ? '扫描中…' : '重新扫描'}
+          </button>
+        </div>
+        <div className="folder-manage-head">
+          <div>
+            <strong>本地文件夹歌单</strong>
+            <span>音乐目录下的一级子文件夹；可改名、删除或新增</span>
+          </div>
+          <button type="button" className="btn btn-outline" onClick={openCreateFolderDialog}>
+            <IconPlus size={15} />
+            新增文件夹歌单
+          </button>
+        </div>
+        {aiManagedFolderCount > 0 ? (
+          <p className="field-hint">
+            另有 {aiManagedFolderCount} 个 AI 推荐主题歌单已从本地文件夹歌单中移出，请在
+            <button type="button" className="text-link" onClick={() => selectSettingsCategory('ai')}>
+              「AI 推荐」
+            </button>
+            中管理或刷新。
+          </p>
+        ) : null}
+        {foldersLoading && localLibraryFolders.length === 0 ? (
+          <p className="field-hint">正在读取文件夹歌单…</p>
+        ) : localLibraryFolders.length === 0 ? (
+          <p className="field-hint">
+            {aiManagedFolderCount > 0
+              ? '没有其它本地文件夹歌单，可点击“新增文件夹歌单”创建。'
+              : '还没有本地文件夹歌单，可点击“新增文件夹歌单”创建。'}
+          </p>
+        ) : (
+          <div className="folder-manage-list">
+            {localLibraryFolders.map((folder) => (
+              <div className="folder-manage-row" key={folder.id}>
+                <div className="folder-row-main">
+                  <strong>{folder.name}</strong>
+                  <span>
+                    {folder.track_count} 首歌曲
+                    {folder.total_duration > 0 ? ` · 总时长 ${formatTotalDuration(folder.total_duration)}` : ''}
+                    {` · 总大小 ${formatBytes(folder.total_size)}`}
+                    {` · 创建于 ${formatDateTime(folder.created_at)}`}
+                  </span>
+                </div>
+                <div className="folder-row-actions">
+                  <button type="button" className="btn btn-ghost" onClick={() => openRenameFolderDialog(folder)}>
+                    改名
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost folder-delete-btn"
+                    onClick={() => openDeleteFolderDialog(folder)}
+                  >
+                    <IconTrash size={14} />
+                    删除
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="settings-section" hidden={settingsCategory !== 'plugins'}>
+        <div className="section-heading">
+          <div>
+            <h2>MusicFree 下载插件</h2>
+            <p>在系统设置中统一管理下载插件：添加、删除、调整优先顺序、启用或禁用。兼容 MusicFree 格式的 JS 插件脚本，支持官方插件列表与直接粘贴 xiaowo.js、htqyy.js 等脚本地址。</p>
+          </div>
+          <span className={cx('state-pill', enabledPluginCount > 0 && 'is-ok')}>
+            {plugins.length > 0 ? `${enabledPluginCount}/${plugins.length} 个已启用` : '未安装插件'}
+          </span>
+        </div>
+        <label className="field">
+          <span>插件列表地址</span>
+          <input
+            type="url"
+            value={form.pluginListUrl}
+            onChange={(event) => update('pluginListUrl', event.target.value)}
+            placeholder="https://raw.gitcode.com/maotoumao/MusicFreePlugins/raw/master/plugins.json"
+            spellCheck={false}
+          />
+          <small>修改后点击右上角“保存更改”，再点击下方“刷新插件列表”。默认使用 MusicFree 官方插件列表。</small>
+        </label>
+        <div className="plugin-install-row">
+          <label className="field">
+            <span>直接安装插件脚本地址</span>
+            <input
+              type="url"
+              value={pluginUrl}
+              onChange={(event) => setPluginUrl(event.target.value)}
+              placeholder="https://gitee.com/kevinr/tvbox/raw/master/musicfree/plugins/xiaowo.js"
+              spellCheck={false}
+            />
+            <small>支持 MusicFree 标准 CommonJS 插件脚本；安装成功后自动启用。</small>
+          </label>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleInstallDirect}
+            disabled={!pluginUrl.trim() || Boolean(pluginBusy)}
+          >
+            {pluginBusy === `install:${pluginUrl.trim()}` ? '安装中…' : '安装插件'}
+          </button>
+        </div>
+        <div className="plugin-upload-row">
+          <label className={cx('btn btn-outline plugin-upload-btn', Boolean(pluginBusy) && 'is-disabled')}>
+            {pluginBusy.startsWith('upload:') ? '上传中…' : '上传插件文件'}
+            <input
+              type="file"
+              accept=".js,.cjs,application/javascript,text/javascript"
+              onChange={handleUploadPlugin}
+              disabled={Boolean(pluginBusy)}
+            />
+          </label>
+          <span className="field-hint">
+            选择本地 MusicFree 插件脚本（.js / .cjs）上传安装；同一文件名再次上传会更新该插件。
+          </span>
+        </div>
+        <div className="plugin-store-head">
+          <span>插件列表</span>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => void handleLoadStore()}
+            disabled={storeLoading}
+          >
+            <IconRefresh size={16} className={storeLoading ? 'spin' : undefined} />
+            {storeLoading ? '加载中…' : '刷新插件列表'}
+          </button>
+        </div>
+        {storeLoaded && storeItems.length > 0 ? (
+          <div className="plugin-store-list">
+            {storeItems.map((item) => {
+              const busy = pluginBusy === `store:${item.url}`
+              return (
+                <div className="plugin-store-row" key={item.url}>
+                  <div className="plugin-row-main">
+                    <strong>{item.name}</strong>
+                    <span>
+                      {item.version ? `v${item.version} · ` : ''}
+                      {item.url}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={cx('btn', item.installed ? 'btn-outline' : 'btn-primary')}
+                    onClick={() => handleInstallFromStore(item)}
+                    disabled={Boolean(pluginBusy)}
+                  >
+                    {busy ? '处理中…' : item.installed ? '更新' : '安装'}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="field-hint">
+            {storeLoaded ? '插件列表为空。' : '点击“刷新插件列表”从订阅地址获取可选插件；也可以直接粘贴插件脚本地址安装。'}
+          </p>
+        )}
+        {plugins.length > 0 ? (
+          <>
+            <p className="field-hint plugin-order-hint">
+              优先级按从上到下排列：越靠前越优先参与搜索和自动下载；使用 ↑ / ↓ 调整顺序。
+            </p>
+            <div className="plugin-installed-list">
+              {plugins.map((plugin, index) => {
+                const busy = pluginBusy.includes(plugin.id)
+                const supportsPlayback = plugin.methods?.includes('getMediaSource')
+                return (
+                  <div className={cx('plugin-card', !plugin.enabled && 'is-disabled')} key={plugin.id}>
+                    <div className="plugin-card-head">
+                      <div className="plugin-row-main">
+                        <strong>
+                          <span className="plugin-index">#{index + 1}</span>
+                          {plugin.name}
+                          {plugin.version ? <em>v{plugin.version}</em> : null}
+                        </strong>
+                      <span>
+                        {plugin.platform}
+                        {plugin.author ? ` · ${plugin.author}` : ''}
+                        {supportsPlayback ? ' · 支持播放/下载' : ' · 仅搜索'}
+                        {plugin.description ? ` · ${plugin.description}` : ''}
+                      </span>
+                      <span title={plugin.url || plugin.upload_name || ''}>
+                        {plugin.url || (plugin.upload_name ? `上传文件：${plugin.upload_name}` : '本地上传文件')}
+                      </span>
+                    </div>
+                    <div className="plugin-actions">
+                      <div className="plugin-order-buttons" aria-label="调整插件优先顺序">
+                        <button
+                          type="button"
+                          className="btn btn-ghost plugin-order-btn"
+                          title="提高优先级"
+                          aria-label="提高优先级"
+                          onClick={() => handleMovePlugin(plugin, -1)}
+                          disabled={Boolean(pluginBusy) || index === 0}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost plugin-order-btn"
+                          title="降低优先级"
+                          aria-label="降低优先级"
+                          onClick={() => handleMovePlugin(plugin, 1)}
+                          disabled={Boolean(pluginBusy) || index === plugins.length - 1}
+                        >
+                          ↓
+                        </button>
+                      </div>
+                      <label className="plugin-toggle">
+                        <input
+                          type="checkbox"
+                          checked={plugin.enabled}
+                          onChange={(event) => handleTogglePlugin(plugin, event.target.checked)}
+                          disabled={Boolean(pluginBusy)}
+                        />
+                        启用
+                      </label>
+                      {plugin.url ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          onClick={() => handleUpdatePlugin(plugin)}
+                          disabled={Boolean(pluginBusy)}
+                        >
+                          {pluginBusy === `update:${plugin.id}` ? '更新中…' : '更新'}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => handleRemovePlugin(plugin)}
+                        disabled={Boolean(pluginBusy)}
+                      >
+                        {pluginBusy === `remove:${plugin.id}` ? '移除中…' : '移除'}
+                      </button>
+                    </div>
+                  </div>
+                  {plugin.error ? <p className="field-error">{plugin.error}</p> : null}
+                  {plugin.variables && plugin.variables.length > 0 ? (
+                    <div className="plugin-variables">
+                      <div className="form-grid">
+                        {plugin.variables.map((variable) => (
+                          <label className="field" key={variable.key}>
+                            <span>{variable.name || variable.key}</span>
+                            <input
+                              type={variable.type === 'password' ? 'password' : 'text'}
+                              value={pluginVariableValue(plugin, variable.key)}
+                              onChange={(event) =>
+                                handlePluginVariableChange(plugin, variable.key, event.target.value)
+                              }
+                              placeholder={variable.hint || variable.key}
+                              spellCheck={false}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => handleSavePluginVariables(plugin)}
+                        disabled={Boolean(pluginBusy)}
+                      >
+                        {pluginBusy === `vars:${plugin.id}` ? '保存中…' : '保存插件配置'}
+                      </button>
+                    </div>
+                  ) : null}
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        ) : null}
+        {pluginError ? <p className="field-error">{pluginError}</p> : null}
+      </section>
+
+      <section className="settings-section" hidden={settingsCategory !== 'ai'}>
+        <div className="section-heading">
+          <div>
+            <h2>AI 自动选歌与智能推荐</h2>
+            <p>
+              配置兼容 OpenAI Chat Completions 的接口后，可在语音自动下载前让大模型选择最匹配歌曲，并按计划推荐热门歌曲缓存到“智能推荐”文件夹。
+            </p>
+          </div>
+          <span className={cx('state-pill', form.aiSelectEnabled && 'is-ok')}>
+            {form.aiSelectEnabled ? '已启用' : '未启用'}
+          </span>
+        </div>
+        <div className="form-grid">
+          <label className="field">
+            <span>AI 接口地址</span>
+            <input
+              type="url"
+              value={form.aiApiUrl}
+              onChange={(event) => update('aiApiUrl', event.target.value)}
+              placeholder="https://api.openai.com/v1/chat/completions"
+              spellCheck={false}
+            />
+            <small>填写完整的 Chat Completions 地址；填写以 /v1 结尾的地址时会自动补全 /chat/completions。</small>
+          </label>
+          <label className="field">
+            <span>模型名称</span>
+            <input
+              type="text"
+              value={form.aiModel}
+              onChange={(event) => update('aiModel', event.target.value)}
+              placeholder="例如：gpt-4o-mini、deepseek-chat"
+              spellCheck={false}
+            />
+            <small>请求中使用的 model 字段，需与接口提供方一致。</small>
+          </label>
+          <label className="field">
+            <span>
+              API Key
+              {settings.ai_api_key_set ? <em className="saved-mark">已保存</em> : null}
+            </span>
+            <input
+              type="password"
+              value={form.aiApiKey}
+              onChange={(event) => update('aiApiKey', event.target.value)}
+              placeholder={settings.ai_api_key_set ? '留空保持不变' : '输入 API Key（本地模型可留空）'}
+              autoComplete="new-password"
+              spellCheck={false}
+            />
+            <small>API Key 仅保存在本机配置文件中，读取接口不会返回。</small>
+          </label>
+        </div>
+        <div className="ai-test-row">
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => void handleTestAI()}
+            disabled={aiTesting}
+          >
+            <IconCheck size={16} />
+            {aiTesting ? '检测中…' : '检测'}
+          </button>
+          {aiTestResult ? (
+            <span className={cx('ai-test-result', aiTestResult.kind === 'success' ? 'is-ok' : 'is-error')} role="status">
+              {aiTestResult.text}
+            </span>
+          ) : (
+            <span className="field-hint">
+              检测会使用当前填写的接口地址、模型名称和 API Key（留空 API Key 时使用已保存值）发送一条短消息。
+            </span>
+          )}
+        </div>
+        <label className="toggle-field">
+          <input
+            type="checkbox"
+            checked={form.aiSelectEnabled}
+            onChange={(event) => update('aiSelectEnabled', event.target.checked)}
+          />
+          <span>
+            <strong>启用 AI 自动选歌</strong>
+            <small>
+              仅影响语音口令触发的自动搜索下载：AI 从候选中选出最匹配歌曲后优先尝试下载；AI 调用失败时回退到本地匹配排序，AI 明确返回无匹配结果时不会下载。
+            </small>
+          </span>
+        </label>
+        <div className="ai-recommend-block">
+          <div className="section-heading">
+            <div>
+              <h3>AI推荐主题</h3>
+              <p>
+                每个主题独立设置个人喜好、下载目录、定时周期、是否启用定时和语音唤醒命令；AI 推荐主题对应的歌单会在歌单列表中显示 AI 标识，不重复出现在本地文件夹歌单列表中，请在此处统一修改主题、更换下载目录或刷新歌单。
+              </p>
+            </div>
+            <button type="button" className="btn btn-outline" onClick={openCreateThemeDialog}>
+              <IconPlus size={15} />
+              新增主题
+            </button>
+          </div>
+          {form.aiRecommendThemes.length === 0 ? (
+            <p className="field-hint theme-empty-hint">还没有 AI 推荐主题，点击“新增主题”创建。</p>
+          ) : (
+            <div className="recommend-theme-list">
+              {form.aiRecommendThemes.map((theme, index) => (
+                <div className="recommend-theme-item" key={theme.id}>
+                  <div className="recommend-theme-summary">
+                    <div className="recommend-theme-title">
+                      <strong>#{index + 1} {theme.name || '未命名主题'}</strong>
+                      <span className={cx('theme-status-pill', theme.schedule_enabled && 'is-on')}>
+                        {theme.schedule_enabled ? '定时已启用' : '定时未启用'}
+                      </span>
+                    </div>
+                    <div className="recommend-theme-meta">
+                      <span>下载目录：{theme.directory || '未设置'}</span>
+                      <span>定时计划：{formatThemeSchedule(theme)}</span>
+                      <span>每次 {theme.count} 首</span>
+                      <span>语音命令：{theme.voice_command || '未设置'}</span>
+                      {theme.keywords ? <span>个人喜好：{theme.keywords}</span> : null}
+                    </div>
+                  </div>
+                  <div className="recommend-theme-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => void handleRefreshRecommend(theme.id)}
+                      disabled={Boolean(recommendBusy) || saving}
+                    >
+                      <IconRefresh
+                        size={15}
+                        className={recommendBusy === theme.id ? 'spin' : undefined}
+                      />
+                      {recommendBusy === theme.id ? '刷新中…' : '立即刷新'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => openEditThemeDialog(theme)}
+                      disabled={Boolean(recommendBusy)}
+                    >
+                      修改
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost theme-remove"
+                      onClick={() => openDeleteThemeDialog(theme)}
+                      disabled={Boolean(recommendBusy)}
+                    >
+                      <IconTrash size={15} />
+                      删除
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="recommend-actions">
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => void handleRefreshRecommend()}
+              disabled={Boolean(recommendBusy) || saving || form.aiRecommendThemes.length === 0}
+            >
+              <IconRefresh size={16} className={recommendBusy === 'all' ? 'spin' : undefined} />
+              {recommendBusy === 'all' ? '推荐刷新中…' : '立即刷新全部主题'}
+            </button>
+            <span className="field-hint">
+              会先自动保存当前设置，再调用已配置的 AI 接口并下载到各主题目录，可能需要几分钟。语音说“刷新智能推荐歌单”也会刷新全部主题。
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-section" hidden={settingsCategory !== 'network'}>
+        <div className="section-heading">
+          <div>
+            <h2>在线搜歌与网络</h2>
+            <p>内置网易云搜索与播放代理；也可以在上方安装 MusicFree 插件扩展更多音源。需要时为它们配置网络代理。</p>
+          </div>
+          <span className="state-pill is-ok">
+            网易云 · 内置{enabledPluginCount > 0 ? ` + ${enabledPluginCount} 个插件` : ''}
+          </span>
+        </div>
+        <label className="field">
+          <span>网络代理（可选）</span>
+          <input
+            type="text"
+            value={form.proxy}
+            onChange={(event) => update('proxy', event.target.value)}
+            placeholder="http://127.0.0.1:7890"
+            spellCheck={false}
+          />
+          <small>仅影响在线搜歌与在线音频代理，留空表示直连。</small>
+        </label>
+      </section>
+
+      <section className="settings-section about-section" hidden={settingsCategory !== 'about'}>
+        <div className="section-heading">
+          <div>
+            <h2>关于 MiniHomeMusic</h2>
+            <p>Go 后端与前端资源打包在同一个可执行文件中，复制文件即可完成部署。</p>
+          </div>
+        </div>
+        <dl className="about-grid">
+          <div>
+            <dt>版本</dt>
+            <dd>v{system.version}</dd>
+          </div>
+          <div>
+            <dt>监听地址</dt>
+            <dd>{system.bind}:{system.port}</dd>
+          </div>
+          <div>
+            <dt>配置文件</dt>
+            <dd>{system.config_path}</dd>
+          </div>
+          <div>
+            <dt>音乐目录</dt>
+            <dd>{system.music_path}</dd>
+          </div>
+        </dl>
+        <p className="about-note">
+          <IconCheck size={15} />
+          无需 Python、Node.js 或 Docker 即可运行；前端已内嵌在二进制中。
+        </p>
+        <div className="about-actions">
+          <a className="btn btn-outline" href="/api/logs?download=1">
+            下载诊断日志
+          </a>
+          <a className="btn btn-ghost" href="/api/logs" target="_blank" rel="noreferrer">
+            查看最近日志
+          </a>
+          <span className="about-actions-note">日志已脱敏，不包含密码、Cookie 或 token。</span>
+        </div>
+      </section>
+        </div>
+      </div>
+
+      {themeDialogMode && themeDraft ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            closeThemeDialog()
+          }}
+        >
+          <div
+            className="modal-card theme-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="theme-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="theme-dialog-title">{themeDialogMode === 'create' ? '新增 AI 推荐主题' : '修改 AI 推荐主题'}</h3>
+            <p>每个主题独立设置下载目录、定时周期、个人喜好与语音唤醒命令，保存设置后生效。</p>
+            <div className="theme-dialog-form">
+              <div className="form-grid">
+                <label className="field">
+                  <span>主题名称</span>
+                  <input
+                    type="text"
+                    value={themeDraft.name}
+                    onChange={(event) => updateThemeDraft('name', event.target.value)}
+                    placeholder="例如：轻音乐"
+                    spellCheck={false}
+                    autoFocus
+                  />
+                  <small>修改主题名称时，下载目录与语音唤醒命令会自动同步更新。</small>
+                </label>
+                <label className="field">
+                  <span>个人喜好信息</span>
+                  <input
+                    type="text"
+                    value={themeDraft.keywords}
+                    onChange={(event) => updateThemeDraft('keywords', event.target.value)}
+                    placeholder="例如：钢琴、久石让、放松、90年代"
+                    spellCheck={false}
+                  />
+                  <small>用于引导 AI 在该主题下的推荐方向，留空则按主题名称推荐。</small>
+                </label>
+                <label className="field">
+                  <span>下载目录</span>
+                  <input
+                    type="text"
+                    value={themeDraft.directory}
+                    onChange={(event) => updateThemeDraft('directory', event.target.value)}
+                    placeholder="默认与主题名称相同，例如：轻音乐"
+                    spellCheck={false}
+                  />
+                  <small>相对于音乐目录，默认与主题名称相同；每个主题目录需不同。</small>
+                </label>
+                <label className="field">
+                  <span>每次推荐数量</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={themeDraft.count}
+                    onChange={(event) =>
+                      updateThemeDraft('count', Number.parseInt(event.target.value, 10) || 0)
+                    }
+                  />
+                  <small>每次最多 30 首；已缓存的同歌名/歌手歌曲不会重复下载。</small>
+                </label>
+                <label className="field">
+                  <span>语音唤醒命令</span>
+                  <input
+                    type="text"
+                    value={themeDraft.voice_command}
+                    onChange={(event) => updateThemeDraft('voice_command', event.target.value)}
+                    placeholder={`例如：刷新本地${themeDraft.name || '轻音乐'}`}
+                    spellCheck={false}
+                  />
+                  <small>对音箱说该命令即可单独刷新此主题；各主题命令不能重复。</small>
+                </label>
+                <div className="field schedule-field">
+                  <span>定时时间</span>
+                  <div className="theme-schedule-row">
+                    <input
+                      type="text"
+                      value={themeDraft.schedule_time}
+                      onChange={(event) => updateThemeDraft('schedule_time', event.target.value)}
+                      placeholder="08:00"
+                      spellCheck={false}
+                    />
+                    <label className="plugin-toggle schedule-toggle">
+                      <input
+                        type="checkbox"
+                        checked={themeDraft.schedule_enabled}
+                        onChange={(event) => updateThemeDraft('schedule_enabled', event.target.checked)}
+                      />
+                      启用定时
+                    </label>
+                  </div>
+                  <div className="schedule-mode-grid">
+                    <label className="field">
+                      <span>重复方式</span>
+                      <select
+                        value={themeDraft.schedule_mode || 'daily'}
+                        onChange={(event) =>
+                          updateThemeDraft('schedule_mode', event.target.value as ThemeScheduleMode)
+                        }
+                      >
+                        <option value="daily">每天</option>
+                        <option value="weekdays">指定星期</option>
+                        <option value="interval">间隔天数</option>
+                      </select>
+                    </label>
+                    {themeDraft.schedule_mode === 'interval' ? (
+                      <>
+                        <label className="field">
+                          <span>间隔天数</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={365}
+                            value={themeDraft.schedule_interval_days}
+                            onChange={(event) =>
+                              updateThemeDraft(
+                                'schedule_interval_days',
+                                Number.parseInt(event.target.value, 10) || 0,
+                              )
+                            }
+                          />
+                          <small>每隔 N 天执行一次，1-365 天。</small>
+                        </label>
+                        <label className="field">
+                          <span>开始日期</span>
+                          <input
+                            type="date"
+                            value={themeDraft.schedule_start_date}
+                            onChange={(event) => updateThemeDraft('schedule_start_date', event.target.value)}
+                          />
+                          <small>从该日期起按间隔天数计算执行日。</small>
+                        </label>
+                      </>
+                    ) : null}
+                  </div>
+                  {themeDraft.schedule_mode === 'weekdays' ? (
+                    <div className="weekday-picker" role="group" aria-label="选择每周定时星期">
+                      {themeWeekdayOptions.map((day) => {
+                        const selected = (themeDraft.schedule_weekdays || []).includes(day.value)
+                        return (
+                          <label key={day.value} className={cx('weekday-chip', selected && 'is-active')}>
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() => toggleThemeWeekday(day.value)}
+                            />
+                            <span>{day.label}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                  <small>
+                    本地时间 HH:MM，多个时间用逗号分隔；可设为每天、每周指定几天（如周一、三、五）或每隔 N 天从开始日期执行。勾选“启用定时”后按此计划自动刷新。
+                  </small>
+                </div>
+              </div>
+              {themeDialogError ? (
+                <p className="field-error" role="alert">
+                  {themeDialogError}
+                </p>
+              ) : null}
+              <div className="modal-actions">
+                <button type="button" className="btn btn-outline" onClick={closeThemeDialog}>
+                  取消
+                </button>
+                <button type="button" className="btn btn-primary" onClick={saveThemeDialog}>
+                  {themeDialogMode === 'create' ? '添加主题' : '保存修改'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {dirPickerOpen ? (
+        <DirectoryPicker
+          title="选择音乐目录"
+          onSelect={(path) => {
+            update('musicPath', path)
+            setDirPickerOpen(false)
+          }}
+          onClose={() => setDirPickerOpen(false)}
+        />
+      ) : null}
+
+      {qrLoginOpen ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => setQrLoginOpen(false)}
+        >
+          <div
+            className="modal-card settings-qr-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settings-qr-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="settings-qr-head">
+              <span className="settings-qr-icon" aria-hidden="true">
+                <IconQrCode size={22} />
+              </span>
+              <div>
+                <h3 id="settings-qr-title">米家 App 扫码登录</h3>
+                <p>打开手机米家 App 扫一扫并确认登录，成功后会自动刷新小爱音箱列表。</p>
+              </div>
+            </div>
+            <QRLoginPanel autoStart onAuthenticated={handleQRAuthenticated} />
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline" onClick={() => setQrLoginOpen(false)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {themeDeleteTarget ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            closeDeleteThemeDialog()
+          }}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="theme-delete-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="theme-delete-title">删除 AI 推荐主题？</h3>
+            <p>
+              确定删除 AI 推荐主题「{themeDeleteTarget.name || '未命名'}」吗？删除后需点击“保存更改”生效。
+            </p>
+            {themeDeleteFolderInfo ? (
+              <label className="toggle-field theme-delete-option">
+                <input
+                  type="checkbox"
+                  checked={themeDeleteFolder}
+                  disabled={!themeDeleteFolderEligible}
+                  onChange={(event) => setThemeDeleteFolder(event.target.checked)}
+                />
+                <span>
+                  <strong>同时删除歌单「{themeDeleteFolderInfo.name}」</strong>
+                  <small>
+                    {themeDeleteFolderEligible
+                      ? `该歌单当前有 ${themeDeleteFolderInfo.track_count} 首歌曲（${formatBytes(themeDeleteFolderInfo.total_size)}），删除后歌曲文件无法恢复。`
+                      : '该主题使用多级目录，或歌单目录与其他主题共用，无法单独删除歌单。'}
+                  </small>
+                </span>
+              </label>
+            ) : (
+              <p className="field-hint">该主题尚未生成对应的歌单目录，删除主题不会影响其它文件。</p>
+            )}
+            <p className="field-hint">
+              {themeDeleteFolderInfo && themeDeleteFolderEligible
+                ? '默认不删除歌单：保存后该歌单会降级为普通文件夹歌单，可继续在本地文件夹歌单中管理。'
+                : '不删除歌单：保存后歌曲文件会保留（若仍被其它主题使用则继续作为 AI 推荐歌单，否则降级为普通文件夹歌单）。'}
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline" onClick={closeDeleteThemeDialog}>
+                取消
+              </button>
+              <button
+                type="button"
+                className={cx(
+                  'btn',
+                  themeDeleteFolder && themeDeleteFolderEligible ? 'btn-danger' : 'btn-primary',
+                )}
+                onClick={confirmDeleteTheme}
+              >
+                {themeDeleteFolder && themeDeleteFolderEligible ? '删除主题和歌单' : '删除主题'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {folderDialogMode ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            closeFolderDialog()
+          }}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="folder-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="folder-dialog-title">
+              {folderDialogMode === 'create'
+                ? '新增文件夹歌单'
+                : folderDialogMode === 'rename'
+                  ? '重命名文件夹歌单'
+                  : '删除文件夹歌单'}
+            </h3>
+            {folderDialogMode === 'delete' && folderDialogTarget ? (
+              <p>
+                {folderDialogTarget.track_count > 0
+                  ? `确定删除文件夹歌单「${folderDialogTarget.name}」吗？其中的 ${folderDialogTarget.track_count} 首歌曲文件（${formatBytes(folderDialogTarget.total_size)}）也会一并删除，此操作无法恢复。`
+                  : `确定删除空的文件夹歌单「${folderDialogTarget.name}」吗？`}
+              </p>
+            ) : (
+              <form
+                className="download-form"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void submitFolderDialog()
+                }}
+              >
+                <label className="field">
+                  <span>{folderDialogMode === 'rename' ? '新的歌单名称' : '歌单名称'}</span>
+                  <input
+                    type="text"
+                    value={folderNameInput}
+                    onChange={(event) => setFolderNameInput(event.target.value)}
+                    placeholder="例如：轻音乐"
+                    disabled={folderBusy}
+                    spellCheck={false}
+                    autoFocus
+                  />
+                  <small>将在音乐目录下创建或使用同名一级子文件夹作为歌单。</small>
+                </label>
+              </form>
+            )}
+            {folderError ? (
+              <p className="field-error" role="alert">
+                {folderError}
+              </p>
+            ) : null}
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline" onClick={closeFolderDialog} disabled={folderBusy}>
+                取消
+              </button>
+              <button
+                type="button"
+                className={cx('btn', folderDialogMode === 'delete' ? 'btn-danger' : 'btn-primary')}
+                onClick={() => void submitFolderDialog()}
+                disabled={folderBusy || (folderDialogMode !== 'delete' && !folderNameInput.trim())}
+              >
+                {folderBusy
+                  ? '处理中…'
+                  : folderDialogMode === 'delete'
+                    ? '确认删除'
+                    : folderDialogMode === 'rename'
+                      ? '确认改名'
+                      : '创建歌单'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}

@@ -1,0 +1,456 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"minihomemusic/internal/config"
+	"minihomemusic/internal/library"
+	"minihomemusic/internal/model"
+	"minihomemusic/internal/online"
+	"minihomemusic/internal/player"
+	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/xiaomi"
+	"minihomemusic/web"
+)
+
+// onlineService is the subset of the online music client used by the HTTP
+// layer. Keeping it as an interface also lets tests inject a deterministic
+// downloader.
+type onlineService interface {
+	Search(ctx context.Context, query string, limit int) ([]model.Track, error)
+	Resolve(ctx context.Context, source, id string) (string, error)
+	Stream(w http.ResponseWriter, r *http.Request, source, id string)
+	DownloadTrack(ctx context.Context, source, id, destDir, baseName string) (string, error)
+}
+
+// Server wires the library, online search, Xiaomi client, player and HTTP API.
+type Server struct {
+	cfg     *config.Store
+	version string
+	logger  *slog.Logger
+	started time.Time
+	broker  *Broker
+
+	mu     sync.RWMutex
+	lib    *library.Library
+	online onlineService
+
+	xiaomi  *xiaomi.Client
+	player  *player.Player
+	plugins *plugins.Manager
+
+	deviceMu            sync.Mutex
+	deviceErrMu         sync.RWMutex
+	deviceError         string
+	scanMu              sync.Mutex
+	scanCancel          context.CancelFunc
+	voiceDownloadMu     sync.Mutex
+	recommendMu         sync.Mutex
+	scheduledRecommends sync.Map
+	staticFS            fs.FS
+	fileServer          http.Handler
+	handler             http.Handler
+	logSource           func() string
+}
+
+// SetLogSource registers the provider used by GET /api/logs.
+func (s *Server) SetLogSource(source func() string) {
+	s.mu.Lock()
+	s.logSource = source
+	s.mu.Unlock()
+}
+
+// New constructs the server and its dependencies.
+func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if version == "" {
+		version = "dev"
+	}
+	c := cfg.Get()
+	if err := os.MkdirAll(cfg.MusicDir(), 0o755); err != nil {
+		logger.Warn("创建音乐目录失败", "path", cfg.MusicDir(), "err", err)
+	}
+	onlineSvc, err := online.New(c.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	pluginMgr, err := plugins.New(filepath.Join(cfg.Dir(), "plugins"), c.Proxy, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	xi := xiaomi.New(filepath.Join(cfg.Dir(), ".mi.token"))
+	xi.SetLogger(logger)
+	xi.SetCredentials(c.Account, c.Password, c.Cookie)
+	xi.SetFadeEnabled(c.FadeEnabled)
+
+	lib := library.New(cfg.MusicDir(), filepath.Join(cfg.Dir(), "favorites.json"), c.ExcludeDirs)
+	p := player.New(xi)
+	p.ConfigureDefault(player.TargetSpeaker, c.DeviceDID)
+	if c.Hostname != "" {
+		p.SetBaseURL(c.Hostname)
+	}
+	broker := NewBroker()
+
+	s := &Server{
+		cfg:      cfg,
+		version:  version,
+		logger:   logger,
+		started:  time.Now(),
+		broker:   broker,
+		lib:      lib,
+		online:   onlineSvc,
+		xiaomi:   xi,
+		player:   p,
+		plugins:  pluginMgr,
+		staticFS: web.DistFS(),
+	}
+	lib.SetOnChange(s.publishLibrary)
+	p.SetOnUpdate(func(state player.State) { s.broker.Publish("player", state) })
+	s.fileServer = http.FileServer(http.FS(s.staticFS))
+	s.handler = s.wrap(s.routes())
+	return s, nil
+}
+
+func (s *Server) Handler() http.Handler { return s.handler }
+
+func (s *Server) getLibrary() *library.Library {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib
+}
+
+func (s *Server) getOnline() onlineService {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.online
+}
+
+func (s *Server) setLibrary(lib *library.Library) {
+	s.mu.Lock()
+	s.lib = lib
+	s.mu.Unlock()
+}
+
+func (s *Server) setOnline(svc onlineService) {
+	s.mu.Lock()
+	s.online = svc
+	s.mu.Unlock()
+}
+
+// StartBackground kicks off the initial library scan and, when credentials or
+// a saved token exist, a single device refresh.
+func (s *Server) StartBackground(ctx context.Context) {
+	s.startScan(s.getLibrary())
+	go s.voiceLoop(ctx)
+	go s.aiRecommendLoop(ctx)
+	c := s.cfg.Get()
+	tokenExists := false
+	if _, err := os.Stat(filepath.Join(s.cfg.Dir(), ".mi.token")); err == nil {
+		tokenExists = true
+	}
+	if c.Account == "" && c.Password == "" && c.Cookie == "" && !tokenExists {
+		return
+	}
+	go func() {
+		refreshCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		if _, err := s.refreshDevices(refreshCtx); err != nil && ctx.Err() == nil {
+			s.logger.Info("启动时刷新小米设备未成功", "err", err)
+		}
+	}()
+}
+
+func (s *Server) startScan(lib *library.Library) {
+	s.scanMu.Lock()
+	if s.scanCancel != nil {
+		s.scanCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.scanCancel = cancel
+	s.scanMu.Unlock()
+
+	go func() {
+		defer cancel()
+		if err := lib.Scan(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, library.ErrScanInProgress) {
+			s.logger.Warn("扫描音乐库失败", "err", err)
+		}
+	}()
+}
+
+func (s *Server) publishLibrary() {
+	lib := s.getLibrary()
+	if lib == nil {
+		return
+	}
+	s.broker.Publish("library", map[string]any{
+		"status":    lib.Status(),
+		"playlists": lib.Playlists(),
+	})
+}
+
+const (
+	ctxTimeoutShort = 15 * time.Second
+)
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+
+	// Meta & realtime
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
+	mux.HandleFunc("GET /api/system/info", s.handleSystemInfo)
+	mux.HandleFunc("GET /api/system/dirs", s.handleSystemDirs)
+	mux.HandleFunc("GET /api/logs", s.handleLogs)
+	mux.HandleFunc("GET /api/events", s.handleEvents)
+
+	// Settings
+	mux.HandleFunc("GET /api/settings", s.handleSettingsGet)
+	mux.HandleFunc("PUT /api/settings", s.handleSettingsPut)
+
+	// Devices
+	mux.HandleFunc("GET /api/devices", s.handleDevicesGet)
+	mux.HandleFunc("POST /api/devices/refresh", s.handleDevicesRefresh)
+	mux.HandleFunc("GET /api/devices/status", s.handleDeviceStatus)
+	mux.HandleFunc("POST /api/devices/tts", s.handleDeviceTTS)
+	mux.HandleFunc("POST /api/xiaomi/qr/start", s.handleQRStart)
+	mux.HandleFunc("GET /api/xiaomi/qr/status", s.handleQRStatus)
+	mux.HandleFunc("POST /api/voice/command", s.handleVoiceCommand)
+	mux.HandleFunc("POST /api/recommend/refresh", s.handleRecommendRefresh)
+	mux.HandleFunc("POST /api/ai/test", s.handleAITest)
+
+	// MusicFree plugin sources
+	mux.HandleFunc("GET /api/plugins", s.handlePluginsList)
+	mux.HandleFunc("GET /api/plugins/store", s.handlePluginsStore)
+	mux.HandleFunc("POST /api/plugins/install", s.handlePluginInstall)
+	mux.HandleFunc("POST /api/plugins/upload", s.handlePluginUpload)
+	mux.HandleFunc("POST /api/plugins/update", s.handlePluginUpdate)
+	mux.HandleFunc("POST /api/plugins/toggle", s.handlePluginToggle)
+	mux.HandleFunc("POST /api/plugins/remove", s.handlePluginRemove)
+	mux.HandleFunc("POST /api/plugins/reorder", s.handlePluginReorder)
+	mux.HandleFunc("POST /api/plugins/variables", s.handlePluginVariables)
+
+	// Library & favourites
+	mux.HandleFunc("GET /api/library/status", s.handleLibraryStatus)
+	mux.HandleFunc("GET /api/library/playlists", s.handlePlaylists)
+	mux.HandleFunc("GET /api/library/tracks", s.handleLibraryTracks)
+	mux.HandleFunc("GET /api/library/folders", s.handleFoldersList)
+	mux.HandleFunc("POST /api/library/folders", s.handleFolderCreate)
+	mux.HandleFunc("POST /api/library/folders/rename", s.handleFolderRename)
+	mux.HandleFunc("POST /api/library/folders/delete", s.handleFolderDelete)
+	mux.HandleFunc("POST /api/library/tracks/move", s.handleTrackMove)
+	mux.HandleFunc("POST /api/library/tracks/copy", s.handleTrackCopy)
+	mux.HandleFunc("POST /api/library/tracks/delete", s.handleTrackDelete)
+	mux.HandleFunc("POST /api/library/refresh", s.handleLibraryRefresh)
+	mux.HandleFunc("GET /api/library/cover", s.handleCover)
+	mux.HandleFunc("GET /api/library/lyrics", s.handleLyrics)
+	mux.HandleFunc("GET /api/favorites", s.handleFavoritesGet)
+	mux.HandleFunc("POST /api/favorites", s.handleFavoriteToggle)
+
+	// Online search & streams
+	mux.HandleFunc("GET /api/search", s.handleSearch)
+	mux.HandleFunc("GET /api/stream/local", s.handleLocalStream)
+	mux.HandleFunc("GET /api/stream/online", s.handleOnlineStream)
+	mux.HandleFunc("GET /api/stream/plugin", s.handlePluginStream)
+	mux.HandleFunc("POST /api/download", s.handleDownload)
+	mux.HandleFunc("GET /api/download/dirs", s.handleDownloadDirs)
+
+	// Player
+	mux.HandleFunc("GET /api/player", s.handlePlayerGet)
+	mux.HandleFunc("POST /api/player/play", s.handlePlayerPlay)
+	mux.HandleFunc("POST /api/player/pause", s.handlePlayerPause)
+	mux.HandleFunc("POST /api/player/resume", s.handlePlayerResume)
+	mux.HandleFunc("POST /api/player/stop", s.handlePlayerStop)
+	mux.HandleFunc("POST /api/player/next", s.handlePlayerNext)
+	mux.HandleFunc("POST /api/player/prev", s.handlePlayerPrev)
+	mux.HandleFunc("POST /api/player/mode", s.handlePlayerMode)
+	mux.HandleFunc("POST /api/player/volume", s.handlePlayerVolume)
+	mux.HandleFunc("POST /api/player/target", s.handlePlayerTarget)
+	mux.HandleFunc("POST /api/player/seek", s.handlePlayerSeek)
+	mux.HandleFunc("POST /api/player/sync", s.handlePlayerSync)
+	mux.HandleFunc("POST /api/player/queue/remove", s.handleQueueRemove)
+	mux.HandleFunc("POST /api/player/queue/clear", s.handleQueueClear)
+
+	mux.HandleFunc("/", s.handleStatic)
+	return mux
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if !w.wrote {
+		w.status = code
+		w.wrote = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(data []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *statusWriter) Flush() {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (s *Server) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				s.logger.Error("请求处理异常", "panic", recovered, "path", r.URL.Path, "stack", string(debug.Stack()))
+				if !sw.wrote {
+					writeError(sw, http.StatusInternalServerError, "服务器内部错误")
+				}
+			}
+			if !strings.HasPrefix(r.URL.Path, "/api/events") && !strings.HasPrefix(r.URL.Path, "/api/stream/") {
+				s.logger.Info("http",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"status", sw.status,
+					"ms", time.Since(start).Milliseconds(),
+				)
+			}
+		}()
+		sw.Header().Set("X-Content-Type-Options", "nosniff")
+		sw.Header().Set("Referrer-Policy", "same-origin")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			sw.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(sw, r)
+	})
+}
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeError(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	servePath := "/" + rel
+	if rel == "index.html" {
+		servePath = "/"
+	}
+	if info, err := fs.Stat(s.staticFS, rel); err == nil && !info.IsDir() {
+		if strings.HasPrefix(rel, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		r2 := r.Clone(r.Context())
+		u := *r.URL
+		u.Path = servePath
+		r2.URL = &u
+		s.fileServer.ServeHTTP(w, r2)
+		return
+	}
+	if path.Ext(rel) != "" {
+		http.NotFound(w, r)
+		return
+	}
+	// SPA fallback for client-side navigation.
+	w.Header().Set("Cache-Control", "no-cache")
+	r2 := r.Clone(r.Context())
+	u := *r.URL
+	u.Path = "/"
+	r2.URL = &u
+	s.fileServer.ServeHTTP(w, r2)
+}
+
+func (s *Server) requestBaseURL(r *http.Request) string {
+	cfg := s.cfg.Get()
+	if cfg.Hostname != "" {
+		return strings.TrimRight(cfg.Hostname, "/")
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto == "https" || proto == "http" {
+		scheme = proto
+	}
+	host := r.Host
+	if host == "" {
+		host = fmt.Sprintf("localhost:%d", cfg.Port)
+	}
+	return scheme + "://" + host
+}
+
+func lanURLs(port int) []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return []string{}
+	}
+	seen := make(map[string]struct{})
+	ips := make([]string, 0)
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			ipNet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			key := ip4.String()
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			ips = append(ips, fmt.Sprintf("http://%s:%d", key, port))
+		}
+	}
+	sort.Strings(ips)
+	return ips
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
