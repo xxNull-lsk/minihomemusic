@@ -59,6 +59,14 @@ systemd_quote() {
   printf '"%s"' "$s"
 }
 
+systemd_escape_path() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s// /\\ }"
+  s="${s//%/%%}"
+  printf '%s' "$s"
+}
+
 xml_escape() {
   printf '%s' "$1" | sed \
     -e 's/&/\&amp;/g' \
@@ -278,7 +286,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=$(systemd_quote "$PREFIX")
+WorkingDirectory=$(systemd_escape_path "$PREFIX")
 ExecStart=$cmd_line
 Restart=on-failure
 RestartSec=3
