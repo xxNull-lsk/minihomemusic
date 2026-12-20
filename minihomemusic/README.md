@@ -96,21 +96,50 @@ make build                 # 构建前端 + 编译单一二进制到 bin/minihom
 
 ### 打包发布
 
-在仓库根目录执行 `./package.sh`（或在本目录执行 `make package`），会构建前端、编译当前平台的静态二进制并打包输出到根目录 `dist/`：
+在仓库根目录执行 `./package.sh`（或在本目录执行 `make package`），会构建前端并交叉编译**全部支持平台**，输出到根目录 `dist/`：
 
-- `dist/minihomemusic-v<版本>-<系统>-<架构>`：可直接运行的单一二进制
-- `dist/minihomemusic-v<版本>-<系统>-<架构>.tar.gz`：包含二进制、示例配置、README、LICENSE 和 systemd 单元的发布包
-- `dist/minihomemusic`：指向最新二进制的符号链接
-- `dist/SHA256SUMS`：最新产物的校验值
+| 目标 | 产物标识 | 说明 |
+| --- | --- | --- |
+| `linux/amd64` | `linux-amd64` | Linux x86_64 |
+| `linux/arm64` | `linux-arm64` | Linux ARM64（aarch64） |
+| `linux/arm` | `linux-arm` | Linux ARMv7 32 位，默认 `GOARM=7`，可用 `GOARM` 覆盖 |
+| `darwin/amd64` | `darwin-amd64` | macOS Intel |
+| `darwin/arm64` | `darwin-arm64` | macOS Apple Silicon |
+| `windows/amd64` | `windows-amd64` | Windows x86_64 |
+| `windows/arm64` | `windows-arm64` | Windows ARM64 |
+
+也可以只打包指定平台：
+
+```bash
+./package.sh                                     # 全部平台
+./package.sh linux/arm64 windows/amd64           # 只打包指定目标
+./package.sh host                                # 只打包当前宿主平台
+TARGETS="darwin/arm64,linux/arm64" ./package.sh  # 用环境变量指定目标
+GOOS=windows GOARCH=amd64 ./package.sh           # 兼容原来的 GOOS/GOARCH 用法
+GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
+```
+
+在 `minihomemusic/` 目录下同样可以使用 `make package`（可带 `TARGETS=...`）、`make package-all` 或 `make package-host`。脚本会按目标平台选择归档格式：Windows 输出 `.zip`，Linux / macOS 输出 `.tar.gz`。产物包括：
+
+- `dist/minihomemusic-v<版本>-<平台>`：Linux / macOS 可直接运行的单一二进制；Windows 为 `dist/minihomemusic-v<版本>-windows-<架构>.exe`
+- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
+- `dist/minihomemusic`：若本次打包包含当前宿主平台，则指向该平台的最新二进制的符号链接
+- `dist/SHA256SUMS`：本次生成的全部二进制与压缩包的校验值
+
+交叉编译统一使用 `CGO_ENABLED=0`，Go 产物为静态单文件；构建前端只需要执行一次。Windows 压缩包需要系统提供 `zip` 或 `python3`，Linux / macOS 压缩包使用系统自带的 `tar`。
 
 每次成功打包后，版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），版本号保存在仓库根目录的 `VERSION` 文件中；`make build` 也会使用该版本号。
 
 ### 单程序部署
 
-生成的 `bin/minihomemusic` 已内嵌前端，复制到目标设备即可：
+生成的 `bin/minihomemusic` 或发布包里的二进制已经内嵌前端，复制到目标设备即可。Linux、macOS 和 Windows 的配置目录与音乐目录都可以通过 `-config`、`-music` 指定，默认保存在运行目录下的 `conf/` 与 `music/`。
+
+Linux / macOS 的 `.tar.gz` 发布包内还附带 `install.sh` 一键安装脚本（运行后在部署目录生成 `uninstall.sh`）和详细说明 `install.md`：解压后执行 `sudo ./install.sh` 即可安装并启动服务，普通用户直接运行则安装到 `~/minihomemusic`。完整选项、服务管理与卸载方式见仓库根目录 [`install.md`](../install.md)（发布包内为同目录 `install.md`）。
+
+#### Linux（含 NAS / ARM）
 
 ```bash
-# 本机构建
+# 本机构建（或先用 ./package.sh 生成目标平台发布包）
 make build
 
 # 复制到 NAS / 小主机
@@ -124,7 +153,15 @@ mkdir -p /opt/minihomemusic/conf /data/music
 
 浏览器访问 `http://NAS_IP:8090`。
 
-使用 systemd 常驻（按实际目录修改 `ExecStart`）：
+Linux ARM 设备（树莓派、ARM 小主机、路由器等）请选择对应发布包：64 位系统（如 Raspberry Pi OS 64 位、ARM 服务器）用 `linux-arm64`，32 位 ARMv7 系统用 `linux-arm`。解压后运行方式与上面一致，也可以直接执行包内的 `sudo ./install.sh` 一键安装为 systemd 服务：
+
+```bash
+tar -xzf minihomemusic-v<版本>-linux-arm64.tar.gz
+cd minihomemusic
+./minihomemusic -config ./conf/setting.json -music ./music
+```
+
+使用 systemd 常驻（按实际目录修改 `ExecStart`，适用于各 Linux 架构）：
 
 ```bash
 sudo install -Dm755 bin/minihomemusic /opt/minihomemusic/minihomemusic
@@ -134,15 +171,50 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now minihomemusic
 ```
 
-使用 Docker（可选，镜像内仍只有单个二进制 + CA 证书 + 时区数据）：
+#### macOS（Intel / Apple Silicon）
+
+从发布包解压后直接运行（Apple Silicon 选 `darwin-arm64`，Intel 选 `darwin-amd64`）：
 
 ```bash
+tar -xzf minihomemusic-v<版本>-darwin-arm64.tar.gz
+cd minihomemusic
+./minihomemusic -config ./conf/setting.json -music ./music
+```
+
+如果是浏览器下载的发布包，首次运行被 Gatekeeper 阻止时，可以执行 `xattr -dr com.apple.quarantine ./minihomemusic` 后再运行，或在“系统设置 → 隐私与安全性”中允许。发布包内的 `deploy/com.minihomemusic.plist` 是 launchd 常驻模板，按实际路径修改后复制到 `~/Library/LaunchAgents/` 或 `/Library/LaunchAgents/`，再执行 `launchctl load -w <plist 路径>` 即可开机启动。
+
+#### Windows（x64 / ARM64）
+
+解压 `minihomemusic-v<版本>-windows-<架构>.zip`，在 PowerShell 中运行：
+
+```powershell
+cd .\minihomemusic
+.\minihomemusic.exe -config .\conf\setting.json -music .\music
+```
+
+浏览器打开 `http://localhost:8090`。首次运行时 Windows 防火墙会询问是否允许访问网络，如需手机或小爱音箱访问，请允许专用网络。发布包内的 `deploy/install-windows-task.ps1` 可以创建登录时自动启动的计划任务（按需传入 `-ConfigPath`、`-MusicPath`，建议在管理员 PowerShell 中执行）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy\install-windows-task.ps1
+```
+
+#### Docker（多平台镜像）
+
+镜像内仍只有单个二进制 + CA 证书 + 时区数据；Dockerfile 会按目标平台交叉编译 Go 二进制，并使用构建机架构执行前端构建：
+
+```bash
+# 本机平台
 docker build -t minihomemusic .
 docker run -d --name minihomemusic --restart unless-stopped \
   -p 58090:8090 \
   -v /host/music:/data/music \
   -v /host/conf:/data/conf \
   minihomemusic
+
+# 指定平台 / 多架构构建（BuildKit）
+docker buildx build --platform linux/arm64 -t minihomemusic:arm64 --load .
+docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
+  -t <你的镜像仓库>/minihomemusic:latest --push .
 ```
 
 ### 命令行参数

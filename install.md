@@ -1,0 +1,232 @@
+# MiniHomeMusic 安装与卸载指南
+
+本文档介绍如何使用发布包中的 `install.sh` 快速部署和卸载 MiniHomeMusic，适用于 Linux 和 macOS 的 `.tar.gz` 发布包。
+
+> Windows 用户请使用 `windows-*.zip` 发布包，解压后在 PowerShell 中运行 `minihomemusic.exe`，或参考其中的 `deploy/install-windows-task.ps1` 创建登录启动任务；详细运行方式见 `README.md`。
+
+## 1. 选择发布包
+
+根据设备系统和 CPU 架构选择对应的 `.tar.gz`：
+
+| 系统 / 设备 | 发布包标识 |
+| --- | --- |
+| 常见 Linux 服务器、NAS、x86 电脑 | `linux-amd64` |
+| 64 位 ARM Linux（树莓派 64 位系统、ARM 服务器） | `linux-arm64` |
+| 32 位 ARMv7 Linux（部分树莓派、ARM 小主机、路由器） | `linux-arm` |
+| Intel 芯片的 Mac | `darwin-amd64` |
+| Apple Silicon（M1 / M2 / M3 / M4 等）的 Mac | `darwin-arm64` |
+
+例如名为 `minihomemusic-v1.0.32-linux-arm64.tar.gz` 的发布包，表示适用于 Linux ARM64。
+
+## 2. 解压并一键安装
+
+```bash
+tar -xzf minihomemusic-v<版本>-<平台>.tar.gz
+cd minihomemusic
+sudo ./install.sh
+```
+
+脚本会自动完成以下操作：
+
+1. 校验当前发布包的二进制是否可以运行，并打印版本号。
+2. 将程序复制到安装目录（root 默认 `/opt/minihomemusic`），同时复制 `README.md`、`config.example.json`、`LICENSE`、`VERSION` 和本安装文档。
+3. 创建配置目录 `<安装目录>/conf` 和音乐目录 `<安装目录>/music`；如果目录已存在则保留已有配置、登录令牌、收藏、插件与音乐文件。
+4. 安装并启动常驻服务：
+   - Linux 且可用 systemd：root 安装系统服务 `/etc/systemd/system/minihomemusic.service`；普通用户安装用户服务 `~/.config/systemd/user/minihomemusic.service`。
+   - macOS：root 安装 launchd 系统服务 `/Library/LaunchDaemons/com.minihomemusic.plist`；普通用户安装 `~/Library/LaunchAgents/com.minihomemusic.plist`。
+   - 没有可用服务管理器（例如部分容器环境）时，自动使用 `nohup` 后台运行并记录 PID。
+5. 在安装目录生成 `uninstall.sh`，方便后续停止服务并卸载。
+
+安装完成后，打开浏览器访问：
+
+**<http://localhost:8090>**
+
+首次进入页面会显示绑定引导，推荐使用米家 App 扫码登录。需要从小爱音箱播放时，记得在「系统设置 → 播放与访问」中把「主机地址」设置为这台机器的局域网地址，例如 `http://192.168.1.10:8090`。
+
+### 不使用 sudo（安装到当前用户目录）
+
+普通用户直接运行脚本时，默认安装到 `~/minihomemusic`，音乐目录为 `~/minihomemusic/music`，不会写入系统目录：
+
+```bash
+./install.sh
+```
+
+如果当前系统支持用户级 systemd，安装脚本会创建用户服务。希望退出登录后服务仍继续运行，可以执行一次：
+
+```bash
+loginctl enable-linger "$USER"
+```
+
+### 指定安装目录和音乐目录
+
+```bash
+# 安装到 /opt/minihomemusic，音乐放在 /data/music
+sudo ./install.sh --music /data/music
+
+# 指定安装目录
+sudo ./install.sh --dir /srv/minihomemusic --music /data/music
+
+# 普通用户安装到自定义目录
+./install.sh --prefix ~/apps/minihomemusic --music ~/Music
+```
+
+### 由源码仓库安装
+
+在仓库根目录也可以使用同一个脚本。先构建出本机二进制，再执行安装脚本：
+
+```bash
+cd minihomemusic
+make build
+cd ..
+./install.sh
+```
+
+## 3. install.sh 选项
+
+| 选项 | 说明 |
+| --- | --- |
+| `-d, --dir, --prefix DIR` | 安装目录。root 默认 `/opt/minihomemusic`，普通用户默认 `~/minihomemusic` |
+| `-m, --music DIR` | 音乐目录，默认 `<安装目录>/music`。如果指定已有音乐文件夹，建议确认其中的文件可被当前服务用户读写 |
+| `-p, --port PORT` | 在服务启动参数中追加 `-port PORT`；不指定时使用配置文件中的端口（默认 `8090`） |
+| `--listen ADDR` | 在服务启动参数中追加 `-listen ADDR`（如 `0.0.0.0`、`127.0.0.1`） |
+| `--background` | 不安装 systemd / launchd 服务，直接使用 `nohup` 在后台运行 |
+| `--no-service` | 只复制程序与文档、生成 `uninstall.sh`，不注册也不启动服务，适合手动管理启动方式的场景 |
+| `-h, --help` | 显示帮助 |
+
+示例：
+
+```bash
+# 自定义端口和音乐目录
+sudo ./install.sh --music /data/music --port 8090
+
+# 容器 / 无 systemd 环境，显式使用后台进程
+./install.sh --prefix /app/minihomemusic --music /app/music --background
+
+# 只安装文件，稍后手动执行
+sudo ./install.sh --music /data/music --no-service
+```
+
+## 4. 安装后的目录与服务管理
+
+默认安装目录结构（以 root 安装 `/opt/minihomemusic` 为例）：
+
+```text
+/opt/minihomemusic/
+├── minihomemusic          主程序
+├── uninstall.sh           卸载脚本（install.sh 自动生成）
+├── config.example.json    配置示例
+├── README.md              项目说明
+├── install.md             本安装文档
+├── LICENSE
+├── VERSION
+├── conf/                  运行时数据（首次启动自动创建配置与令牌）
+│   ├── setting.json
+│   ├── .mi.token
+│   ├── favorites.json
+│   └── plugins/
+├── music/                 默认音乐目录（可以通过 --music 指定其他位置）
+├── minihomemusic.log      后台模式日志（如果使用后台模式）
+└── minihomemusic.pid      后台模式 PID 文件（如果使用后台模式）
+```
+
+配置文件路径为 `<安装目录>/conf/setting.json`，首次启动时自动创建；在线播放到的歌曲会保存到 `<音乐目录>/自动下载/` 等目录。
+
+### Linux systemd
+
+root 安装（系统服务）：
+
+```bash
+systemctl status minihomemusic
+systemctl restart minihomemusic
+journalctl -u minihomemusic -f
+```
+
+普通用户安装（用户服务）：
+
+```bash
+systemctl --user status minihomemusic
+systemctl --user restart minihomemusic
+journalctl --user -u minihomemusic -f
+```
+
+### macOS launchd
+
+```bash
+launchctl list | grep com.minihomemusic
+# 查看日志
+tail -f /opt/minihomemusic/minihomemusic.log
+```
+
+如果通过非 root 用户安装，日志和 plist 位于 `~/minihomemusic/minihomemusic.log` 与 `~/Library/LaunchAgents/com.minihomemusic.plist`。
+
+### 后台进程模式
+
+如果输出提示使用后台进程模式（或使用了 `--background`），可以通过 PID 文件查看和管理：
+
+```bash
+cat /opt/minihomemusic/minihomemusic.pid
+tail -f /opt/minihomemusic/minihomemusic.log
+kill "$(cat /opt/minihomemusic/minihomemusic.pid)"
+```
+
+## 5. 卸载
+
+安装完成后，安装目录中会生成 `uninstall.sh`。使用与安装时相同的权限执行即可：
+
+```bash
+# root 安装到默认目录
+sudo /opt/minihomemusic/uninstall.sh
+
+# 普通用户安装到默认目录
+~/minihomemusic/uninstall.sh
+
+# 自定义安装目录
+sudo /srv/minihomemusic/uninstall.sh
+```
+
+默认卸载会：
+
+- 停止并禁用 minihomemusic 的 systemd / launchd 服务，移除对应的服务文件；
+- 如果使用后台模式，停止 PID 文件中记录的进程；
+- 删除主程序、文档、日志、PID 文件以及 `uninstall.sh` 自身；
+- **保留** `conf/` 和音乐目录，避免误删登录令牌、收藏、插件与音乐文件。
+
+### 同时删除配置和音乐
+
+确认不再需要配置和音乐文件时，可以加 `--purge`：
+
+```bash
+# 会再次输入 yes 确认
+sudo /opt/minihomemusic/uninstall.sh --purge
+
+# 跳过确认（谨慎使用）
+sudo /opt/minihomemusic/uninstall.sh --purge --yes
+```
+
+> **警告**：`--purge` 会永久删除配置目录和音乐目录。如果安装时通过 `--music` 指向了已有的音乐收藏文件夹，请先确认路径无误再执行，并建议提前备份。
+
+卸载脚本自身的帮助信息：
+
+```bash
+./uninstall.sh --help
+```
+
+## 6. 常见问题
+
+**安装脚本提示“无法运行二进制”或 “Exec format error”**
+确认下载了与当前系统和 CPU 架构匹配的发布包（见本文第 1 节）。macOS 从浏览器下载的发布包如果被隔离，可执行 `xattr -dr com.apple.quarantine ./minihomemusic` 后重试。
+
+**提示没有权限创建 /opt/minihomemusic**
+使用 `sudo ./install.sh`，或者改用 `./install.sh --prefix ~/minihomemusic` 安装到用户目录。
+
+**安装成功但浏览器打不开**
+查看服务状态与日志（见第 4 节）。如果提示端口被占用，可以用 `--port 其他端口` 重新安装，或者停止占用 8090 端口的程序后重启服务。如果只想本机访问，也可以在「系统设置 → 播放与访问」中调整监听地址。
+
+**小爱音箱没有声音**
+确认页面右上角输出选择了小爱音箱，并在「系统设置 → 播放与访问 → 主机地址」填写这台机器的局域网地址（如 `http://192.168.1.10:8090`），同时确认音箱与服务器在同一局域网且防火墙已放行端口。
+
+**重装会覆盖我的配置和音乐吗？**
+不会。重复执行 `install.sh` 会更新程序和启动参数，已有 `conf/`、登录令牌、收藏、插件与音乐文件会保留。需要彻底清理时再使用卸载脚本。
+
+**想手动卸载但找不到 uninstall.sh**
+正常情况下 `install.sh` 会在安装目录生成 `uninstall.sh`。如果已手动删除，可以按第 4 节的路径停止服务并删除对应文件；systemd 系统服务可执行 `sudo systemctl disable --now minihomemusic` 后删除 `/etc/systemd/system/minihomemusic.service`，macOS 可执行 `sudo launchctl unload -w /Library/LaunchDaemons/com.minihomemusic.plist` 后删除对应 plist。

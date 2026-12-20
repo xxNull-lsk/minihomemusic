@@ -31,10 +31,18 @@ make build
 ./bin/minihomemusic -config ./conf/setting.json -music ./music
 ```
 
-如果你拿到的是打包好的发布包，解压后直接运行其中的 `minihomemusic` 即可：
+如果你拿到的是打包好的发布包，支持 Linux（x86_64 / ARM64 / ARMv7）、macOS（Intel / Apple Silicon）和 Windows（x64 / ARM64）。Linux / macOS 的 `.tar.gz` 解压后可以直接运行一键部署脚本：
 
 ```bash
-./minihomemusic
+tar -xzf minihomemusic-v<版本>-<平台>.tar.gz
+cd minihomemusic
+sudo ./install.sh
+```
+
+脚本默认安装到 `/opt/minihomemusic` 并注册 systemd / launchd 服务；普通用户直接运行时会安装到 `~/minihomemusic` 并生成用户级服务。部署目录会自动生成 `uninstall.sh`，完整选项、运行方式与卸载说明见 [install.md](install.md)。Windows 的 `.zip` 解压后运行 `minihomemusic.exe` 即可：
+
+```powershell
+.\minihomemusic.exe
 ```
 
 首次启动会自动创建配置目录和音乐目录。然后在浏览器打开：
@@ -130,7 +138,7 @@ MiniHomeMusic 默认没有内置登录鉴权，并且监听 `0.0.0.0`，建议�
 
 ## 更多文档
 
-项目目标、技术架构、配置项说明、HTTP API、构建与打包、systemd / Docker 部署、测试情况以及与 [xiaomusic](https://github.com/hanxi/xiaomusic) 的差异，请查看 [`minihomemusic/README.md`](minihomemusic/README.md)。
+项目目标、技术架构、配置项说明、HTTP API、跨平台打包（Windows / macOS / Linux ARM）、systemd / Docker 部署、测试情况以及与 [xiaomusic](https://github.com/hanxi/xiaomusic) 的关系与差异，请查看 [`minihomemusic/README.md`](minihomemusic/README.md)。
 
 ## 免责声明
 

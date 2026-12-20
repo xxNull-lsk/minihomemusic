@@ -45,7 +45,7 @@ Run a built binary:
 # flags: -config -music -listen -port -version; env MINIHOMEMUSIC_* (legacy MIMUSIC_* still read)
 ```
 
-Packaging (from repo root): `./package.sh` (or `make package`) builds frontend + static binary and writes `dist/minihomemusic-v<ver>-<os>-<arch>{,.tar.gz}`, symlink, and `SHA256SUMS`. It also increments the last number in root `VERSION` on success — be aware of this side effect. Build version is injected via `-X main.version=$(VERSION)`.
+Packaging (from repo root): `./package.sh` (or `make package`) builds the frontend once and cross-compiles all supported platforms by default (Linux amd64/arm64/armv7, macOS amd64/arm64, Windows amd64/arm64) into `dist/minihomemusic-v<ver>-<platform>` raw binaries plus `.tar.gz`/`.zip` release archives, a host symlink when applicable, and `SHA256SUMS`. Pass targets such as `./package.sh linux/arm64 windows/amd64`, `TARGETS=...`, `host`, or `GOOS/GOARCH` to build a subset. It also increments the last number in root `VERSION` on success — be aware of this side effect. Build version is injected via `-X main.version=$(VERSION)`.
 
 Build tooling expectations: Go 1.24+ and Node.js 20+. There is no frontend test runner or linter configured; `npm run build` performs the TypeScript check (`tsc --noEmit`) and Vite build.
 

@@ -5,7 +5,7 @@ NPM ?= npm
 BIN := bin/minihomemusic
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all web build build-go package test test-race vet run dev-backend clean
+.PHONY: all web build build-go package package-all package-host test test-race vet run dev-backend clean
 
 all: build
 
@@ -37,7 +37,13 @@ dev-backend:
 	$(GO) run . -listen 127.0.0.1 -port 8090
 
 package:
-	../package.sh
+	../package.sh $(TARGETS)
+
+package-all:
+	../package.sh --all
+
+package-host:
+	../package.sh host
 
 clean:
 	rm -rf bin web/dist
