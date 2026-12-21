@@ -12,6 +12,7 @@ MiniHomeMusic（小家音乐台）首个版本上线：一个可执行文件，�
 - AI 自动选歌与多主题智能推荐
 - 桌面 / 手机自适应界面，支持浏览器与音箱切换播放
 - 支持 Linux、macOS、Windows 及 Linux ARM 发布包
+- 许可证调整为 MIT + NO CLAUDE License（MITNC-1.0，source-available），详见 `LICENSE`
 
 ### 开始使用
 
