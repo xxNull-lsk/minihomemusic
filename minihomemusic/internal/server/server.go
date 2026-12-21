@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"minihomemusic/internal/auth"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/library"
 	"minihomemusic/internal/model"
@@ -52,6 +53,10 @@ type Server struct {
 	xiaomi  *xiaomi.Client
 	player  *player.Player
 	plugins *plugins.Manager
+
+	sessions     *auth.Manager
+	loginLimiter *auth.Limiter
+	streamSecret []byte
 
 	deviceMu            sync.Mutex
 	deviceErrMu         sync.RWMutex
@@ -107,6 +112,10 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		p.SetBaseURL(c.Hostname)
 	}
 	broker := NewBroker()
+	streamSecret, err := newStreamSecret()
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
 		cfg:      cfg,
@@ -120,9 +129,14 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		player:   p,
 		plugins:  pluginMgr,
 		staticFS: web.DistFS(),
+
+		sessions:     auth.NewManager(),
+		loginLimiter: auth.NewLimiter(),
+		streamSecret: streamSecret,
 	}
 	lib.SetOnChange(s.publishLibrary)
 	p.SetOnUpdate(func(state player.State) { s.broker.Publish("player", state) })
+	p.SetStreamURLDecorator(s.decorateSpeakerStreamURL)
 	s.fileServer = http.FileServer(http.FS(s.staticFS))
 	s.handler = s.wrap(s.routes())
 	return s, nil
@@ -211,6 +225,16 @@ const (
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
+
+	// Auth & web account security
+	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("POST /api/auth/setup", s.handleAuthSetup)
+	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("POST /api/auth/logout-all", s.handleAuthLogoutAll)
+	mux.HandleFunc("GET /api/auth/sessions", s.handleAuthSessions)
+	mux.HandleFunc("POST /api/auth/sessions/revoke", s.handleAuthSessionRevoke)
+	mux.HandleFunc("PUT /api/auth/account", s.handleAuthAccountUpdate)
 
 	// Meta & realtime
 	mux.HandleFunc("GET /api/health", s.handleHealth)
@@ -345,8 +369,26 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		}()
 		sw.Header().Set("X-Content-Type-Options", "nosniff")
 		sw.Header().Set("Referrer-Policy", "same-origin")
+		cfg := s.cfg.Get()
+		applySecurityHeaders(sw.Header(), isHTTPSRequest(r, cfg))
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			sw.Header().Set("Cache-Control", "no-store")
+			if !s.isPublicRequest(r) {
+				sess, token, ok := s.sessionForRequest(r)
+				if !ok {
+					writeAuthError(sw, http.StatusUnauthorized, "unauthorized", "请先登录")
+					return
+				}
+				r = r.WithContext(context.WithValue(r.Context(), authContextKey{}, authContext{session: sess, token: token}))
+				if isUnsafeMethod(r.Method) && !validCSRF(r, sess) {
+					writeAuthError(sw, http.StatusForbidden, "csrf_failed", "安全校验失败，请刷新页面后重试")
+					return
+				}
+				if !s.allowDeviceAccess(r) {
+					writeAuthError(sw, http.StatusForbidden, "lan_only", "该功能仅支持局域网访问")
+					return
+				}
+			}
 		}
 		next.ServeHTTP(sw, r)
 	})

@@ -80,8 +80,9 @@ type Player struct {
 	timer      *time.Timer
 	baseURL    string
 
-	speaker  Speaker
-	onUpdate func(State)
+	speaker           Speaker
+	onUpdate          func(State)
+	decorateStreamURL func(string) string
 }
 
 func New(speaker Speaker) *Player {
@@ -101,6 +102,14 @@ func New(speaker Speaker) *Player {
 func (p *Player) SetOnUpdate(fn func(State)) {
 	p.mu.Lock()
 	p.onUpdate = fn
+	p.mu.Unlock()
+}
+
+// SetStreamURLDecorator optionally transforms absolute stream URLs before they
+// are pushed to a speaker (for example to append a signed access token).
+func (p *Player) SetStreamURLDecorator(fn func(string) string) {
+	p.mu.Lock()
+	p.decorateStreamURL = fn
 	p.mu.Unlock()
 }
 
@@ -251,6 +260,17 @@ func absoluteStreamURL(baseURL string, track model.Track) (string, error) {
 	return strings.TrimRight(baseURL, "/") + stream, nil
 }
 
+func (p *Player) speakerStreamURL(baseURL string, track model.Track) (string, error) {
+	resolved, err := absoluteStreamURL(baseURL, track)
+	if err != nil {
+		return "", err
+	}
+	if p.decorateStreamURL != nil {
+		return p.decorateStreamURL(resolved), nil
+	}
+	return resolved, nil
+}
+
 func normalizeQueue(queue []model.Track) []model.Track {
 	out := make([]model.Track, 0, len(queue))
 	for _, track := range queue {
@@ -333,7 +353,7 @@ func (p *Player) Play(ctx context.Context, req PlayRequest) (State, error) {
 	streamURL := ""
 	var urlErr error
 	if target == TargetSpeaker {
-		streamURL, urlErr = absoluteStreamURL(base, track)
+		streamURL, urlErr = p.speakerStreamURL(base, track)
 		if urlErr != nil {
 			p.mu.Unlock()
 			return p.State(), urlErr
@@ -448,7 +468,7 @@ func (p *Player) Resume(ctx context.Context) (State, error) {
 	streamURL := ""
 	var urlErr error
 	if target == TargetSpeaker {
-		streamURL, urlErr = absoluteStreamURL(base, track)
+		streamURL, urlErr = p.speakerStreamURL(base, track)
 	}
 	if urlErr != nil {
 		return p.State(), urlErr
@@ -573,7 +593,7 @@ func (p *Player) restartCurrentLockedOp(ctx context.Context) (State, error) {
 	var urlErr error
 	streamURL := ""
 	if target == TargetSpeaker {
-		streamURL, urlErr = absoluteStreamURL(base, track)
+		streamURL, urlErr = p.speakerStreamURL(base, track)
 	}
 	if urlErr != nil {
 		return p.failCurrent(gen, urlErr)
@@ -674,7 +694,7 @@ func (p *Player) advance(ctx context.Context, direction int, auto bool) (State, 
 	var urlErr error
 	streamURL := ""
 	if target == TargetSpeaker {
-		streamURL, urlErr = absoluteStreamURL(base, track)
+		streamURL, urlErr = p.speakerStreamURL(base, track)
 	}
 	if urlErr != nil {
 		return p.failCurrent(gen, urlErr)
@@ -778,7 +798,7 @@ func (p *Player) SetTarget(ctx context.Context, target, did, baseURL string) (St
 	}
 	streamURL := ""
 	if target == TargetSpeaker && playing && track != nil {
-		resolved, err := absoluteStreamURL(nextBase, *track)
+		resolved, err := p.speakerStreamURL(nextBase, *track)
 		if err != nil {
 			p.mu.Unlock()
 			return p.failSwitch(err)
@@ -956,7 +976,7 @@ func (p *Player) RemoveFromQueue(ctx context.Context, index int) (State, error) 
 	var urlErr error
 	streamURL := ""
 	if playing && target == TargetSpeaker {
-		streamURL, urlErr = absoluteStreamURL(base, track)
+		streamURL, urlErr = p.speakerStreamURL(base, track)
 	}
 	if urlErr != nil {
 		return p.failCurrent(gen, urlErr)

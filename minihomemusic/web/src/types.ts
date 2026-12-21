@@ -27,6 +27,29 @@ export interface Playlist {
   count: number
 }
 
+export interface AuthStatus {
+  configured: boolean
+  authenticated: boolean
+  username: string
+  lan: boolean
+  csrf_token: string
+  expires_at?: string
+}
+
+export interface AuthSessionInfo {
+  id: string
+  current: boolean
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+  ip: string
+  user_agent: string
+}
+
+export interface AuthSessionsResponse {
+  sessions: AuthSessionInfo[]
+}
+
 export interface Device {
   did: string
   device_id: string
@@ -143,6 +166,7 @@ export interface SettingsEnvelope {
 export interface Bootstrap {
   version: string
   bound: boolean
+  access?: { lan: boolean }
   settings: Settings
   system: SystemInfo
   devices: DevicesPayload

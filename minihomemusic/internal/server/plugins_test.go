@@ -315,6 +315,7 @@ module.exports = {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env.authorizeRequest(req)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	resp, err := env.ts.Client().Do(req)
 	if err != nil {
@@ -348,6 +349,7 @@ module.exports = {
 	_, _ = badPart.Write([]byte("hello"))
 	_ = badWriter.Close()
 	badReq, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/api/plugins/upload", &badBody)
+	env.authorizeRequest(badReq)
 	badReq.Header.Set("Content-Type", badWriter.FormDataContentType())
 	badResp, err := env.ts.Client().Do(badReq)
 	if err != nil {

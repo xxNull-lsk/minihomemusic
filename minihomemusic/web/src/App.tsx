@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, parseSSE } from './api'
+import { api, ApiError, parseSSE } from './api'
 import type {
+  AuthStatus,
   DevicesPayload,
   LibraryEvent,
   OutputTarget,
@@ -24,6 +25,7 @@ import { VoiceGuideModal } from './components/VoiceHelp'
 import { SettingsView, type SettingsCategoryId, type ThemeActionRequest } from './components/SettingsView'
 import { PlayerDock } from './components/PlayerDock'
 import { Onboarding } from './components/Onboarding'
+import { AuthScreen } from './components/AuthScreen'
 import { IconClose, IconSpeaker } from './icons'
 import { cx } from './utils'
 
@@ -50,6 +52,9 @@ const modeOrder: PlayMode[] = ['sequence', 'repeat_all', 'repeat_one', 'shuffle'
 const VOICE_GUIDE_STORAGE_KEY = 'minihomemusic_voice_guide_seen'
 
 function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
+  const [authChecking, setAuthChecking] = useState(true)
+  const [authError, setAuthError] = useState('')
   const [booting, setBooting] = useState(true)
   const [bootError, setBootError] = useState('')
   const [bound, setBound] = useState(false)
@@ -78,6 +83,8 @@ function App() {
   const [localVolume, setLocalVolume] = useState<number | null>(null)
   const [, setSpeakerTick] = useState(0)
 
+  const authStatusRef = useRef<AuthStatus | null>(null)
+  const authRecoveringRef = useRef(false)
   const audioRef = useRef<HTMLAudioElement>(null)
   const toastIdRef = useRef(0)
   const tracksReqRef = useRef(0)
@@ -95,9 +102,11 @@ function App() {
   const fadeEnabledRef = useRef(true)
 
   selectedPlaylistRef.current = selectedPlaylist
+  authStatusRef.current = authStatus
   desiredVolumeRef.current = Math.max(0, Math.min(1, (localVolume ?? player.volume) / 100))
   fadeEnabledRef.current = settings?.fade_enabled !== false
   const bootstrapped = settings !== null
+  const isLAN = authStatus?.lan !== false
   const favoriteIds = useMemo(() => new Set(favorites.map((track) => track.id)), [favorites])
 
   const showToast = useCallback((kind: ToastMessage['kind'], text: string) => {
@@ -196,14 +205,53 @@ function App() {
     [cancelAudioFade, rampAudioVolume],
   )
 
-  const loadBootstrap = useCallback(async () => {
+  const clearAuthData = useCallback(() => {
+    if (audioRef.current) audioRef.current.pause()
+    if (volumeTimerRef.current) {
+      window.clearTimeout(volumeTimerRef.current)
+      volumeTimerRef.current = null
+    }
+    pendingVolumeRef.current = null
+    cancelAudioFade()
+    setAuthStatus(null)
+    setBound(false)
+    setShowOnboarding(false)
+    setShowVoiceGuide(false)
+    setVersion('')
+    setSettings(null)
+    setSystem(null)
+    setDevices({ devices: [], selected_did: '' })
+    setPlugins([])
+    setLibrary(emptyLibrary)
+    setFavorites([])
+    setPlayer(emptyPlayer)
+    setTracks([])
+    setTracksLoading(false)
+    setTracksError('')
+    setLocalProgress(0)
+    setAudioDuration(0)
+    setLocalVolume(null)
+    setBootError('')
+    setBooting(false)
+    setSettingsCategory('account')
+    setView('library')
+    setSelectedPlaylist('all')
+    setRealtimeConnected(true)
+  }, [cancelAudioFade])
+
+  const loadBootstrap = useCallback(async (statusOverride?: AuthStatus | null) => {
     setBooting(true)
     setBootError('')
     try {
       const data = await api.bootstrap()
+      const lan = data.access?.lan ?? (statusOverride ?? authStatusRef.current)?.lan ?? true
+      if (data.access && typeof data.access.lan === 'boolean') {
+        const accessLan = data.access.lan
+        setAuthStatus((prev) => (prev && prev.lan !== accessLan ? { ...prev, lan: accessLan } : prev))
+      }
       setVersion(data.version)
       setBound(Boolean(data.bound))
-      setShowOnboarding(!data.bound)
+      setShowOnboarding(lan && !data.bound)
       setSettings(data.settings)
       setSystem(data.system)
       setDevices(data.devices)
@@ -215,15 +263,124 @@ function App() {
         setAudioDuration(0)
       }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        return
+      }
       setBootError(err instanceof Error ? err.message : '无法加载 MiniHomeMusic')
     } finally {
       setBooting(false)
     }
   }, [])
 
-  useEffect(() => {
-    void loadBootstrap()
+  const retryAuth = useCallback(async () => {
+    setAuthChecking(true)
+    setAuthError('')
+    try {
+      const status = await api.authStatus()
+      setAuthStatus(status)
+      setAuthChecking(false)
+      if (status.configured && status.authenticated) {
+        await loadBootstrap(status)
+      }
+    } catch (err) {
+      setAuthChecking(false)
+      setAuthError(err instanceof Error ? err.message : '无法连接 MiniHomeMusic')
+    }
   }, [loadBootstrap])
+
+  const handleAuthenticated = useCallback(
+    (status: AuthStatus) => {
+      setAuthStatus(status)
+      setAuthChecking(false)
+      setAuthError('')
+      if (!status.configured || !status.authenticated) return
+      void loadBootstrap(status)
+    },
+    [loadBootstrap],
+  )
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.logout()
+    } catch {
+      // 即使请求失败也回到登录界面
+    }
+    authRecoveringRef.current = true
+    setAuthChecking(true)
+    setAuthError('')
+    clearAuthData()
+    try {
+      const status = await api.authStatus()
+      setAuthStatus(status)
+    } catch (err) {
+      setAuthStatus({
+        configured: true,
+        authenticated: false,
+        username: '',
+        lan: authStatusRef.current?.lan !== false,
+        csrf_token: '',
+      })
+      setAuthError(err instanceof Error ? err.message : '无法连接 MiniHomeMusic')
+    } finally {
+      authRecoveringRef.current = false
+      setAuthChecking(false)
+    }
+  }, [clearAuthData])
+
+  useEffect(() => {
+    let cancelled = false
+    const init = async () => {
+      setAuthChecking(true)
+      setAuthError('')
+      try {
+        const status = await api.authStatus()
+        if (cancelled) return
+        setAuthStatus(status)
+        setAuthChecking(false)
+        if (status.configured && status.authenticated) {
+          await loadBootstrap(status)
+        }
+      } catch (err) {
+        if (cancelled) return
+        setAuthChecking(false)
+        setAuthError(err instanceof Error ? err.message : '无法连接 MiniHomeMusic')
+      }
+    }
+    void init()
+    return () => {
+      cancelled = true
+    }
+  }, [loadBootstrap])
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      if (authRecoveringRef.current) return
+      authRecoveringRef.current = true
+      void (async () => {
+        setAuthChecking(true)
+        setAuthError('')
+        clearAuthData()
+        try {
+          const status = await api.authStatus()
+          setAuthStatus(status)
+        } catch (err) {
+          setAuthStatus({
+            configured: true,
+            authenticated: false,
+            username: '',
+            lan: true,
+            csrf_token: '',
+          })
+          setAuthError(err instanceof Error ? err.message : '无法连接 MiniHomeMusic')
+        } finally {
+          authRecoveringRef.current = false
+          setAuthChecking(false)
+        }
+      })()
+    }
+    window.addEventListener('mhm:unauthorized', handleUnauthorized)
+    return () => window.removeEventListener('mhm:unauthorized', handleUnauthorized)
+  }, [clearAuthData])
 
   const refreshPlugins = useCallback(async () => {
     try {
@@ -448,8 +605,11 @@ function App() {
       const base = presetPlayer ?? player
       const safeIndex = Math.max(0, Math.min(index, queue.length - 1))
       let nextTarget: OutputTarget = base.target
-      const did = devices.selected_did || base.device_did || devices.devices[0]?.did || ''
-      if (nextTarget === 'speaker' && !did) {
+      let did = devices.selected_did || base.device_did || devices.devices[0]?.did || ''
+      if (!isLAN) {
+        nextTarget = 'browser'
+        did = ''
+      } else if (nextTarget === 'speaker' && !did) {
         nextTarget = 'browser'
         showToast('info', '还没有连接小爱音箱，已切换到本机播放')
       }
@@ -468,7 +628,7 @@ function App() {
         handleError(err, '播放失败')
       }
     },
-    [player, devices, showToast, handleError, browserFadeOut, restoreBrowserVolume],
+    [player, devices, showToast, handleError, browserFadeOut, restoreBrowserVolume, isLAN],
   )
 
   const handlePlayPause = useCallback(async () => {
@@ -673,6 +833,10 @@ function App() {
   }
 
   const handleTargetChange = async (nextTarget: OutputTarget, deviceDid?: string) => {
+    if (!isLAN && nextTarget === 'speaker') {
+      showToast('info', '小爱音箱仅支持局域网控制')
+      return
+    }
     const did = deviceDid || devices.selected_did || player.device_did || devices.devices[0]?.did || ''
     if (nextTarget === player.target && (nextTarget === 'browser' || did === (player.device_did || ''))) {
       return
@@ -796,6 +960,40 @@ function App() {
 
   const handleReloadTracks = () => setLibraryRevision((value) => value + 1)
 
+  if (authChecking) {
+    return (
+      <div className="boot-screen">
+        <div className="boot-mark" aria-hidden="true">
+          <span className="brand-disc" />
+          <span className="brand-needle" />
+        </div>
+        <h1>MiniHomeMusic</h1>
+        <p>正在确认登录状态…</p>
+        <div className="boot-line" aria-hidden="true" />
+      </div>
+    )
+  }
+
+  if (!authStatus) {
+    return (
+      <div className="boot-screen is-error">
+        <div className="boot-mark" aria-hidden="true">
+          <span className="brand-disc" />
+          <span className="brand-needle" />
+        </div>
+        <h1>打不开 MiniHomeMusic</h1>
+        <p>{authError || '请确认服务正在运行'}</p>
+        <button type="button" className="btn btn-primary" onClick={() => void retryAuth()}>
+          重新连接
+        </button>
+      </div>
+    )
+  }
+
+  if (!authStatus.configured || !authStatus.authenticated) {
+    return <AuthScreen status={authStatus} onAuthenticated={handleAuthenticated} />
+  }
+
   if (booting && !settings) {
     return (
       <div className="boot-screen">
@@ -826,7 +1024,7 @@ function App() {
     )
   }
 
-  if (showOnboarding) {
+  if (showOnboarding && isLAN) {
     return (
       <Onboarding
         settings={settings}
@@ -878,17 +1076,18 @@ function App() {
           devices={devices}
           realtimeConnected={realtimeConnected}
           accountBound={bound}
+          lan={isLAN}
           onTargetChange={(nextTarget, did) => void handleTargetChange(nextTarget, did)}
           onOpenSettings={() => {
-            if (!bound) {
+            if (!bound && isLAN) {
               setShowOnboarding(true)
             } else {
-              openSettingsCategory('account')
+              openSettingsCategory(isLAN ? 'account' : 'security')
             }
           }}
         />
         <div className="main-scroll">
-          {!bound && view !== 'settings' ? (
+          {!bound && isLAN && view !== 'settings' ? (
             <div className="account-banner" role="region" aria-label="绑定小米账号提示">
               <span className="account-banner-icon" aria-hidden="true">
                 <IconSpeaker size={20} />
@@ -969,6 +1168,7 @@ function App() {
               devices={devices}
               library={library}
               plugins={plugins}
+              auth={authStatus}
               category={settingsCategory}
               onCategoryChange={setSettingsCategory}
               themeActionRequest={themeActionRequest}
@@ -977,6 +1177,8 @@ function App() {
               onDevicesRefreshed={handleDevicesRefreshed}
               onPluginsRefresh={refreshPlugins}
               onRefreshLibrary={() => void handleRefreshLibrary()}
+              onLogout={() => void handleLogout()}
+              onAuthUpdated={setAuthStatus}
               onToast={showToast}
             />
           </section>

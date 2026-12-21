@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ChangeEvent } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
 import { api } from '../api'
 import type {
   AIRecommendTheme,
+  AuthSessionInfo,
+  AuthStatus,
   DevicesPayload,
   LibraryEvent,
   LocalFolderInfo,
@@ -26,6 +28,7 @@ import {
   IconRefresh,
   IconSearch,
   IconSettings,
+  IconShield,
   IconSpeaker,
   IconTrash,
 } from '../icons'
@@ -33,7 +36,15 @@ import { cx, formatBytes, formatDateTime, formatTotalDuration, isAIThemeFolderNa
 import { QRLoginPanel } from './QRLogin'
 import { DirectoryPicker } from './DirectoryPicker'
 
-export type SettingsCategoryId = 'account' | 'playback' | 'library' | 'plugins' | 'ai' | 'network' | 'about'
+export type SettingsCategoryId =
+  | 'account'
+  | 'security'
+  | 'playback'
+  | 'library'
+  | 'plugins'
+  | 'ai'
+  | 'network'
+  | 'about'
 
 export interface ThemeActionRequest {
   type: 'create' | 'delete'
@@ -43,6 +54,7 @@ export interface ThemeActionRequest {
 
 const settingsCategories = [
   { id: 'account' as const, label: '账号与音箱', icon: IconSpeaker },
+  { id: 'security' as const, label: '账号与安全', icon: IconShield },
   { id: 'playback' as const, label: '播放与访问', icon: IconHeadphones },
   { id: 'library' as const, label: '本地曲库', icon: IconLibrary },
   { id: 'plugins' as const, label: '下载插件', icon: IconDownload },
@@ -57,6 +69,7 @@ interface SettingsViewProps {
   devices: DevicesPayload
   library: LibraryEvent
   plugins: PluginInfo[]
+  auth: AuthStatus
   category: SettingsCategoryId
   onCategoryChange: (category: SettingsCategoryId) => void
   themeActionRequest?: ThemeActionRequest | null
@@ -65,6 +78,8 @@ interface SettingsViewProps {
   onDevicesRefreshed: (payload: DevicesPayload) => void
   onPluginsRefresh: () => Promise<void>
   onRefreshLibrary: () => void
+  onLogout: () => void
+  onAuthUpdated: (status: AuthStatus) => void
   onToast: (kind: 'success' | 'error' | 'info', text: string) => void
 }
 
@@ -149,12 +164,26 @@ function formatThemeSchedule(theme: AIRecommendTheme): string {
   return `每天 ${times}`
 }
 
+function truncateUserAgent(value: string): string {
+  const text = (value || '').trim()
+  if (!text) return '未知设备'
+  return text.length > 72 ? `${text.slice(0, 72)}…` : text
+}
+
+function formatSessionExpiry(value?: string): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return formatDateTime(value)
+}
+
 export function SettingsView({
   settings,
   system,
   devices,
   library,
   plugins,
+  auth,
   category,
   onCategoryChange,
   themeActionRequest,
@@ -163,6 +192,8 @@ export function SettingsView({
   onDevicesRefreshed,
   onPluginsRefresh,
   onRefreshLibrary,
+  onLogout,
+  onAuthUpdated,
   onToast,
 }: SettingsViewProps) {
   const [form, setForm] = useState<SettingsForm>(() => formFromSettings(settings))
@@ -198,6 +229,20 @@ export function SettingsView({
   const [folderNameInput, setFolderNameInput] = useState('')
   const [folderBusy, setFolderBusy] = useState(false)
   const [folderError, setFolderError] = useState('')
+  const [accountForm, setAccountForm] = useState(() => ({
+    currentPassword: '',
+    username: auth.username || '',
+    newPassword: '',
+    confirmPassword: '',
+  }))
+  const [accountUpdating, setAccountUpdating] = useState(false)
+  const [accountError, setAccountError] = useState('')
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([])
+  const [sessionsLoading, setSessionsLoading] = useState(false)
+  const [sessionsError, setSessionsError] = useState('')
+  const [sessionBusy, setSessionBusy] = useState('')
+  const [confirmLogoutAll, setConfirmLogoutAll] = useState(false)
+  const lanAllowed = auth.lan
 
   const aiManagedFolderCount = useMemo(
     () => libraryFolders.filter((folder) => isAIThemeFolderName(folder.name, settings.ai_recommend_themes)).length,
@@ -274,6 +319,131 @@ export function SettingsView({
     void loadLibraryFolders()
   }, [loadLibraryFolders, library.status.last_scan, library.status.tracks])
 
+  useEffect(() => {
+    const nextUsername = auth.username || ''
+    setAccountForm((prev) => (prev.username === nextUsername ? prev : { ...prev, username: nextUsername }))
+  }, [auth.username])
+
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true)
+    setSessionsError('')
+    try {
+      const response = await api.authSessions()
+      setSessions(response.sessions || [])
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '读取登录会话失败'
+      setSessionsError(message)
+      onToast('error', message)
+    } finally {
+      setSessionsLoading(false)
+    }
+    // 会话列表只需按当前分类加载，避免因回调引用变化重复请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (category === 'security') void loadSessions()
+  }, [category, loadSessions])
+
+  const updateAccountField = (key: keyof typeof accountForm, value: string) => {
+    setAccountForm((prev) => ({ ...prev, [key]: value }))
+    setAccountError('')
+  }
+
+  const submitAccountUpdate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (accountUpdating) return
+    const currentPassword = accountForm.currentPassword
+    if (!currentPassword) {
+      setAccountError('请输入当前密码')
+      return
+    }
+    const trimmedUsername = accountForm.username.trim()
+    const usernameChanged = trimmedUsername !== (auth.username || '')
+    const newPassword = accountForm.newPassword
+    if (usernameChanged && (trimmedUsername.length < 2 || trimmedUsername.length > 32)) {
+      setAccountError('用户名长度需为 2-32 个字符')
+      return
+    }
+    if (newPassword || accountForm.confirmPassword) {
+      if (newPassword.length < 8) {
+        setAccountError('新密码至少需要 8 个字符')
+        return
+      }
+      if (newPassword !== accountForm.confirmPassword) {
+        setAccountError('两次输入的新密码不一致')
+        return
+      }
+    }
+    if (!usernameChanged && !newPassword) {
+      setAccountError('请至少修改用户名或密码')
+      return
+    }
+    setAccountUpdating(true)
+    setAccountError('')
+    try {
+      const status = await api.updateAccount({
+        current_password: currentPassword,
+        ...(usernameChanged ? { username: trimmedUsername } : {}),
+        ...(newPassword ? { new_password: newPassword } : {}),
+      })
+      onAuthUpdated(status)
+      setAccountForm({
+        currentPassword: '',
+        username: status.username || '',
+        newPassword: '',
+        confirmPassword: '',
+      })
+      onToast('success', '账号安全信息已更新，其他设备需重新登录')
+      void loadSessions()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '更新账号信息失败'
+      setAccountError(message)
+      onToast('error', message)
+    } finally {
+      setAccountUpdating(false)
+    }
+  }
+
+  const handleRevokeSession = async (session: AuthSessionInfo) => {
+    if (session.current) {
+      onLogout()
+      return
+    }
+    if (sessionBusy) return
+    setSessionBusy(session.id)
+    setSessionsError('')
+    try {
+      await api.revokeSession(session.id)
+      onToast('success', '已退出该设备的登录会话')
+      await loadSessions()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '退出该设备失败'
+      setSessionsError(message)
+      onToast('error', message)
+    } finally {
+      setSessionBusy('')
+    }
+  }
+
+  const handleLogoutAll = async () => {
+    if (sessionBusy) return
+    setSessionBusy('all')
+    setSessionsError('')
+    try {
+      await api.logoutAll()
+      setConfirmLogoutAll(false)
+      onToast('success', '已退出全部设备登录')
+      onLogout()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '退出全部设备失败'
+      setSessionsError(message)
+      onToast('error', message)
+    } finally {
+      setSessionBusy('')
+    }
+  }
+
   const update = <K extends keyof SettingsForm>(key: K, value: SettingsForm[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }))
     setDirty(true)
@@ -290,6 +460,10 @@ export function SettingsView({
   )
 
   const refreshDevices = async (announce: boolean) => {
+    if (!auth.lan) {
+      if (announce) onToast('info', '设备连接仅支持局域网使用')
+      return
+    }
     setRefreshing(true)
     setDeviceError('')
     try {
@@ -910,6 +1084,13 @@ export function SettingsView({
           </nav>
         </aside>
         <div className="settings-content">
+          {!auth.lan ? (
+            <div className="banner banner-warning lan-notice" role="status">
+              <span>
+                当前为公网访问：小爱音箱设备发现、扫码登录、语音与音箱播放控制仅支持局域网使用；本地曲库、在线搜歌与浏览器播放仍可正常使用。
+              </span>
+            </div>
+          ) : null}
       <section className="settings-section" hidden={settingsCategory !== 'account'}>
         <div className="section-heading">
           <div>
@@ -920,6 +1101,13 @@ export function SettingsView({
             {devices.devices.length > 0 ? `${devices.devices.length} 台设备` : '未连接设备'}
           </span>
         </div>
+        {!auth.lan ? (
+          <div className="banner banner-warning lan-notice lan-notice-inline" role="status">
+            <span>
+              当前为公网访问：小爱音箱设备发现、扫码登录、语音与音箱播放控制仅支持局域网使用；本地曲库、在线搜歌与浏览器播放仍可正常使用。
+            </span>
+          </div>
+        ) : null}
         <div className="form-grid">
           <label className="field">
             <span>小米账号</span>
@@ -957,7 +1145,13 @@ export function SettingsView({
               <span>推荐优先使用扫码登录，无需输入密码，也能避免新设备安全验证。</span>
             </div>
           </div>
-          <button type="button" className="btn btn-outline" onClick={() => setQrLoginOpen(true)}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => setQrLoginOpen(true)}
+            disabled={!auth.lan}
+            title={!auth.lan ? '扫码登录仅支持局域网使用' : undefined}
+          >
             <IconQrCode size={16} />
             扫码登录
           </button>
@@ -987,7 +1181,8 @@ export function SettingsView({
             <select
               value={form.deviceDid}
               onChange={(event) => update('deviceDid', event.target.value)}
-              disabled={devices.devices.length === 0}
+              disabled={devices.devices.length === 0 || !auth.lan}
+              title={!auth.lan ? '音箱设备控制仅支持局域网使用' : undefined}
             >
               <option value="">
                 {devices.devices.length === 0 ? '暂无设备，先保存并刷新' : '自动选择第一台设备'}
@@ -1004,7 +1199,8 @@ export function SettingsView({
               type="button"
               className="btn btn-outline"
               onClick={handleRefreshClick}
-              disabled={saving || refreshing}
+              disabled={saving || refreshing || !auth.lan}
+              title={!auth.lan ? '设备发现仅支持局域网使用' : undefined}
             >
               <IconRefresh size={16} className={refreshing ? 'spin' : undefined} />
               {refreshing ? '连接中…' : dirty ? '保存并连接设备' : '刷新设备'}
@@ -1013,8 +1209,14 @@ export function SettingsView({
               type="button"
               className="btn btn-ghost"
               onClick={() => void handleTTS()}
-              disabled={ttsBusy || !selectedDevice}
-              title={selectedDevice ? '让音箱说一句话测试连接' : '连接设备后可用'}
+              disabled={ttsBusy || !selectedDevice || !auth.lan}
+              title={
+                !auth.lan
+                  ? '语音测试仅支持局域网使用'
+                  : selectedDevice
+                    ? '让音箱说一句话测试连接'
+                    : '连接设备后可用'
+              }
             >
               <IconSpeaker size={16} />
               {ttsBusy ? '发送中…' : '语音测试'}
@@ -1039,6 +1241,208 @@ export function SettingsView({
         <p className="field-hint">
           小米账号密码仅保存在本机的配置文件中。频繁登录可能触发小米风控，建议连接成功后不要反复刷新设备。
         </p>
+      </section>
+
+      <section className="settings-section" hidden={settingsCategory !== 'security'}>
+        <div className="section-heading">
+          <div>
+            <h2>账号与安全</h2>
+            <p>
+              MiniHomeMusic 提供独立的网页访问账号，所有页面与接口都需要登录后使用。登录状态通过会话 Cookie 与 CSRF token
+              保护，退出登录或修改密码后，其他设备上的会话将立即失效。
+            </p>
+          </div>
+          <span className={cx('state-pill', auth.authenticated && 'is-ok')}>
+            {auth.authenticated ? '已登录' : '未登录'}
+          </span>
+        </div>
+        <div className="security-intro-card">
+          <span className="security-intro-icon" aria-hidden="true">
+            <IconShield size={20} />
+          </span>
+          <div className="security-intro-copy">
+            <strong>当前网页访问状态</strong>
+            <p>
+              {auth.lan
+                ? '当前通过局域网访问，可使用小爱音箱的全部功能，包括设备发现、扫码登录、语音控制与音箱播放。'
+                : '当前通过公网访问，仅支持本地曲库、在线搜歌、浏览器播放与常规设置；小爱音箱相关控制需在局域网内使用。'}
+            </p>
+          </div>
+        </div>
+        <div className="security-meta-grid">
+          <div className="security-meta-item">
+            <span>当前用户名</span>
+            <strong>{auth.username || '未设置'}</strong>
+          </div>
+          <div className="security-meta-item">
+            <span>访问方式</span>
+            <strong>{auth.lan ? '局域网访问' : '公网访问'}</strong>
+          </div>
+          <div className="security-meta-item">
+            <span>会话到期</span>
+            <strong>{formatSessionExpiry(auth.expires_at)}</strong>
+          </div>
+        </div>
+        <form className="security-block" onSubmit={submitAccountUpdate} noValidate>
+          <div className="security-block-head">
+            <div>
+              <strong>修改账号与密码</strong>
+              <span>修改后当前设备保持登录，其他设备上的登录会话需要重新登录。</span>
+            </div>
+          </div>
+          <div className="form-grid">
+            <label className="field">
+              <span>当前密码</span>
+              <input
+                type="password"
+                value={accountForm.currentPassword}
+                onChange={(event) => updateAccountField('currentPassword', event.target.value)}
+                placeholder="请输入当前登录密码"
+                autoComplete="current-password"
+                disabled={accountUpdating}
+              />
+            </label>
+            <label className="field">
+              <span>新用户名</span>
+              <input
+                type="text"
+                value={accountForm.username}
+                onChange={(event) => updateAccountField('username', event.target.value)}
+                placeholder="2-32 个字符"
+                autoComplete="username"
+                spellCheck={false}
+                disabled={accountUpdating}
+              />
+            </label>
+            <label className="field">
+              <span>新密码</span>
+              <input
+                type="password"
+                value={accountForm.newPassword}
+                onChange={(event) => updateAccountField('newPassword', event.target.value)}
+                placeholder="留空表示不修改，至少 8 位"
+                autoComplete="new-password"
+                disabled={accountUpdating}
+              />
+            </label>
+            <label className="field">
+              <span>确认新密码</span>
+              <input
+                type="password"
+                value={accountForm.confirmPassword}
+                onChange={(event) => updateAccountField('confirmPassword', event.target.value)}
+                placeholder="再次输入新密码"
+                autoComplete="new-password"
+                disabled={accountUpdating}
+              />
+            </label>
+          </div>
+          {accountError ? (
+            <p className="field-error" role="alert">
+              {accountError}
+            </p>
+          ) : null}
+          <div className="security-block-actions">
+            <button type="submit" className="btn btn-primary" disabled={accountUpdating}>
+              {accountUpdating ? '保存中…' : '更新账号与密码'}
+            </button>
+            <span className="field-hint">用户名长度 2-32 个字符；新密码至少 8 位，需与确认密码一致；至少修改一项。</span>
+          </div>
+        </form>
+        <div className="security-block">
+          <div className="security-block-head">
+            <div>
+              <strong>登录会话</strong>
+              <span>以下为当前有效的网页登录会话；可单独退出某台设备，或退出所有设备。</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => void loadSessions()}
+              disabled={sessionsLoading}
+            >
+              <IconRefresh size={15} className={sessionsLoading ? 'spin' : undefined} />
+              {sessionsLoading ? '刷新中…' : '刷新会话'}
+            </button>
+          </div>
+          {sessionsLoading && sessions.length === 0 ? (
+            <p className="field-hint">正在读取登录会话…</p>
+          ) : sessionsError ? (
+            <p className="field-error" role="alert">
+              {sessionsError}
+            </p>
+          ) : sessions.length === 0 ? (
+            <p className="field-hint">暂无登录会话。</p>
+          ) : (
+            <div className="session-list">
+              {sessions.map((session) => (
+                <div className={cx('session-row', session.current && 'is-current')} key={session.id}>
+                  <div className="session-main">
+                    <div className="session-title">
+                      <strong>{session.ip || '未知 IP'}</strong>
+                      {session.current ? <span className="session-badge">当前设备</span> : null}
+                    </div>
+                    <span className="session-agent" title={session.user_agent || undefined}>
+                      {truncateUserAgent(session.user_agent)}
+                    </span>
+                    <span className="session-meta">
+                      登录于 {formatDateTime(session.created_at)} · 最近活动 {formatDateTime(session.last_seen_at)} ·
+                      到期 {formatDateTime(session.expires_at)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost session-revoke"
+                    onClick={() => void handleRevokeSession(session)}
+                    disabled={Boolean(sessionBusy)}
+                  >
+                    {sessionBusy === session.id ? '退出中…' : session.current ? '退出登录' : '退出该设备'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="security-danger-row">
+            <div>
+              <strong>退出登录</strong>
+              <span>退出当前浏览器登录，或让所有设备上的 MiniHomeMusic 登录会话立即失效。</span>
+            </div>
+            <div className="security-danger-actions">
+              <button type="button" className="btn btn-outline" onClick={onLogout} disabled={Boolean(sessionBusy)}>
+                退出当前登录
+              </button>
+              {confirmLogoutAll ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => void handleLogoutAll()}
+                    disabled={Boolean(sessionBusy)}
+                  >
+                    {sessionBusy === 'all' ? '退出中…' : '确认退出全部设备'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setConfirmLogoutAll(false)}
+                    disabled={Boolean(sessionBusy)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost"
+                  onClick={() => setConfirmLogoutAll(true)}
+                  disabled={Boolean(sessionBusy)}
+                >
+                  退出全部设备
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
       <section className="settings-section" hidden={settingsCategory !== 'playback'}>

@@ -107,6 +107,7 @@ func setupVoiceAutoEnv(t *testing.T, svc onlineService) (*testEnv, *serverFakeSp
 	speaker := &serverFakeSpeaker{}
 	env.srv.player = player.New(speaker)
 	env.srv.player.SetOnUpdate(func(state player.State) { env.srv.broker.Publish("player", state) })
+	env.srv.player.SetStreamURLDecorator(env.srv.decorateSpeakerStreamURL)
 	t.Cleanup(func() { env.srv.player.ClearQueue(context.Background()) })
 	return env, speaker, env.store.Get()
 }
@@ -171,8 +172,10 @@ func TestVoicePlaySongAutoDownloadsWhenLibraryMisses(t *testing.T) {
 	if !state.Playing || state.Target != player.TargetSpeaker || state.Track == nil || state.Track.ID != track.ID {
 		t.Fatalf("player state = %+v", state)
 	}
-	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-1" || call.URL != cfg.Hostname+track.StreamURL {
+	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-1" {
 		t.Fatalf("PlayURL call = %+v, %v", call, ok)
+	} else {
+		assertSpeakerStreamURL(t, env.srv, call.URL, cfg.Hostname, track.StreamURL)
 	}
 
 	// A repeated request now matches the local downloaded file and does not search again.

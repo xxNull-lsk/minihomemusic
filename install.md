@@ -41,7 +41,7 @@ sudo ./install.sh
 
 **<http://localhost:8090>**
 
-首次进入页面会显示绑定引导，推荐使用米家 App 扫码登录。需要从小爱音箱播放时，记得在「系统设置 → 播放与访问」中把「主机地址」设置为这台机器的局域网地址，例如 `http://192.168.1.10:8090`。
+首次打开页面会先进入初始化页面，需要在局域网内创建管理员账号（用户名 2-32 个字符，密码至少 8 位，并确认密码）；创建并登录后，若尚未绑定小米账号，会显示绑定引导，推荐使用米家 App 扫码登录，也可以暂不绑定先使用本地曲库与浏览器播放。首次初始化仅允许从局域网访问，远程 / 公网客户端无法创建账号，请先在局域网内打开页面完成设置。需要从小爱音箱播放时，记得在「系统设置 → 播放与访问」中把「主机地址」设置为这台机器的局域网地址，例如 `http://192.168.1.10:8090`。
 
 ### 不使用 sudo（安装到当前用户目录）
 
@@ -226,7 +226,10 @@ sudo /opt/minihomemusic/uninstall.sh --purge --yes
 确认页面右上角输出选择了小爱音箱，并在「系统设置 → 播放与访问 → 主机地址」填写这台机器的局域网地址（如 `http://192.168.1.10:8090`），同时确认音箱与服务器在同一局域网且防火墙已放行端口。
 
 **重装会覆盖我的配置和音乐吗？**
-不会。重复执行 `install.sh` 会更新程序和启动参数，已有 `conf/`、登录令牌、收藏、插件与音乐文件会保留。需要彻底清理时再使用卸载脚本。
+不会。重复执行 `install.sh` 会更新程序和启动参数，已有 `conf/`、登录令牌、访问账号配置、收藏、插件与音乐文件会保留。需要彻底清理时再使用卸载脚本。
+
+**可以部署到公网吗？**
+可以。MiniHomeMusic 内置登录鉴权：首次需在局域网创建管理员账号，之后可通过 HTTPS 反向代理（Caddy / Nginx 等）或 VPN 从公网访问曲库、在线搜歌、下载、设置和浏览器播放。小爱音箱设备接口与音箱播放控制仍仅限局域网，远程调用会返回 403 `lan_only`。公网部署时请务必使用 HTTPS（不要直接暴露明文 HTTP），并让反向代理转发真实客户端 IP 与协议头（`X-Forwarded-For` 或 `X-Real-IP`、`X-Forwarded-Proto`）；反向代理与服务同机时可把 `bind` 设为 `127.0.0.1`，非回环代理地址可写入 `setting.json` 的 `trusted_proxies`。配置示例、账号与安全说明见 `README.md` 与 `minihomemusic/README.md`。
 
 **想手动卸载但找不到 uninstall.sh**
 正常情况下 `install.sh` 会在安装目录生成 `uninstall.sh`。如果已手动删除，可以按第 4 节的路径停止服务并删除对应文件；systemd 系统服务可执行 `sudo systemctl disable --now minihomemusic` 后删除 `/etc/systemd/system/minihomemusic.service`，macOS 可执行 `sudo launchctl unload -w /Library/LaunchDaemons/com.minihomemusic.plist` 后删除对应 plist。

@@ -83,6 +83,7 @@ func TestVoiceStopCommandsStopSpeakerPlayback(t *testing.T) {
 	speaker := &serverFakeSpeaker{}
 	env.srv.player = player.New(speaker)
 	env.srv.player.SetOnUpdate(func(player.State) {})
+	env.srv.player.SetStreamURLDecorator(env.srv.decorateSpeakerStreamURL)
 	t.Cleanup(func() { env.srv.player.ClearQueue(context.Background()) })
 	track := model.Track{
 		ID: "local:t1", Type: "local", Title: "卡农",

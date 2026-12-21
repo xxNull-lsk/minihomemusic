@@ -258,3 +258,10 @@ export const IconMove = (p: IconProps) => (
     <path d="M14 12h6M17 9l3 3-3 3" />
   </svg>
 )
+
+export const IconShield = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M12 3.5 5 6.2v5.1c0 4.3 2.8 7.5 7 9.2 4.2-1.7 7-4.9 7-9.2V6.2L12 3.5Z" />
+    <path d="m9.2 12.1 2 2 3.6-4" />
+  </svg>
+)

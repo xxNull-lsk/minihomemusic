@@ -67,6 +67,23 @@ func splitList(raw string) []string {
 	return out
 }
 
+func cleanList(entries CSVList) CSVList {
+	cleaned := make(CSVList, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		value := strings.TrimSpace(entry)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		cleaned = append(cleaned, value)
+	}
+	return cleaned
+}
+
 // AIRecommendTheme describes one user-managed smart recommendation theme.
 type AIRecommendTheme struct {
 	ID                   string `json:"id"`
@@ -147,6 +164,12 @@ type Config struct {
 	AIRecommendKeywords string             `json:"ai_recommend_keywords"`
 	AIRecommendCount    int                `json:"ai_recommend_count"`
 	AIRecommendThemes   []AIRecommendTheme `json:"ai_recommend_themes"`
+
+	// Web access account. The password is stored as an encoded PBKDF2 hash
+	// and is never returned by the API.
+	WebUsername     string  `json:"web_username,omitempty"`
+	WebPasswordHash string  `json:"web_password_hash,omitempty"`
+	TrustedProxies  CSVList `json:"trusted_proxies,omitempty"`
 
 	// LegacyMiDID is only read while importing an old xiaomusic setting.json.
 	LegacyMiDID string `json:"mi_did,omitempty"`
@@ -257,6 +280,9 @@ func Load(path string) (*Store, error) {
 
 func normalise(cfg *Config) {
 	cfg.Account = strings.TrimSpace(cfg.Account)
+	cfg.WebUsername = strings.TrimSpace(cfg.WebUsername)
+	cfg.WebPasswordHash = strings.TrimSpace(cfg.WebPasswordHash)
+	cfg.TrustedProxies = cleanList(cfg.TrustedProxies)
 	cfg.Hostname = strings.TrimRight(strings.TrimSpace(cfg.Hostname), "/")
 	cfg.Proxy = strings.TrimSpace(cfg.Proxy)
 	cfg.MusicPath = strings.TrimSpace(cfg.MusicPath)
@@ -301,20 +327,7 @@ func normalise(cfg *Config) {
 	if len(cfg.ExcludeDirs) == 0 {
 		cfg.ExcludeDirs = Default().ExcludeDirs
 	}
-	cleaned := make(CSVList, 0, len(cfg.ExcludeDirs))
-	seen := make(map[string]struct{}, len(cfg.ExcludeDirs))
-	for _, entry := range cfg.ExcludeDirs {
-		value := strings.TrimSpace(entry)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		cleaned = append(cleaned, value)
-	}
-	cfg.ExcludeDirs = cleaned
+	cfg.ExcludeDirs = cleanList(cfg.ExcludeDirs)
 }
 
 func (s *Store) Path() string { return s.path }
@@ -327,6 +340,7 @@ func (s *Store) Get() Config {
 	defer s.mu.RUnlock()
 	cfg := s.cfg
 	cfg.ExcludeDirs = append(CSVList(nil), s.cfg.ExcludeDirs...)
+	cfg.TrustedProxies = append(CSVList(nil), s.cfg.TrustedProxies...)
 	cfg.AIRecommendThemes = append([]AIRecommendTheme(nil), s.cfg.AIRecommendThemes...)
 	return cfg
 }
@@ -355,6 +369,7 @@ func (s *Store) Update(mutate func(*Config) error) (Config, error) {
 	defer s.mu.Unlock()
 	next := s.cfg
 	next.ExcludeDirs = append(CSVList(nil), s.cfg.ExcludeDirs...)
+	next.TrustedProxies = append(CSVList(nil), s.cfg.TrustedProxies...)
 	next.AIRecommendThemes = append([]AIRecommendTheme(nil), s.cfg.AIRecommendThemes...)
 	if mutate != nil {
 		if err := mutate(&next); err != nil {
