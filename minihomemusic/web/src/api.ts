@@ -23,6 +23,10 @@ import type {
   SmartRecommendResponse,
   Track,
   TracksResponse,
+  VoicePluginInfo,
+  VoicePluginsResponse,
+  VoicePluginSavePayload,
+  VoicePluginTestResponse,
 } from './types'
 
 export class ApiError extends Error {
@@ -241,6 +245,26 @@ export const api = {
     request<{ ok: boolean }>('/api/plugins/remove', jsonBody({ id })),
   savePluginVariables: (id: string, variables: Record<string, string>) =>
     request<{ plugin: PluginInfo }>('/api/plugins/variables', jsonBody({ id, variables })),
+  listVoicePlugins: () => request<VoicePluginsResponse>('/api/voice/plugins'),
+  saveVoicePlugin: (payload: VoicePluginSavePayload) =>
+    request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/save', jsonBody(payload)),
+  uploadVoicePlugin: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/upload', {
+      method: 'POST',
+      body: form,
+    })
+  },
+  toggleVoicePlugin: (id: string, enabled: boolean) =>
+    request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/toggle', jsonBody({ id, enabled })),
+  removeVoicePlugin: (id: string) =>
+    request<{ ok: boolean }>('/api/voice/plugins/remove', jsonBody({ id })),
+  testVoicePlugin: (query: string, id?: string) =>
+    request<VoicePluginTestResponse>(
+      '/api/voice/plugins/test',
+      jsonBody(id ? { query, id } : { query }),
+    ),
 
   play: (payload: PlayPayload) => request<PlayerState>('/api/player/play', jsonBody(payload)),
   pause: () => request<PlayerState>('/api/player/pause', { method: 'POST' }),

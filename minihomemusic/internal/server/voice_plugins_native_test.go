@@ -1,0 +1,239 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"minihomemusic/internal/model"
+	"minihomemusic/internal/voiceplugins"
+)
+
+type nativeVoicePluginsResponse struct {
+	Plugins []voiceplugins.PluginInfo `json:"plugins"`
+}
+
+type nativeVoicePluginSaveResponse struct {
+	Plugin voiceplugins.PluginInfo `json:"plugin"`
+}
+
+func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
+	env := newTestEnv(t)
+
+	initial := env.request(http.MethodGet, "/api/voice/plugins", nil)
+	env.expectStatus(initial, http.StatusOK)
+	if got := decodeBody[nativeVoicePluginsResponse](t, initial); len(got.Plugins) != 0 {
+		t.Fatalf("initial voice plugins = %+v", got.Plugins)
+	}
+
+	script := `module.exports = {
+  name: "API 语音插件",
+  version: "1.0.0",
+  author: "tester",
+  description: "用于接口测试",
+  commands: [
+    { id: "hello", description: "问候", match: "扩展问候", handler(ctx) { return "hello-plugin:" + ctx.device.name; } },
+    { id: "prefix", description: "前缀", prefix: "扩展前缀", handler(ctx) { return "arg=" + ctx.arg.trim(); } },
+    { id: "builtin", match: "下一首", handler() { return "plugin-should-not-win"; } }
+  ]
+};`
+	// Invalid script is rejected with a useful compile error.
+	badSave := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
+		"file_name": "broken.js",
+		"script":    `module.exports = { name: "broken", commands: [{ match: "x" }] };`,
+	})
+	env.expectStatus(badSave, http.StatusBadRequest)
+	if !strings.Contains(string(badSave.Body), "handler") {
+		t.Fatalf("invalid save body = %s", badSave.Body)
+	}
+
+	saveResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
+		"file_name": "api-demo.js",
+		"script":    script,
+	})
+	env.expectStatus(saveResp, http.StatusOK)
+	saved := decodeBody[nativeVoicePluginSaveResponse](t, saveResp).Plugin
+	if !strings.HasPrefix(saved.ID, "vp-") || saved.Name != "API 语音插件" || saved.Version != "1.0.0" ||
+		saved.Author != "tester" || saved.Description != "用于接口测试" || !saved.Enabled ||
+		saved.FileName != "api-demo.js" || saved.Script != script || saved.Error != "" ||
+		len(saved.Commands) != 3 || saved.Commands[0].ID != "hello" || saved.Commands[0].Match == "" {
+		t.Fatalf("saved plugin = %+v", saved)
+	}
+	scriptFile := filepath.Join(env.dir, "conf", "voice_plugins", saved.ID+".js")
+	if info, err := os.Stat(scriptFile); err != nil {
+		t.Fatalf("voice plugin script file missing: %v", err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Fatalf("voice plugin script mode = %o, want 600", info.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(env.dir, "conf", "voice_plugins", "voice_plugins.json")); err != nil {
+		t.Fatalf("voice plugin index missing: %v", err)
+	}
+
+	list := env.request(http.MethodGet, "/api/voice/plugins", nil)
+	env.expectStatus(list, http.StatusOK)
+	if got := decodeBody[nativeVoicePluginsResponse](t, list); len(got.Plugins) != 1 || got.Plugins[0].ID != saved.ID {
+		t.Fatalf("voice plugin list = %+v", got.Plugins)
+	}
+
+	// Test endpoint executes a matching plugin without a physical speaker.
+	testResp := env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{"query": "小爱同学，扩展问候。"})
+	env.expectStatus(testResp, http.StatusOK)
+	tested := decodeBody[voiceplugins.ExecResult](t, testResp)
+	if !tested.Matched || tested.PluginID != saved.ID || tested.PluginName != "API 语音插件" ||
+		tested.CommandID != "hello" || tested.Result != "hello-plugin:语音插件测试" || tested.Error != "" {
+		t.Fatalf("test exact result = %+v", tested)
+	}
+	testPrefix := env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{"query": "请帮我扩展前缀 北京 朝阳"})
+	env.expectStatus(testPrefix, http.StatusOK)
+	if got := decodeBody[voiceplugins.ExecResult](t, testPrefix); !got.Matched || got.Result != "arg=北京 朝阳" {
+		t.Fatalf("test prefix result = %+v", got)
+	}
+	testUnmatched := env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{"query": "没有这个指令"})
+	env.expectStatus(testUnmatched, http.StatusOK)
+	if got := decodeBody[voiceplugins.ExecResult](t, testUnmatched); got.Matched || got.Hint == "" {
+		t.Fatalf("test unmatched result = %+v", got)
+	}
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{"query": "  "}), http.StatusBadRequest)
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{
+		"query": "扩展问候", "id": "missing",
+	}), http.StatusBadRequest)
+
+	// Voice command handler integration: custom plugin runs, built-in command wins.
+	device := model.Device{DID: "did-1", DeviceID: "dev-1", Name: "客厅音箱", Hardware: "OH2"}
+	intent, result, err := env.srv.handleVoiceQuery(context.Background(), device, "小爱同学，扩展问候。", env.store.Get())
+	if err != nil || intent != "voice_plugin" || result != "hello-plugin:客厅音箱" {
+		t.Fatalf("handleVoiceQuery plugin = %q / %q / %v", intent, result, err)
+	}
+	intent, result, err = env.srv.handleVoiceQuery(context.Background(), device, "扩展前缀 上海", env.store.Get())
+	if err != nil || intent != "voice_plugin" || result != "arg=上海" {
+		t.Fatalf("handleVoiceQuery prefix = %q / %q / %v", intent, result, err)
+	}
+	intent, _, err = env.srv.handleVoiceQuery(context.Background(), device, "下一首", env.store.Get())
+	if err != nil || intent != "next" {
+		t.Fatalf("built-in command precedence = %q, %v", intent, err)
+	}
+
+	// Disabled plugins are skipped in voice execution but can still be tested by ID.
+	toggleResp := env.request(http.MethodPost, "/api/voice/plugins/toggle", map[string]any{"id": saved.ID, "enabled": false})
+	env.expectStatus(toggleResp, http.StatusOK)
+	if got := decodeBody[nativeVoicePluginSaveResponse](t, toggleResp).Plugin; got.Enabled {
+		t.Fatalf("plugin still enabled: %+v", got)
+	}
+	if intent, result, err := env.srv.handleVoiceQuery(context.Background(), device, "扩展问候", env.store.Get()); err != nil || intent != "" || result != "" {
+		t.Fatalf("disabled plugin executed: %q / %q / %v", intent, result, err)
+	}
+	disabledTest := env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{"query": "扩展问候"})
+	env.expectStatus(disabledTest, http.StatusOK)
+	if got := decodeBody[voiceplugins.ExecResult](t, disabledTest); got.Matched || got.Hint == "" {
+		t.Fatalf("disabled plugin tested without id = %+v", got)
+	}
+	explicitTest := env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{
+		"query": "扩展问候", "id": saved.ID,
+	})
+	env.expectStatus(explicitTest, http.StatusOK)
+	if got := decodeBody[voiceplugins.ExecResult](t, explicitTest); !got.Matched || got.Result != "hello-plugin:语音插件测试" {
+		t.Fatalf("disabled plugin explicit test = %+v", got)
+	}
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/toggle", map[string]any{
+		"id": saved.ID, "enabled": true,
+	}), http.StatusOK)
+
+	// Update existing plugin via ID; compile error leaves previous script intact.
+	updateResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
+		"id":        saved.ID,
+		"file_name": "api-demo-v2.js",
+		"script":    `module.exports = { name: "API 语音插件 v2", commands: [{ id: "hello2", match: "新问候", handler() { return "v2"; } }] };`,
+	})
+	env.expectStatus(updateResp, http.StatusOK)
+	updated := decodeBody[nativeVoicePluginSaveResponse](t, updateResp).Plugin
+	if updated.ID != saved.ID || updated.Name != "API 语音插件 v2" || len(updated.Commands) != 1 ||
+		updated.Commands[0].ID != "hello2" || !updated.InstalledAt.Equal(saved.InstalledAt) {
+		t.Fatalf("updated plugin = %+v", updated)
+	}
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
+		"id": saved.ID, "script": `module.exports = { name: "bad" };`,
+	}), http.StatusBadRequest)
+	if info, ok := env.srv.voicePlugins.Get(saved.ID); !ok || info.Name != "API 语音插件 v2" {
+		t.Fatalf("plugin changed after rejected update: %+v, %v", info, ok)
+	}
+
+	// Upload endpoint installs a .js script.
+	var uploadBody bytes.Buffer
+	writer := multipart.NewWriter(&uploadBody)
+	part, err := writer.CreateFormFile("file", "uploaded.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte(`module.exports = { name: "上传语音插件", commands: { "上传口令": () => "uploaded" } };`))
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	uploadReq, err := http.NewRequest(http.MethodPost, env.ts.URL+"/api/voice/plugins/upload", &uploadBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.authorizeRequest(uploadReq)
+	uploadReq.Header.Set("Content-Type", writer.FormDataContentType())
+	uploadResp, err := env.ts.Client().Do(uploadReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadRaw := new(bytes.Buffer)
+	_, _ = uploadRaw.ReadFrom(uploadResp.Body)
+	_ = uploadResp.Body.Close()
+	if uploadResp.StatusCode != http.StatusOK {
+		t.Fatalf("upload status = %d body=%s", uploadResp.StatusCode, uploadRaw)
+	}
+	var uploaded struct {
+		Plugin voiceplugins.PluginInfo `json:"plugin"`
+	}
+	if err := json.Unmarshal(uploadRaw.Bytes(), &uploaded); err != nil {
+		t.Fatal(err)
+	}
+	if uploaded.Plugin.Name != "上传语音插件" || uploaded.Plugin.FileName != "uploaded.js" || len(uploaded.Plugin.Commands) != 1 {
+		t.Fatalf("uploaded plugin = %+v", uploaded.Plugin)
+	}
+
+	// Remove both plugins.
+	removeResp := env.request(http.MethodPost, "/api/voice/plugins/remove", map[string]any{"id": saved.ID})
+	env.expectStatus(removeResp, http.StatusOK)
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/remove", map[string]any{"id": uploaded.Plugin.ID}), http.StatusOK)
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/remove", map[string]any{"id": "missing"}), http.StatusNotFound)
+	finalList := env.request(http.MethodGet, "/api/voice/plugins", nil)
+	env.expectStatus(finalList, http.StatusOK)
+	if got := decodeBody[nativeVoicePluginsResponse](t, finalList); len(got.Plugins) != 0 {
+		t.Fatalf("final voice plugins = %+v", got.Plugins)
+	}
+	if _, err := os.Stat(scriptFile); !os.IsNotExist(err) {
+		t.Fatalf("removed script still exists: %v", err)
+	}
+}
+
+func TestNativeVoicePluginExecutionErrors(t *testing.T) {
+	env := newTestEnv(t)
+	saveResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
+		"script": `module.exports = { name: "错误插件", commands: [{ match: "扩展报错", handler() { throw new Error("boom"); } }] };`,
+	})
+	env.expectStatus(saveResp, http.StatusOK)
+	saved := decodeBody[nativeVoicePluginSaveResponse](t, saveResp).Plugin
+
+	testResp := env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{"query": "扩展报错"})
+	env.expectStatus(testResp, http.StatusOK)
+	tested := decodeBody[voiceplugins.ExecResult](t, testResp)
+	if !tested.Matched || tested.Result != "" || !strings.Contains(tested.Error, "执行失败") || !strings.Contains(tested.Error, "boom") {
+		t.Fatalf("error test result = %+v", tested)
+	}
+	intent, result, err := env.srv.handleVoiceQuery(context.Background(), model.Device{DID: "did-1"}, "扩展报错", env.store.Get())
+	if err == nil || intent != "voice_plugin" || result != "" || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("handleVoiceQuery error = %q / %q / %v", intent, result, err)
+	}
+	if _, ok := env.srv.voicePlugins.Get(saved.ID); !ok {
+		t.Fatal("error plugin missing")
+	}
+}

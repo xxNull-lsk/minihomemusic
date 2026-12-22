@@ -15,6 +15,8 @@ import type {
   SettingsPatch,
   SystemInfo,
   ThemeScheduleMode,
+  VoicePluginInfo,
+  VoicePluginTestResponse,
 } from '../types'
 import {
   IconCheck,
@@ -29,6 +31,7 @@ import {
   IconSearch,
   IconSettings,
   IconShield,
+  IconSparkles,
   IconSpeaker,
   IconTrash,
 } from '../icons'
@@ -42,6 +45,7 @@ export type SettingsCategoryId =
   | 'playback'
   | 'library'
   | 'plugins'
+  | 'voice'
   | 'ai'
   | 'network'
   | 'about'
@@ -58,6 +62,7 @@ const settingsCategories = [
   { id: 'playback' as const, label: '播放与访问', icon: IconHeadphones },
   { id: 'library' as const, label: '本地曲库', icon: IconLibrary },
   { id: 'plugins' as const, label: '下载插件', icon: IconDownload },
+  { id: 'voice' as const, label: '语音插件', icon: IconSparkles },
   { id: 'ai' as const, label: 'AI 推荐', icon: IconNote },
   { id: 'network' as const, label: '在线与网络', icon: IconSearch },
   { id: 'about' as const, label: '关于', icon: IconSettings },
@@ -178,6 +183,57 @@ function formatSessionExpiry(value?: string): string {
   return formatDateTime(value)
 }
 
+const VOICE_PLUGIN_EXAMPLE = String.raw`module.exports = {
+  name: "我的语音插件",
+  version: "1.0.0",
+  author: "allan",
+  description: "用 JS 扩展语音指令",
+  timeout_ms: 30000,
+  commands: [
+    {
+      id: "greet",
+      description: "打个招呼",
+      match: "打个招呼",
+      handler(ctx) {
+        return "你好，语音插件已执行";
+      }
+    },
+    {
+      id: "calc",
+      description: "计算两个数字之和",
+      match: /^计算 (\d+) 加 (\d+)$/,
+      handler(ctx, match) {
+        return String(Number(match[1]) + Number(match[2]));
+      }
+    },
+    {
+      id: "time",
+      description: "调用外部程序获取时间",
+      match: "查看系统时间",
+      handler(ctx) {
+        const res = ctx.exec("date", ["+%Y-%m-%d %H:%M:%S"]);
+        return res.stdout.trim();
+      }
+    },
+    {
+      id: "weather",
+      description: "调用网络接口（前缀匹配，ctx.arg 为前缀后的参数）",
+      prefix: "查询天气",
+      handler(ctx) {
+        const res = ctx.http.get("https://api.example.com/weather?city=" + encodeURIComponent(ctx.arg.trim()));
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = JSON.parse(res.body);
+        return data.summary || res.body;
+      }
+    }
+  ]
+};`
+
+interface VoiceTestResultDisplay {
+  kind: 'success' | 'error' | 'info'
+  text: string
+}
+
 export function SettingsView({
   settings,
   system,
@@ -212,6 +268,21 @@ export function SettingsView({
   const [storeItems, setStoreItems] = useState<PluginStoreItem[]>([])
   const [storeLoaded, setStoreLoaded] = useState(false)
   const [variableDrafts, setVariableDrafts] = useState<Record<string, Record<string, string>>>({})
+  const [voicePlugins, setVoicePlugins] = useState<VoicePluginInfo[]>([])
+  const [voicePluginsLoading, setVoicePluginsLoading] = useState(false)
+  const [voicePluginError, setVoicePluginError] = useState('')
+  const [voicePluginBusy, setVoicePluginBusy] = useState('')
+  const [voiceEditorMode, setVoiceEditorMode] = useState<'create' | 'edit' | null>(null)
+  const [voiceEditorTarget, setVoiceEditorTarget] = useState<VoicePluginInfo | null>(null)
+  const [voiceScript, setVoiceScript] = useState('')
+  const [voiceFileName, setVoiceFileName] = useState('')
+  const [voiceEditorFileLabel, setVoiceEditorFileLabel] = useState('')
+  const [voiceEditorError, setVoiceEditorError] = useState('')
+  const [voiceEditorBusy, setVoiceEditorBusy] = useState(false)
+  const [voiceTestQuery, setVoiceTestQuery] = useState('')
+  const [voiceTestScope, setVoiceTestScope] = useState('')
+  const [voiceTestBusy, setVoiceTestBusy] = useState(false)
+  const [voiceTestResult, setVoiceTestResult] = useState<VoiceTestResultDisplay | null>(null)
   const [recommendBusy, setRecommendBusy] = useState('')
   const [aiTesting, setAiTesting] = useState(false)
   const [aiTestResult, setAiTestResult] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -350,6 +421,32 @@ export function SettingsView({
   useEffect(() => {
     if (category === 'ai') void onSettingsReload()
   }, [category, onSettingsReload])
+
+  const loadVoicePlugins = useCallback(async (announce = false) => {
+    setVoicePluginsLoading(true)
+    setVoicePluginError('')
+    try {
+      const response = await api.listVoicePlugins()
+      const list = response.plugins || []
+      setVoicePlugins(list)
+      setVoiceTestScope((prev) =>
+        prev && !list.some((plugin) => plugin.id === prev) ? '' : prev,
+      )
+      if (announce) onToast('success', '语音插件列表已刷新')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '读取语音插件失败'
+      setVoicePluginError(message)
+      onToast('error', message)
+    } finally {
+      setVoicePluginsLoading(false)
+    }
+    // 列表刷新沿用当前回调，避免因父级回调变化重复请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (category === 'voice') void loadVoicePlugins()
+  }, [category, loadVoicePlugins])
 
   const updateAccountField = (key: keyof typeof accountForm, value: string) => {
     setAccountForm((prev) => ({ ...prev, [key]: value }))
@@ -731,7 +828,177 @@ export function SettingsView({
     })
   }
 
+  const runVoicePluginAction = async (key: string, action: () => Promise<void>) => {
+    if (voicePluginBusy) return
+    setVoicePluginBusy(key)
+    setVoicePluginError('')
+    try {
+      await action()
+      await loadVoicePlugins()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '语音插件操作失败'
+      setVoicePluginError(message)
+      onToast('error', message)
+    } finally {
+      setVoicePluginBusy('')
+    }
+  }
+
+  const handleToggleVoicePlugin = (plugin: VoicePluginInfo, enabled: boolean) => {
+    void runVoicePluginAction(`toggle:${plugin.id}`, async () => {
+      await api.toggleVoicePlugin(plugin.id, enabled)
+      onToast('success', `语音插件「${plugin.name}」已${enabled ? '启用' : '停用'}`)
+    })
+  }
+
+  const handleRemoveVoicePlugin = (plugin: VoicePluginInfo) => {
+    if (!window.confirm(`确定删除语音插件「${plugin.name}」吗？`)) return
+    void runVoicePluginAction(`remove:${plugin.id}`, async () => {
+      await api.removeVoicePlugin(plugin.id)
+      if (voiceEditorTarget?.id === plugin.id) {
+        setVoiceEditorMode(null)
+        setVoiceEditorTarget(null)
+        setVoiceEditorError('')
+      }
+      onToast('success', `语音插件「${plugin.name}」已删除`)
+    })
+  }
+
+  const handleUploadVoicePlugin = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    void runVoicePluginAction(`upload:${file.name}`, async () => {
+      const result = await api.uploadVoicePlugin(file)
+      onToast('success', `语音插件「${result.plugin?.name || file.name}」已上传`)
+    })
+  }
+
+  const openCreateVoicePlugin = () => {
+    setVoiceEditorMode('create')
+    setVoiceEditorTarget(null)
+    setVoiceScript('')
+    setVoiceFileName('')
+    setVoiceEditorFileLabel('')
+    setVoiceEditorError('')
+  }
+
+  const openEditVoicePlugin = (plugin: VoicePluginInfo) => {
+    setVoiceEditorMode('edit')
+    setVoiceEditorTarget(plugin)
+    setVoiceScript(plugin.script || '')
+    setVoiceFileName(plugin.file_name || '')
+    setVoiceEditorFileLabel(plugin.file_name || '')
+    setVoiceEditorError('')
+  }
+
+  const closeVoicePluginDialog = () => {
+    if (voiceEditorBusy) return
+    setVoiceEditorMode(null)
+    setVoiceEditorTarget(null)
+    setVoiceEditorError('')
+    setVoiceEditorFileLabel('')
+  }
+
+  const handleVoiceEditorFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    try {
+      const text = await file.text()
+      setVoiceScript(text)
+      setVoiceEditorFileLabel(file.name)
+      setVoiceFileName((prev) =>
+        voiceEditorMode === 'create' || !prev.trim() ? file.name : prev,
+      )
+      setVoiceEditorError('')
+    } catch {
+      setVoiceEditorError('读取脚本文件失败，请确认文件为文本格式')
+    }
+  }
+
+  const fillVoiceExample = () => {
+    setVoiceScript(VOICE_PLUGIN_EXAMPLE)
+    setVoiceEditorError('')
+  }
+
+  const saveVoicePluginDialog = async () => {
+    if (!voiceEditorMode || voiceEditorBusy) return
+    if (!voiceScript.trim()) {
+      setVoiceEditorError('请填写或上传语音插件脚本')
+      return
+    }
+    const wasEdit = voiceEditorMode === 'edit'
+    const target = voiceEditorTarget
+    setVoiceEditorBusy(true)
+    setVoiceEditorError('')
+    try {
+      const result = await api.saveVoicePlugin({
+        ...(wasEdit && target ? { id: target.id } : {}),
+        file_name: voiceFileName.trim() || undefined,
+        script: voiceScript,
+        ...(wasEdit && target ? { enabled: target.enabled } : {}),
+      })
+      const name = result.plugin?.name || target?.name || '语音插件'
+      setVoiceEditorMode(null)
+      setVoiceEditorTarget(null)
+      setVoiceEditorError('')
+      setVoiceEditorFileLabel('')
+      onToast('success', wasEdit ? `语音插件「${name}」已保存` : `语音插件「${name}」已创建`)
+      await loadVoicePlugins()
+    } catch (err) {
+      setVoiceEditorError(err instanceof Error ? err.message : '保存语音插件失败')
+    } finally {
+      setVoiceEditorBusy(false)
+    }
+  }
+
+  const handleTestVoicePlugin = async () => {
+    if (voiceTestBusy) return
+    const query = voiceTestQuery.trim()
+    if (!query) {
+      setVoiceTestResult({ kind: 'error', text: '请输入要测试的语音口令' })
+      return
+    }
+    setVoiceTestBusy(true)
+    setVoiceTestResult(null)
+    try {
+      const result: VoicePluginTestResponse = await api.testVoicePlugin(
+        query,
+        voiceTestScope || undefined,
+      )
+      if (result.error) {
+        setVoiceTestResult({ kind: 'error', text: `执行失败：${result.error}` })
+      } else if (!result.matched) {
+        setVoiceTestResult({
+          kind: 'info',
+          text: result.hint || '没有匹配的已启用语音插件',
+        })
+      } else {
+        const pluginName = result.plugin_name || result.plugin_id || '语音插件'
+        const command = result.command_id ? `（指令 ${result.command_id}）` : ''
+        const output =
+          result.result !== undefined && result.result !== ''
+            ? `返回：${result.result}`
+            : '已执行（无返回内容）'
+        const hint = result.hint ? ` · ${result.hint}` : ''
+        setVoiceTestResult({
+          kind: 'success',
+          text: `插件「${pluginName}」${command} ${output}${hint}`,
+        })
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '测试语音指令失败'
+      setVoiceTestResult({ kind: 'error', text: message })
+    } finally {
+      setVoiceTestBusy(false)
+    }
+  }
+
   const enabledPluginCount = plugins.filter((plugin) => plugin.enabled).length
+  const enabledVoicePluginCount = voicePlugins.filter((plugin) => plugin.enabled).length
 
   const handleTestAI = async () => {
     if (aiTesting) return
@@ -1881,6 +2148,202 @@ export function SettingsView({
         {pluginError ? <p className="field-error">{pluginError}</p> : null}
       </section>
 
+      <section className="settings-section" hidden={settingsCategory !== 'voice'}>
+        <div className="section-heading">
+          <div>
+            <h2>语音插件</h2>
+            <p>
+              通过 JS 脚本扩展语音指令：可执行 JS 逻辑、调用外部程序（ctx.exec / ctx.execShell）或请求网络接口（ctx.http）。启用后，小爱语音识别到匹配口令时会按顺序执行对应脚本；内置指令和 AI 推荐主题的语音命令优先级更高。脚本在服务端以当前用户权限运行，请只安装可信脚本。
+            </p>
+          </div>
+          <span className={cx('state-pill', enabledVoicePluginCount > 0 && 'is-ok')}>
+            {voicePlugins.length > 0
+              ? `${enabledVoicePluginCount}/${voicePlugins.length} 个已启用`
+              : '未安装插件'}
+          </span>
+        </div>
+        <div className="plugin-store-head">
+          <span>已安装语音插件</span>
+          <div className="voice-plugin-toolbar">
+            <button type="button" className="btn btn-primary" onClick={openCreateVoicePlugin}>
+              <IconPlus size={15} />
+              新增语音插件
+            </button>
+            <label className={cx('btn btn-outline plugin-upload-btn', Boolean(voicePluginBusy) && 'is-disabled')}>
+              {voicePluginBusy.startsWith('upload:') ? '上传中…' : '上传插件文件'}
+              <input
+                type="file"
+                accept=".js,.cjs,application/javascript,text/javascript"
+                onChange={handleUploadVoicePlugin}
+                disabled={Boolean(voicePluginBusy)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => void loadVoicePlugins(true)}
+              disabled={voicePluginsLoading}
+            >
+              <IconRefresh size={16} className={voicePluginsLoading ? 'spin' : undefined} />
+              {voicePluginsLoading ? '刷新中…' : '刷新'}
+            </button>
+          </div>
+        </div>
+        {voicePluginsLoading && voicePlugins.length === 0 ? (
+          <p className="field-hint">正在读取语音插件…</p>
+        ) : voicePlugins.length === 0 ? (
+          <p className="field-hint">
+            还没有语音插件，点击“新增语音插件”编写脚本，或上传本地 .js / .cjs 插件文件。
+          </p>
+        ) : (
+          <div className="plugin-installed-list">
+            {voicePlugins.map((plugin) => {
+              return (
+                <div
+                  className={cx('plugin-card voice-plugin-card', !plugin.enabled && 'is-disabled')}
+                  key={plugin.id}
+                >
+                  <div className="plugin-card-head">
+                    <div className="plugin-row-main">
+                      <strong>
+                        {plugin.name || plugin.id}
+                        {plugin.version ? <em>v{plugin.version}</em> : null}
+                        <span
+                          className={cx(
+                            'theme-status-pill',
+                            plugin.error ? 'is-error' : plugin.enabled && 'is-on',
+                          )}
+                        >
+                          {plugin.error ? '加载失败' : plugin.enabled ? '已启用' : '已停用'}
+                        </span>
+                      </strong>
+                      <span>
+                        ID：{plugin.id}
+                        {plugin.author ? ` · 作者：${plugin.author}` : ''}
+                        {plugin.file_name ? ` · 文件：${plugin.file_name}` : ''}
+                      </span>
+                      {plugin.description ? <span>{plugin.description}</span> : null}
+                      <span title={plugin.updated_at || undefined}>
+                        更新于 {plugin.updated_at ? formatDateTime(plugin.updated_at) : '未知'}
+                        {plugin.installed_at ? ` · 安装于 ${formatDateTime(plugin.installed_at)}` : ''}
+                      </span>
+                    </div>
+                    <div className="plugin-actions">
+                      <label className="plugin-toggle">
+                        <input
+                          type="checkbox"
+                          checked={plugin.enabled}
+                          onChange={(event) => handleToggleVoicePlugin(plugin, event.target.checked)}
+                          disabled={Boolean(voicePluginBusy)}
+                        />
+                        启用
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => openEditVoicePlugin(plugin)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost voice-plugin-remove"
+                        onClick={() => handleRemoveVoicePlugin(plugin)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        {voicePluginBusy === `remove:${plugin.id}` ? '删除中…' : '删除'}
+                      </button>
+                    </div>
+                  </div>
+                  {plugin.error ? <p className="field-error">{plugin.error}</p> : null}
+                  {plugin.commands && plugin.commands.length > 0 ? (
+                    <ul className="voice-plugin-commands">
+                      {plugin.commands.map((command, index) => (
+                        <li className="voice-plugin-command" key={`${plugin.id}-${command.id}-${index}`}>
+                          <code>{command.id}</code>
+                          {command.description ? <span>{command.description}</span> : null}
+                          {command.match ? <em>{command.match}</em> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {voicePluginError ? <p className="field-error">{voicePluginError}</p> : null}
+        <div className="voice-plugin-tester">
+          <div className="voice-plugin-tester-head">
+            <strong>测试语音指令</strong>
+            <span>输入模拟口令，查看匹配到的语音插件及返回结果；不会控制音箱播放。</span>
+          </div>
+          <form
+            className="voice-plugin-test-row"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void handleTestVoicePlugin()
+            }}
+          >
+            <label className="field voice-plugin-test-query">
+              <span>模拟语音口令</span>
+              <input
+                type="text"
+                value={voiceTestQuery}
+                onChange={(event) => {
+                  setVoiceTestQuery(event.target.value)
+                  setVoiceTestResult(null)
+                }}
+                placeholder="例如：打个招呼"
+                spellCheck={false}
+              />
+            </label>
+            <label className="field voice-plugin-test-scope">
+              <span>测试范围</span>
+              <select
+                value={voiceTestScope}
+                onChange={(event) => setVoiceTestScope(event.target.value)}
+              >
+                <option value="">全部已启用插件</option>
+                {voicePlugins.map((plugin) => (
+                  <option key={plugin.id} value={plugin.id}>
+                    {plugin.name || plugin.id}
+                    {plugin.enabled ? '' : '（已停用）'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={voiceTestBusy || !voiceTestQuery.trim()}
+            >
+              {voiceTestBusy ? '测试中…' : '测试语音指令'}
+            </button>
+          </form>
+          {voiceTestResult ? (
+            <p
+              className={cx(
+                'voice-plugin-test-result',
+                voiceTestResult.kind === 'success'
+                  ? 'is-ok'
+                  : voiceTestResult.kind === 'error'
+                    ? 'is-error'
+                    : 'is-info',
+              )}
+              role="status"
+            >
+              {voiceTestResult.text}
+            </p>
+          ) : (
+            <p className="field-hint voice-plugin-test-hint">
+              选择“全部已启用插件”时按顺序匹配所有已启用插件；也可指定单个插件测试其脚本。
+            </p>
+          )}
+        </div>
+      </section>
+
       <section className="settings-section" hidden={settingsCategory !== 'ai'}>
         <div className="section-heading">
           <div>
@@ -2121,6 +2584,133 @@ export function SettingsView({
       </section>
         </div>
       </div>
+
+      {voiceEditorMode ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            closeVoicePluginDialog()
+          }}
+        >
+          <div
+            className="modal-card voice-plugin-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="voice-plugin-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="voice-plugin-dialog-title">
+              {voiceEditorMode === 'create' ? '新增语音插件' : '编辑语音插件'}
+            </h3>
+            <p>
+              插件脚本在服务端运行，可匹配语音口令并返回文本结果；保存成功后立即生效。启用状态与插件 ID 沿用当前插件设置。
+            </p>
+            <div className="voice-plugin-editor">
+              <div className="voice-plugin-editor-toolbar">
+                <label
+                  className={cx(
+                    'btn btn-outline plugin-upload-btn',
+                    voiceEditorBusy && 'is-disabled',
+                  )}
+                >
+                  {voiceEditorFileLabel ? `已选择：${voiceEditorFileLabel}` : '从文件读取脚本'}
+                  <input
+                    type="file"
+                    accept=".js,.cjs,application/javascript,text/javascript"
+                    onChange={(event) => void handleVoiceEditorFile(event)}
+                    disabled={voiceEditorBusy}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={fillVoiceExample}
+                  disabled={voiceEditorBusy}
+                >
+                  填入示例
+                </button>
+              </div>
+              <label className="field">
+                <span>脚本文件名（可选）</span>
+                <input
+                  type="text"
+                  value={voiceFileName}
+                  onChange={(event) => {
+                    setVoiceFileName(event.target.value)
+                    setVoiceEditorError('')
+                  }}
+                  placeholder="例如：my-voice-plugin.js"
+                  spellCheck={false}
+                  disabled={voiceEditorBusy}
+                />
+                <small>
+                  {voiceEditorMode === 'edit'
+                    ? '文件名仅用于列表展示与默认插件名称；留空保留原值，脚本文件按插件 ID 保存。'
+                    : '文件名仅用于列表展示与默认插件名称；留空由服务端自动生成。'}
+                </small>
+              </label>
+              <label className="field">
+                <span>插件脚本（CommonJS）</span>
+                <textarea
+                  rows={18}
+                  value={voiceScript}
+                  onChange={(event) => {
+                    setVoiceScript(event.target.value)
+                    setVoiceEditorError('')
+                  }}
+                  placeholder="module.exports = { name: '我的语音插件', commands: [...] }"
+                  spellCheck={false}
+                  disabled={voiceEditorBusy}
+                />
+                <small>
+                  支持 commands 中的 match（字符串全匹配或正则）与 prefix（前缀匹配，参数通过 ctx.arg
+                  获取）；handler 返回的文本会作为语音插件执行结果。
+                </small>
+              </label>
+              <details className="advanced-details voice-plugin-help">
+                <summary>脚本接口说明</summary>
+                <div className="voice-plugin-help-body">
+                  handler 内可用字段与方法：<code>ctx.rawQuery</code>、<code>ctx.query</code>、
+                  <code>ctx.arg</code>、<code>ctx.device</code>（did / device_id / name / hardware）、
+                  <code>ctx.plugin</code>（id / name）、<code>ctx.exec(program, args?, options?)</code>、
+                  <code>ctx.execShell(command, options?)</code>、
+                  <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
+                  <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
+                  脚本支持 timeout_ms 配置执行超时时间。
+                </div>
+              </details>
+              {voiceEditorError ? (
+                <p className="field-error" role="alert">
+                  {voiceEditorError}
+                </p>
+              ) : null}
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={closeVoicePluginDialog}
+                  disabled={voiceEditorBusy}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void saveVoicePluginDialog()}
+                  disabled={voiceEditorBusy}
+                >
+                  {voiceEditorBusy
+                    ? '保存中…'
+                    : voiceEditorMode === 'create'
+                      ? '保存插件'
+                      : '保存修改'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {themeDialogMode && themeDraft ? (
         <div

@@ -24,6 +24,7 @@ import (
 	"minihomemusic/internal/online"
 	"minihomemusic/internal/player"
 	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/voiceplugins"
 	"minihomemusic/internal/xiaomi"
 	"minihomemusic/web"
 )
@@ -50,9 +51,10 @@ type Server struct {
 	lib    *library.Library
 	online onlineService
 
-	xiaomi  *xiaomi.Client
-	player  *player.Player
-	plugins *plugins.Manager
+	xiaomi       *xiaomi.Client
+	player       *player.Player
+	plugins      *plugins.Manager
+	voicePlugins *voiceplugins.Manager
 
 	sessions     *auth.Manager
 	loginLimiter *auth.Limiter
@@ -99,6 +101,10 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
+	voicePluginMgr, err := voiceplugins.New(filepath.Join(cfg.Dir(), "voice_plugins"), c.Proxy, logger)
+	if err != nil {
+		return nil, err
+	}
 
 	xi := xiaomi.New(filepath.Join(cfg.Dir(), ".mi.token"))
 	xi.SetLogger(logger)
@@ -125,10 +131,11 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		broker:   broker,
 		lib:      lib,
 		online:   onlineSvc,
-		xiaomi:   xi,
-		player:   p,
-		plugins:  pluginMgr,
-		staticFS: web.DistFS(),
+		xiaomi:       xi,
+		player:       p,
+		plugins:      pluginMgr,
+		voicePlugins: voicePluginMgr,
+		staticFS:     web.DistFS(),
 
 		sessions:     auth.NewManager(),
 		loginLimiter: auth.NewLimiter(),
@@ -256,6 +263,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/xiaomi/qr/start", s.handleQRStart)
 	mux.HandleFunc("GET /api/xiaomi/qr/status", s.handleQRStatus)
 	mux.HandleFunc("POST /api/voice/command", s.handleVoiceCommand)
+
+	// Native voice plugins
+	mux.HandleFunc("GET /api/voice/plugins", s.handleVoicePluginsList)
+	mux.HandleFunc("POST /api/voice/plugins/save", s.handleVoicePluginSave)
+	mux.HandleFunc("POST /api/voice/plugins/upload", s.handleVoicePluginUpload)
+	mux.HandleFunc("POST /api/voice/plugins/toggle", s.handleVoicePluginToggle)
+	mux.HandleFunc("POST /api/voice/plugins/remove", s.handleVoicePluginRemove)
+	mux.HandleFunc("POST /api/voice/plugins/test", s.handleVoicePluginTest)
 	mux.HandleFunc("POST /api/recommend/refresh", s.handleRecommendRefresh)
 	mux.HandleFunc("POST /api/ai/test", s.handleAITest)
 

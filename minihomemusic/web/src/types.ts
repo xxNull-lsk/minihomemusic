@@ -246,6 +246,48 @@ export interface PluginStoreResponse {
   plugins: PluginStoreItem[]
 }
 
+export interface VoicePluginCommandInfo {
+  id: string
+  description?: string
+  match?: string
+}
+
+export interface VoicePluginInfo {
+  id: string
+  name: string
+  version?: string
+  author?: string
+  description?: string
+  file_name?: string
+  enabled: boolean
+  commands: VoicePluginCommandInfo[]
+  script?: string
+  error?: string
+  installed_at: string
+  updated_at: string
+}
+
+export interface VoicePluginsResponse {
+  plugins: VoicePluginInfo[]
+}
+
+export interface VoicePluginSavePayload {
+  id?: string
+  file_name?: string
+  script: string
+  enabled?: boolean
+}
+
+export interface VoicePluginTestResponse {
+  matched: boolean
+  plugin_id?: string
+  plugin_name?: string
+  command_id?: string
+  result?: string
+  error?: string
+  hint?: string
+}
+
 export interface DownloadResponse {
   ok: boolean
   directory: string

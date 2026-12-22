@@ -483,6 +483,11 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 				return err
 			}
 		}
+		if s.voicePlugins != nil {
+			if err := s.voicePlugins.SetProxy(after.Proxy); err != nil {
+				return err
+			}
+		}
 	}
 	if before.Account != after.Account || before.Password != after.Password || before.Cookie != after.Cookie {
 		s.xiaomi.SetCredentials(after.Account, after.Password, after.Cookie)
