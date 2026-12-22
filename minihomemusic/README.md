@@ -260,7 +260,7 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
 | `ai_api_url` | `""` | 兼容 OpenAI Chat Completions 的接口地址；填写 `/v1` 结尾地址时会自动补全 `/chat/completions` |
 | `ai_api_key` | `""` | AI 接口 API Key（明文保存在 `0600` 配置文件中，读取接口不会返回；本地模型可留空） |
 | `ai_model` | `""` | AI 模型名称，如 `gpt-4o-mini`、`deepseek-chat` |
-| `ai_recommend_themes` | 默认 1 个「热门歌曲」主题 | 智能推荐主题数组，每项包含 `id`、`name`、`keywords`（个人喜好）、`directory`（下载目录，相对音乐目录，默认为主题名称）、`schedule_time`（本地时间 HH:MM，可多个逗号分隔）、`schedule_mode`（定时模式：`daily` 每天（默认，兼容旧配置）、`weekdays` 每周指定星期、`interval` 每隔 N 天）、`schedule_weekdays`（`weekdays` 模式使用，1-7 表示周一至周日，如 `[1,3,5]` 即周一、三、五）、`schedule_interval_days`（`interval` 模式使用，间隔天数 1-365）、`schedule_start_date`（`interval` 模式可选起始日期 YYYY-MM-DD，从该日期起按间隔计算；留空则按自然日序号每 N 天执行）、`voice_command`（语音唤醒命令）、`count`（1-30 首）、`schedule_enabled`（是否启用该主题的定时任务）；主题名称、下载目录、语音命令不能重复。旧版全局 `ai_recommend_enabled` 和 `ai_recommend_time/keywords/count` 会自动迁移到默认主题的 `schedule_enabled` 与相关字段 |
+| `ai_recommend_themes` | 默认 1 个「热门歌曲」主题 | 智能推荐主题数组，每项包含 `id`、`name`、`keywords`（个人喜好）、`directory`（下载目录，相对音乐目录，默认为主题名称）、`schedule_time`（本地时间 HH:MM，可多个逗号分隔）、`schedule_mode`（定时模式：`daily` 每天（默认，兼容旧配置）、`weekdays` 每周指定星期、`interval` 每隔 N 天）、`schedule_weekdays`（`weekdays` 模式使用，1-7 表示周一至周日，如 `[1,3,5]` 即周一、三、五）、`schedule_interval_days`（`interval` 模式使用，间隔天数 1-365）、`schedule_start_date`（`interval` 模式可选起始日期 YYYY-MM-DD，从该日期起按间隔计算；留空则按自然日序号每 N 天执行）、`voice_command`（语音唤醒命令）、`count`（1-30 首）、`schedule_enabled`（是否启用该主题的定时任务）、`created_at`（主题创建时间，RFC3339，由服务端首次保存时写入，旧配置加载时自动补齐）、`last_refreshed_at`（最后一次成功刷新时间，RFC3339，由服务端在刷新成功后写入；尚未刷新时为空）；主题名称、下载目录、语音命令不能重复，编辑已有主题时服务端会保留这两个时间戳。旧版全局 `ai_recommend_enabled` 和 `ai_recommend_time/keywords/count` 会自动迁移到默认主题的 `schedule_enabled` 与相关字段 |
 
 > 为兼容旧部署，程序仍识别 `MIMUSIC_CONFIG`、`MIMUSIC_MUSIC_PATH`、`MIMUSIC_PORT`、`MIMUSIC_BIND`、`MIMUSIC_LOG_LEVEL` 等旧环境变量；新旧变量同时存在时优先使用 `MINIHOMEMUSIC_*`。
 
@@ -337,7 +337,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 - 在“系统设置 → AI 自动选歌与智能推荐”中填写 AI 接口地址、模型名称、API Key（可选），可点击“检测”按钮：会使用当前填写但尚未保存的地址/模型/API Key（API Key 留空时复用已保存值）发送一条短消息，并显示连接成功、模型名、耗时和模型回复。
 - 接口需兼容 OpenAI Chat Completions（`POST /chat/completions`，使用 `Authorization: Bearer <API Key>`）；兼容 OpenAI、DeepSeek、OpenCode Go 等常见服务及本地兼容服务。请求会自动附带 `User-Agent: MiniHomeMusic/<版本>` 和稳定的 `x-opencode-session` 会话头，以兼容 OpenCode Go 的路由要求；日志仅记录模型名、选中歌曲和理由，不记录 API Key。
 - **AI 自动选歌**：勾选“启用 AI 自动选歌”后，语音口令“播放本地歌曲 / 播放本地音乐”在曲库未命中、完成内置网易云与 MusicFree 插件搜索后，会把搜索候选（最多前 10 个）交给大模型，由模型返回最匹配的候选编号，再优先下载该歌曲；若该候选下载失败，仍会继续尝试其余候选。AI 接口调用失败、超时或返回格式异常时会记录警告并回退到原有本地匹配排序；若模型明确返回无匹配（`index: -1`），则不会下载歌曲并返回提示。
-- **AI 定时智能推荐（多主题）**：在设置页“AI推荐主题”中以摘要列表展示所有主题（主题名称、定时启用 / 未启用徽标、下载目录、可读的定时计划、每次数量、语音命令和个人喜好）；点击“新增主题”或每项“修改”按钮，在“新增 AI 推荐主题 / 修改 AI 推荐主题”对话框中新增或编辑主题（点击确认按钮“添加主题” / “保存修改”后会自动保存设置，无需再点击页面右上角的“保存更改”），例如：
+- **AI 定时智能推荐（多主题）**：在设置页“AI推荐主题”中以摘要列表展示所有主题（主题名称、定时启用 / 未启用徽标、下载目录、可读的定时计划、创建时间、最后刷新时间、每次数量、语音命令和个人喜好）；点击“新增主题”或每项“修改”按钮，在“新增 AI 推荐主题 / 修改 AI 推荐主题”对话框中新增或编辑主题（点击确认按钮“添加主题” / “保存修改”后会自动保存设置，无需再点击页面右上角的“保存更改”），例如：
   - 热门歌曲：默认目录 `热门歌曲`，每天 `08:00`，语音命令 `刷新本地热门歌曲`；
   - 轻音乐：默认目录 `轻音乐`，每天 `09:00`，个人喜好 `钢琴、久石让、放松`，语音命令 `刷新本地轻音乐`；
   - 英文歌曲 / 乡村音乐 / 钢琴曲 / 萨克斯：各自独立目录、定时计划、个人喜好与语音唤醒命令。

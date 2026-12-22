@@ -394,7 +394,29 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			c.AIModel = strings.TrimSpace(*patch.AIModel)
 		}
 		if patch.AIRecommendThemes != nil {
-			c.AIRecommendThemes = append([]config.AIRecommendTheme(nil), (*patch.AIRecommendThemes)...)
+			existing := make(map[string]config.AIRecommendTheme, len(c.AIRecommendThemes))
+			for _, theme := range c.AIRecommendThemes {
+				existing[theme.ID] = theme
+			}
+			nowText := time.Now().Format(time.RFC3339)
+			next := make([]config.AIRecommendTheme, 0, len(*patch.AIRecommendThemes))
+			for _, incoming := range *patch.AIRecommendThemes {
+				incoming.ID = strings.TrimSpace(incoming.ID)
+				if prev, ok := existing[incoming.ID]; ok && incoming.ID != "" {
+					// Creation and last-refresh timestamps are owned by the
+					// server; keep them when an existing theme is edited.
+					incoming.CreatedAt = prev.CreatedAt
+					if incoming.CreatedAt == "" {
+						incoming.CreatedAt = nowText
+					}
+					incoming.LastRefreshedAt = prev.LastRefreshedAt
+				} else {
+					incoming.CreatedAt = nowText
+					incoming.LastRefreshedAt = ""
+				}
+				next = append(next, incoming)
+			}
+			c.AIRecommendThemes = next
 		}
 		return nil
 	})

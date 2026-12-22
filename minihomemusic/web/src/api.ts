@@ -146,6 +146,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   bootstrap: () => request<Bootstrap>('/api/bootstrap'),
+  settings: () => request<SettingsEnvelope>('/api/settings'),
   listDirectories: (path?: string) =>
     request<DirectoryListResponse>(
       `/api/system/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`,

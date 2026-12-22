@@ -915,6 +915,17 @@ function App() {
     }
   }
 
+  const reloadSettings = useCallback(async () => {
+    try {
+      const envelope = await api.settings()
+      setSettings(envelope.settings)
+      setSystem(envelope.system)
+      if (typeof envelope.bound === 'boolean') setBound(envelope.bound)
+    } catch {
+      // 保留当前界面状态，后台刷新设置失败时不打断操作
+    }
+  }, [])
+
   const handleOnboardingComplete = (envelope: SettingsEnvelope, payload: DevicesPayload) => {
     const nextSettings = { ...envelope.settings }
     if (payload.selected_did) nextSettings.device_did = payload.selected_did
@@ -1129,6 +1140,7 @@ function App() {
               onManageAIThemes={() => openSettingsCategory('ai')}
               onCreateAITheme={() => openSettingsThemeAction('create')}
               onDeleteAITheme={(themeId) => openSettingsThemeAction('delete', themeId)}
+              onSettingsReload={reloadSettings}
               onToast={showToast}
             />
           </section>
@@ -1179,6 +1191,7 @@ function App() {
               onRefreshLibrary={() => void handleRefreshLibrary()}
               onLogout={() => void handleLogout()}
               onAuthUpdated={setAuthStatus}
+              onSettingsReload={reloadSettings}
               onToast={showToast}
             />
           </section>

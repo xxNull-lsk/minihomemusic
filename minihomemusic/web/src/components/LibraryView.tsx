@@ -28,6 +28,7 @@ interface LibraryViewProps {
   onManageAIThemes: () => void
   onCreateAITheme: () => void
   onDeleteAITheme: (themeId: string) => void
+  onSettingsReload: () => Promise<void>
   onToast: (kind: 'success' | 'error' | 'info', text: string) => void
 }
 
@@ -54,6 +55,7 @@ export function LibraryView({
   onManageAIThemes,
   onCreateAITheme,
   onDeleteAITheme,
+  onSettingsReload,
   onToast,
 }: LibraryViewProps) {
   const [filter, setFilter] = useState('')
@@ -221,6 +223,7 @@ export function LibraryView({
         failed += result.failed || 0
         if (result.message) messages.push(result.message)
       }
+      await onSettingsReload()
       const summary =
         playlistThemes.length === 1 && messages[0]
           ? messages[0]

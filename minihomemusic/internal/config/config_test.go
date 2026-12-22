@@ -716,3 +716,54 @@ func TestPlaylistPlaybackSettingsDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("invalid play mode error = %v", err)
 	}
 }
+
+func TestAIRecommendThemeTimestampsMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conf", "setting.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{
+  "ai_api_url": "https://api.example.com/v1",
+  "ai_model": "model",
+  "ai_recommend_themes": [
+    {
+      "id": "old-theme",
+      "name": "旧主题",
+      "directory": "旧主题",
+      "schedule_time": "08:00",
+      "schedule_mode": "daily",
+      "voice_command": "刷新旧主题",
+      "count": 2,
+      "schedule_enabled": false
+    }
+  ]
+}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load legacy themes: %v", err)
+	}
+	theme := store.Get().AIRecommendThemes[0]
+	if _, err := time.Parse(time.RFC3339, theme.CreatedAt); err != nil {
+		t.Fatalf("legacy theme created_at = %q: %v", theme.CreatedAt, err)
+	}
+	if theme.LastRefreshedAt != "" {
+		t.Fatalf("legacy theme last_refreshed_at = %q, want empty", theme.LastRefreshedAt)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"created_at": "`+theme.CreatedAt+`"`) {
+		t.Fatalf("migrated created_at was not persisted:\n%s", raw)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("reload themes: %v", err)
+	}
+	if got := reloaded.Get().AIRecommendThemes[0].CreatedAt; got != theme.CreatedAt {
+		t.Fatalf("created_at changed across reload: got %q want %q", got, theme.CreatedAt)
+	}
+}

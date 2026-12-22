@@ -80,6 +80,7 @@ interface SettingsViewProps {
   onRefreshLibrary: () => void
   onLogout: () => void
   onAuthUpdated: (status: AuthStatus) => void
+  onSettingsReload: () => Promise<void>
   onToast: (kind: 'success' | 'error' | 'info', text: string) => void
 }
 
@@ -194,6 +195,7 @@ export function SettingsView({
   onRefreshLibrary,
   onLogout,
   onAuthUpdated,
+  onSettingsReload,
   onToast,
 }: SettingsViewProps) {
   const [form, setForm] = useState<SettingsForm>(() => formFromSettings(settings))
@@ -344,6 +346,10 @@ export function SettingsView({
   useEffect(() => {
     if (category === 'security') void loadSessions()
   }, [category, loadSessions])
+
+  useEffect(() => {
+    if (category === 'ai') void onSettingsReload()
+  }, [category, onSettingsReload])
 
   const updateAccountField = (key: keyof typeof accountForm, value: string) => {
     setAccountForm((prev) => ({ ...prev, [key]: value }))
@@ -1002,6 +1008,7 @@ export function SettingsView({
         if (!saved) return
       }
       const result = await api.refreshSmartRecommendations(themeId)
+      await onSettingsReload()
       onToast(result.failed > 0 ? 'info' : 'success', result.message || '智能推荐已刷新')
     } catch (err) {
       const message = err instanceof Error ? err.message : '刷新智能推荐失败'
@@ -1987,6 +1994,12 @@ export function SettingsView({
                     <div className="recommend-theme-meta">
                       <span>下载目录：{theme.directory || '未设置'}</span>
                       <span>定时计划：{formatThemeSchedule(theme)}</span>
+                      <span title={theme.created_at || undefined}>
+                        创建时间：{theme.created_at ? formatDateTime(theme.created_at) : '未记录'}
+                      </span>
+                      <span title={theme.last_refreshed_at || undefined}>
+                        最后刷新时间：{theme.last_refreshed_at ? formatDateTime(theme.last_refreshed_at) : '尚未刷新'}
+                      </span>
                       <span>每次 {theme.count} 首</span>
                       <span>语音命令：{theme.voice_command || '未设置'}</span>
                       {theme.keywords ? <span>个人喜好：{theme.keywords}</span> : null}

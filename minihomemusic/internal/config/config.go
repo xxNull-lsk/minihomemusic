@@ -98,6 +98,8 @@ type AIRecommendTheme struct {
 	VoiceCommand         string `json:"voice_command"`
 	Count                int    `json:"count"`
 	ScheduleEnabled      bool   `json:"schedule_enabled"`
+	CreatedAt            string `json:"created_at,omitempty"`
+	LastRefreshedAt      string `json:"last_refreshed_at,omitempty"`
 
 	scheduleEnabledSet bool
 }
@@ -226,10 +228,12 @@ func Load(path string) (*Store, error) {
 
 	cfg := Default()
 	created := false
+	needsSave := false
 	raw, err := os.ReadFile(abs)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		created = true
+		needsSave = true
 	case err != nil:
 		return nil, fmt.Errorf("读取配置: %w", err)
 	default:
@@ -251,6 +255,7 @@ func Load(path string) (*Store, error) {
 			legacy.Count = cfg.AIRecommendCount
 			legacy.ScheduleEnabled = cfg.AIRecommendEnabled
 			cfg.AIRecommendThemes = []AIRecommendTheme{legacy}
+			needsSave = true
 		} else if cfg.AIRecommendThemes == nil {
 			cfg.AIRecommendThemes = []AIRecommendTheme{}
 		} else {
@@ -259,6 +264,11 @@ func Load(path string) (*Store, error) {
 				if !cfg.AIRecommendThemes[i].scheduleEnabledSet {
 					cfg.AIRecommendThemes[i].ScheduleEnabled = cfg.AIRecommendEnabled
 					cfg.AIRecommendThemes[i].scheduleEnabledSet = true
+				}
+				if strings.TrimSpace(cfg.AIRecommendThemes[i].CreatedAt) == "" {
+					// Backfill creation time once for themes saved before this
+					// timestamp field existed.
+					needsSave = true
 				}
 			}
 		}
@@ -274,6 +284,10 @@ func Load(path string) (*Store, error) {
 		if err := store.saveLocked(); err != nil {
 			return nil, err
 		}
+	} else if needsSave {
+		// Best-effort migration for older configs; keep running even if the
+		// config directory became read-only.
+		_ = store.saveLocked()
 	}
 	return store, nil
 }
@@ -399,10 +413,23 @@ func cleanThemeDirectoryPart(name string) string {
 	return name
 }
 
+func normalizeThemeTimestamp(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return ""
+	}
+	return parsed.Format(time.RFC3339)
+}
+
 func normaliseAIRecommendThemes(themes *[]AIRecommendTheme) {
 	if *themes == nil {
 		*themes = []AIRecommendTheme{defaultAIRecommendTheme()}
 	}
+	nowText := time.Now().Format(time.RFC3339)
 	seenIDs := make(map[string]struct{}, len(*themes))
 	for i := range *themes {
 		theme := &(*themes)[i]
@@ -417,6 +444,11 @@ func normaliseAIRecommendThemes(themes *[]AIRecommendTheme) {
 		}
 		theme.ScheduleMode = normaliseScheduleMode(theme.ScheduleMode)
 		theme.ScheduleStartDate = strings.TrimSpace(theme.ScheduleStartDate)
+		theme.CreatedAt = normalizeThemeTimestamp(theme.CreatedAt)
+		if theme.CreatedAt == "" {
+			theme.CreatedAt = nowText
+		}
+		theme.LastRefreshedAt = normalizeThemeTimestamp(theme.LastRefreshedAt)
 		if len(theme.ScheduleWeekdays) == 0 {
 			theme.ScheduleWeekdays = []int{}
 		} else {

@@ -96,6 +96,8 @@ export interface AIRecommendTheme {
   voice_command: string
   count: number
   schedule_enabled: boolean
+  created_at?: string
+  last_refreshed_at?: string
 }
 
 export interface Settings {
