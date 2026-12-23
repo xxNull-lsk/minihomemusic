@@ -69,7 +69,7 @@ func run() int {
 
 	c := cfg.Get()
 	addr := net.JoinHostPort(c.Bind, strconv.Itoa(c.Port))
-	listener, err := net.Listen("tcp", addr)
+	listener, err := listenWithRestartRetry(addr)
 	if err != nil {
 		logger.Error("监听端口失败", "addr", addr, "err", err)
 		return 1
@@ -109,6 +109,23 @@ func run() int {
 	<-shutdownDone
 	logger.Info("MiniHomeMusic 已停止")
 	return 0
+}
+
+// listenWithRestartRetry retries briefly when the process was restarted by the
+// web updater, giving the old process time to release the listening address.
+func listenWithRestartRetry(addr string) (net.Listener, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err == nil || os.Getenv("MINIHOMEMUSIC_RESTARTED") != "1" {
+		return listener, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		if listener, err = net.Listen("tcp", addr); err == nil {
+			return listener, nil
+		}
+	}
+	return nil, err
 }
 
 func applyRuntimeOverrides(cfg *config.Store, musicFlag, listenFlag string, portFlag int, flags *flag.FlagSet) {

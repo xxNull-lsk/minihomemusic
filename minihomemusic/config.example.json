@@ -11,6 +11,7 @@
   "music_path": "./music",
   "device_did": "",
   "proxy": "",
+  "upgrade_url": "https://github.com/xxNull-lsk/minihomemusic/releases",
   "exclude_dirs": ["tmp", "cache", "@eaDir", ".git"],
   "online_source": "netease",
   "plugin_list_url": "https://raw.gitcode.com/maotoumao/MusicFreePlugins/raw/master/plugins.json",

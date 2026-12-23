@@ -83,6 +83,52 @@ export interface PlayerState {
 
 export type ThemeScheduleMode = 'daily' | 'weekdays' | 'interval'
 
+export interface UpdateAsset {
+  name: string
+  url: string
+  size?: number
+  sha256?: string
+}
+
+export interface UpdateRelease {
+  version: string
+  tag_name?: string
+  name?: string
+  notes?: string
+  page_url?: string
+  published_at?: string
+  assets?: UpdateAsset[]
+}
+
+export interface UpdateCheckResponse {
+  current_version: string
+  latest_version: string
+  update_available: boolean
+  release: UpdateRelease
+}
+
+export type UpdateState = 'idle' | 'checking' | 'downloading' | 'installing' | 'restarting' | 'done' | 'error'
+
+export interface UpdateStatusResponse {
+  state: UpdateState
+  current_version: string
+  latest_version?: string
+  update_available?: boolean
+  release?: UpdateRelease
+  downloaded?: number
+  total?: number
+  percent?: number
+  message?: string
+  error?: string
+  updated_at?: string
+}
+
+export interface HealthResponse {
+  status: string
+  version: string
+  uptime_seconds?: number
+}
+
 export interface AIRecommendTheme {
   id: string
   name: string
@@ -121,6 +167,7 @@ export interface Settings {
   ai_api_key_set: boolean
   ai_model: string
   ai_recommend_themes: AIRecommendTheme[]
+  upgrade_url: string
 }
 
 export interface SystemInfo {
@@ -354,6 +401,7 @@ export interface SettingsPatch {
   ai_api_key?: string
   ai_model?: string
   ai_recommend_themes?: AIRecommendTheme[]
+  upgrade_url?: string
 }
 
 export type View = 'library' | 'search' | 'queue' | 'help' | 'settings'

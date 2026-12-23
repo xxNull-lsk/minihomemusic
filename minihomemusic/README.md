@@ -36,6 +36,7 @@ MiniHomeMusic（小家音乐台）的目标是把“本地曲库 + 在线搜歌 
 - **播放歌单设置**：可在“系统设置 → 播放与访问地址”中设置“播放歌单起始歌曲”（`从第一首开始` / `从随机一首开始`，默认随机一首）和“播放歌单播放方式”（`随机播放` / `顺序循环播放`，默认随机播放）。点击音乐库“播放全部”、通过语音“播放歌单 xxx”“播放 xxx”（回退到歌单）、“播放 xxx 的歌”（匹配歌单 / 歌手歌曲）开始播放歌单时，会按这两项设置选择起始歌曲并切换播放模式；显式点击“随机播放”按钮仍始终随机播放。
 - **系统设置**：采用左侧分类导航（账号与安全 / 账号与音箱 / 播放与访问 / 本地曲库 / 下载插件 / 语音插件 / AI 推荐 / 在线与网络 / 关于），支持访问账号管理（查看用户名 / 访问模式 / 会话过期时间、修改用户名或密码、查看并撤销活跃会话、退出当前登录 / 退出全部设备）、账号与 Cookie、扫码登录、音箱选择、局域网主机地址、音乐目录、忽略目录、在线代理、曲库刷新、设备刷新等；“语音插件”分类用于新增 / 编辑 / 上传 / 启用 / 禁用 / 删除语音扩展脚本并测试口令；“本地曲库”的音乐目录字段提供“选择目录”按钮，打开与首次引导相同的目录选择对话框，从文件系统根目录开始浏览，支持上一级、根目录、输入绝对路径跳转、点击文件夹进入和选择当前目录，显示当前目录路径并校验读写权限；无读写权限、系统根目录以及 Linux/macOS 的 `/etc`、`/proc`、`/sys`、`/dev`、`/var`、`/tmp`、`/usr`、`/boot`、`/run`、`/bin`、`/sbin`、`/lib*` 等目录（macOS 另含 `/System`、`/Library`、`/private`、`/Applications`、`/cores`），Windows 的 `Windows`（含 System32）、`Program Files`、`Program Files (x86)`、`ProgramData`、`$Recycle.Bin`、`System Volume Information` 等目录不可选择，手动输入这些路径或无效路径也会被拒绝；修改音乐目录后会出现“迁移原音乐目录下的文件”选项（默认不勾选），勾选后保存会把原目录中的歌曲和子文件夹移动到新目录，不勾选则只切换目录、原文件保留在原处；其中“小米账号与音箱”中的“扫码登录”入口会打开米家 App 扫码登录弹窗，弹出二维码并自动轮询扫码状态，成功后自动刷新音箱列表并更新默认设备，也可用于重新登录或切换账号；“播放与访问地址”还提供“播放歌单起始歌曲”与“播放歌单播放方式”设置（默认随机一首 + 随机播放，旧配置缺少这两个字段时自动使用默认值），用于点击“播放全部”或语音开始播放歌单时选择起始歌曲与播放模式，显式点击“随机播放”按钮仍始终随机播放。
 - **实时同步**：SSE 向前端推送播放器、曲库和设备状态，多标签页保持一致。
+- **在线更新与一键升级**：在“系统设置 → 关于”查看当前版本、检查最新发布并下载匹配当前平台的发布资源；校验 SHA-256 后替换当前可执行文件并自动重启服务。升级源地址由 `upgrade_url` 配置（默认 GitHub Releases），也可指向自建 JSON 版本清单，下载遵循 `proxy` 设置。升级要求服务用户对可执行文件目录有写权限；重启会清空内存中的网页会话，可能需要重新登录。
 - **响应式界面**：桌面三栏布局与移动端紧凑布局；键盘空格可播放 / 暂停；保留 `prefers-reduced-motion`。
 
 ## 架构
@@ -251,7 +252,8 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
 | `port` | `8090` | HTTP 端口 |
 | `music_path` | `./music` | 音乐目录，可填绝对路径；一级子目录成为歌单。首次引导和“系统设置 → 本地曲库”均可手动填写或通过“选择目录”浏览选择（屏蔽系统目录与不可写目录）；修改时可通过 `PUT /api/settings` 的 `migrate_music_files` 选择是否迁移原目录文件 |
 | `device_did` | `""` | 默认小爱音箱的 `miotDID`；刷新设备后会自动选中第一台 |
-| `proxy` | `""` | 在线搜歌 / 在线播放使用的 HTTP 代理，如 `http://127.0.0.1:7890` |
+| `proxy` | `""` | 在线搜歌 / 在线播放使用的 HTTP 代理，如 `http://127.0.0.1:7890`；在线更新下载同样遵循该设置 |
+| `upgrade_url` | `https://github.com/xxNull-lsk/minihomemusic/releases` | 在线更新检查地址；默认为 GitHub Releases 页面，也可填自建 JSON 版本清单接口，说明见下文「在线更新与升级服务器」；可在“系统设置 → 关于”修改 |
 | `exclude_dirs` | `["tmp","cache","@eaDir",".git"]` | 扫描时忽略的子目录名 |
 | `online_source` | `netease` | 内置在线音源，目前为网易云 |
 | `plugin_list_url` | MusicFree 官方 `plugins.json` | MusicFree 插件列表订阅地址；可在“系统设置 → MusicFree 插件源”修改并刷新 |
@@ -493,6 +495,35 @@ module.exports = {
 - 日志会严格脱敏：不记录密码、Cookie、token、`ssecret`、签名参数、二维码 ticket/URL、通知验证链接；只记录阶段、状态码、错误码、`securityStatus`、字段是否存在、cookie 名称与响应长度等定位信息。
 - 也提供 `GET /api/logs`（纯文本）和 `GET /api/logs?download=1`（附件 `minihomemusic.log`）。
 
+### 在线更新与升级服务器
+
+- 在“系统设置 → 关于”可查看当前版本、检查更新（`GET /api/system/update/check`）、下载并应用更新（`POST /api/system/update/apply`）以及查看升级状态（`GET /api/system/update/status`）。
+- 更新源地址由 `upgrade_url` 配置（默认 `https://github.com/xxNull-lsk/minihomemusic/releases`），可在设置中修改，也可写入 `setting.json`。当地址为 `https://github.com/<owner>/<repo>/releases`（以及 `/releases/latest`、`/releases/tag/<tag>`）时，后端调用 GitHub API 获取最新或指定标签的 Release；其他地址按 JSON 版本清单接口解析。
+- 升级流程：按当前系统与 CPU 架构选择匹配的发布资源，下载后校验 SHA-256（优先使用发布资源自带的 digest / `SHA256SUMS` 清单），校验通过后替换当前可执行文件并自动重启服务。下载请求遵循 `proxy` 设置；服务重启会清空内存中的网页登录会话，用户可能需要重新登录。
+- 权限要求：运行服务的用户必须对可执行文件所在目录有写权限，否则升级会失败并返回错误。
+
+自建版本清单接口应返回如下 JSON：
+
+```json
+{
+  "version": "1.0.32",
+  "notes": "更新说明（可选）",
+  "published_at": "2026-12-23T00:00:00Z",
+  "page_url": "https://example.com/releases/v1.0.32",
+  "assets": [
+    {
+      "name": "minihomemusic-v1.0.32-linux-amd64.tar.gz",
+      "url": "https://example.com/downloads/minihomemusic-v1.0.32-linux-amd64.tar.gz",
+      "size": 6263729,
+      "sha256": "optional sha256 hex"
+    }
+  ]
+}
+```
+
+- 资源 `name` 必须包含对应的平台标识（`linux-amd64`、`linux-arm64`、`linux-arm`、`darwin-amd64`、`darwin-arm64`、`windows-amd64`、`windows-arm64`），且为 `.tar.gz` / `.zip` 发布压缩包或原始可执行文件（Windows 为 `.exe`）。
+- 也接受 GitHub API 风格的 JSON（`tag_name`、`body`、`html_url`、`assets[].browser_download_url`、`digest` 等字段）。
+
 ### 文件夹歌单管理
 
 - 首页歌单列表（侧栏歌单区和移动端歌单标签）按“系统歌单 / AI 推荐主题 / 本地文件夹歌单”分组显示，AI 推荐主题歌单不再与本地文件夹歌单混在一起；侧栏“AI 推荐主题”分组标题旁提供管理按钮（移动端为“管理主题”），本地文件夹歌单分组标题旁提供“管理歌单”按钮（图标或移动端“管理歌单”文字），分别直达“系统设置 → AI 推荐”分类与“系统设置 → 本地曲库 → 本地文件夹歌单”。
@@ -534,8 +565,11 @@ module.exports = {
 | `GET` | `/api/bootstrap` | 一次性返回配置、设备、曲库摘要、收藏、播放器状态（远程访问时隐藏设备信息） |
 | `GET` | `/api/logs` | 最近的脱敏诊断日志（`?download=1` 下载附件） |
 | `GET` | `/api/events` | SSE：`player` / `library` / `devices` 事件（远程访问时不推送设备事件） |
-| `GET` / `PUT` | `/api/settings` | 读取 / 保存配置（小米密码与 Cookie 不回显，访问账号信息通过 `/api/auth/status` 获取）；`PUT` 可传可选布尔字段 `migrate_music_files`（配合 `music_path`，表示是否迁移旧音乐目录文件） |
+| `GET` / `PUT` | `/api/settings` | 读取 / 保存配置（小米密码与 Cookie 不回显，访问账号信息通过 `/api/auth/status` 获取；`PUT` 可传可选布尔字段 `migrate_music_files`（配合 `music_path`，表示是否迁移旧音乐目录文件）；另含 `upgrade_url` 更新源地址） |
 | `GET` | `/api/system/dirs?path=<绝对路径>` | 列出指定目录的子文件夹、当前路径及是否可写；省略 `path` 默认为文件系统根目录；屏蔽系统目录，拒绝相对路径、无效路径和非文件夹 |
+| `GET` | `/api/system/update/check` | 检查最新版本（使用 `upgrade_url`，下载与检查遵循 `proxy` 设置） |
+| `POST` | `/api/system/update/apply` | 下载匹配当前平台的发布资源，校验 SHA-256 后替换可执行文件并重启服务；需要可执行文件目录写权限，重启后会话失效、可能需重新登录 |
+| `GET` | `/api/system/update/status` | 查询在线升级状态 |
 | `GET` | `/api/devices`、`/api/devices/status` | 设备列表 / 音箱播放状态 |
 | `POST` | `/api/devices/refresh`、`/api/devices/tts` | 登录并刷新设备 / 发送语音测试 |
 | `POST` / `GET` | `/api/xiaomi/qr/start`、`/api/xiaomi/qr/status` | 创建米家扫码登录二维码 / 轮询扫码状态 |

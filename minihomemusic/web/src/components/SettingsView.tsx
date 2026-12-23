@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import { api } from '../api'
 import type {
@@ -6,6 +6,7 @@ import type {
   AuthSessionInfo,
   AuthStatus,
   DevicesPayload,
+  HealthResponse,
   LibraryEvent,
   LocalFolderInfo,
   PluginInfo,
@@ -15,6 +16,9 @@ import type {
   SettingsPatch,
   SystemInfo,
   ThemeScheduleMode,
+  UpdateCheckResponse,
+  UpdateState,
+  UpdateStatusResponse,
   VoicePluginInfo,
   VoicePluginTestResponse,
 } from '../types'
@@ -108,6 +112,7 @@ interface SettingsForm {
   aiApiKey: string
   aiModel: string
   aiRecommendThemes: AIRecommendTheme[]
+  upgradeUrl: string
 }
 
 function formFromSettings(settings: Settings): SettingsForm {
@@ -130,6 +135,7 @@ function formFromSettings(settings: Settings): SettingsForm {
     aiApiKey: '',
     aiModel: settings.ai_model || '',
     aiRecommendThemes: (settings.ai_recommend_themes || []).map((theme) => ({ ...theme })),
+    upgradeUrl: settings.upgrade_url || '',
   }
 }
 
@@ -234,6 +240,56 @@ interface VoiceTestResultDisplay {
   text: string
 }
 
+const DEFAULT_UPGRADE_URL = 'https://github.com/xxNull-lsk/minihomemusic/releases'
+
+type UpgradePhase =
+  | 'preparing'
+  | 'checking'
+  | 'downloading'
+  | 'installing'
+  | 'restarting'
+  | 'done'
+  | 'error'
+
+interface UpgradeProgress {
+  phase: UpgradePhase
+  downloaded?: number
+  total?: number
+  percent?: number
+  message?: string
+  error?: string
+}
+
+function normalizeVersion(version?: string): string {
+  return (version || '').trim().replace(/^v+/i, '')
+}
+
+function upgradePhaseFromState(state: UpdateState): UpgradePhase {
+  switch (state) {
+    case 'checking':
+      return 'checking'
+    case 'downloading':
+      return 'downloading'
+    case 'installing':
+      return 'installing'
+    case 'restarting':
+      return 'restarting'
+    case 'done':
+      return 'done'
+    case 'error':
+      return 'error'
+    case 'idle':
+    default:
+      return 'preparing'
+  }
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms)
+  })
+}
+
 export function SettingsView({
   settings,
   system,
@@ -315,6 +371,15 @@ export function SettingsView({
   const [sessionsError, setSessionsError] = useState('')
   const [sessionBusy, setSessionBusy] = useState('')
   const [confirmLogoutAll, setConfirmLogoutAll] = useState(false)
+  const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResponse | null>(null)
+  const [updateCheckError, setUpdateCheckError] = useState('')
+  const [upgrade, setUpgrade] = useState<UpgradeProgress | null>(null)
+  const [updateManualRefresh, setUpdateManualRefresh] = useState(false)
+  const updateCheckLock = useRef(false)
+  const upgradeRunRef = useRef(0)
+  const upgradeActiveRef = useRef(false)
+  const mountedRef = useRef(true)
   const lanAllowed = auth.lan
 
   const aiManagedFolderCount = useMemo(
@@ -631,6 +696,7 @@ export function SettingsView({
       ai_select_enabled: form.aiSelectEnabled,
       ai_api_url: form.aiApiUrl.trim(),
       ai_model: form.aiModel.trim(),
+      upgrade_url: form.upgradeUrl.trim(),
       ai_recommend_themes: themesToSave.map((theme) => ({
         ...theme,
         name: theme.name.trim(),
@@ -701,6 +767,192 @@ export function SettingsView({
     }
   }
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      upgradeRunRef.current += 1
+      upgradeActiveRef.current = false
+    }
+  }, [])
+
+  const handleCheckUpdate = async (manual: boolean) => {
+    if (updateCheckLock.current || upgradeActiveRef.current) return
+    updateCheckLock.current = true
+    if (mountedRef.current) {
+      setUpdateChecking(true)
+      setUpdateCheckError('')
+    }
+    try {
+      if (dirty) {
+        // 自动检查不替代用户保存设置；手动点击“检查更新”时先保存当前修改。
+        if (!manual) {
+          if (mountedRef.current) setUpdateChecking(false)
+          updateCheckLock.current = false
+          return
+        }
+        const saved = await save({ silent: true })
+        if (!saved) {
+          if (mountedRef.current) setUpdateCheckError('设置保存失败，请修正后再检查更新')
+          return
+        }
+      }
+      if (manual && mountedRef.current) setUpdateCheckResult(null)
+      const result = await api.checkUpdate()
+      if (!mountedRef.current) return
+      setUpdateCheckResult(result)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '检查更新失败'
+      if (!mountedRef.current) return
+      setUpdateCheckError(message)
+      if (manual) onToast('error', message)
+    } finally {
+      updateCheckLock.current = false
+      if (mountedRef.current) setUpdateChecking(false)
+    }
+  }
+
+  const waitForRestart = async (runId: number, initialVersion: string) => {
+    const startedAt = Date.now()
+    let oldVersionSince: number | null = null
+    let hintShown = false
+    while (upgradeRunRef.current === runId && mountedRef.current) {
+      let health: HealthResponse | null = null
+      try {
+        health = await api.health()
+      } catch {
+        health = null
+      }
+      if (upgradeRunRef.current !== runId || !mountedRef.current) return
+      if (health) {
+        const serverVersion = (health.version || '').trim()
+        if (
+          serverVersion &&
+          normalizeVersion(serverVersion) !== normalizeVersion(initialVersion)
+        ) {
+          const nextVersion = normalizeVersion(serverVersion)
+          setUpgrade({
+            phase: 'done',
+            message: `已升级到 v${nextVersion}，正在重新加载页面…`,
+          })
+          onToast('success', `已升级到 v${nextVersion}`)
+          await wait(1500)
+          if (upgradeRunRef.current !== runId) return
+          upgradeActiveRef.current = false
+          window.location.reload()
+          return
+        }
+        if (oldVersionSince === null) oldVersionSince = Date.now()
+        if (!hintShown && Date.now() - oldVersionSince >= 5000) {
+          hintShown = true
+          setUpdateManualRefresh(true)
+          setUpgrade((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  phase: 'restarting',
+                  message: '服务已恢复响应，但版本尚未切换；如长时间未变化可手动刷新页面。',
+                }
+              : prev,
+          )
+        }
+      }
+      if (Date.now() - startedAt > 90000) {
+        setUpgrade((prev) => ({
+          ...(prev || { phase: 'restarting' }),
+          phase: 'error',
+          error: '等待服务重启超时，请确认程序已启动后刷新页面。',
+          message: undefined,
+        }))
+        upgradeActiveRef.current = false
+        onToast('error', '等待服务重启超时')
+        return
+      }
+      await wait(1000)
+    }
+  }
+
+  const startUpgrade = async () => {
+    if (upgradeActiveRef.current || updateCheckLock.current) return
+    upgradeActiveRef.current = true
+    const runId = ++upgradeRunRef.current
+    const initialVersion = system.version || updateCheckResult?.current_version || ''
+    setUpdateCheckError('')
+    setUpdateManualRefresh(false)
+    setUpgrade({ phase: 'preparing', message: '正在启动升级…' })
+    let current: UpdateStatusResponse
+    try {
+      current = await api.applyUpdate()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '启动升级失败'
+      if (upgradeRunRef.current !== runId) return
+      setUpgrade({ phase: 'error', error: message })
+      upgradeActiveRef.current = false
+      onToast('error', message)
+      return
+    }
+    if (upgradeRunRef.current !== runId) return
+    while (upgradeRunRef.current === runId && mountedRef.current) {
+      const status = current
+      setUpgrade({
+        phase: upgradePhaseFromState(status.state),
+        downloaded: status.downloaded,
+        total: status.total,
+        percent: status.percent,
+        message: status.message,
+        error: status.error,
+      })
+      if (status.state === 'error') {
+        const message = status.error || status.message || '升级失败，请稍后重试'
+        setUpgrade({ phase: 'error', error: message })
+        upgradeActiveRef.current = false
+        onToast('error', message)
+        return
+      }
+      if (status.state === 'done') {
+        const message = status.message || '升级完成，正在重新加载页面…'
+        setUpgrade({ phase: 'done', message })
+        onToast('success', '升级完成，正在重新加载页面')
+        await wait(1500)
+        if (upgradeRunRef.current !== runId) return
+        upgradeActiveRef.current = false
+        window.location.reload()
+        return
+      }
+      if (status.state === 'restarting') {
+        setUpgrade((prev) => ({
+          ...(prev || { phase: 'restarting' }),
+          phase: 'restarting',
+          message: status.message || prev?.message || '正在重启服务…',
+          error: undefined,
+        }))
+        await waitForRestart(runId, initialVersion)
+        return
+      }
+      await wait(800)
+      if (upgradeRunRef.current !== runId || !mountedRef.current) return
+      try {
+        current = await api.updateStatus()
+      } catch {
+        if (upgradeRunRef.current !== runId || !mountedRef.current) return
+        setUpgrade((prev) => ({
+          ...(prev || { phase: 'restarting' }),
+          phase: 'restarting',
+          message: '连接服务中断，等待服务重启…',
+          error: undefined,
+        }))
+        await waitForRestart(runId, initialVersion)
+        return
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (category !== 'about') return
+    void handleCheckUpdate(false)
+    // 每次进入“关于”分类自动检查一次更新，避免表单变化触发重复请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [category])
 
   const runPluginAction = async (key: string, action: () => Promise<void>) => {
     if (pluginBusy) return
@@ -1318,6 +1570,68 @@ export function SettingsView({
       document.querySelector('.main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' })
     })
   }
+
+  const upgradeRunning = Boolean(upgrade) && upgrade?.phase !== 'done' && upgrade?.phase !== 'error'
+  const updatePercent = (() => {
+    if (!upgrade) return 0
+    if (typeof upgrade.percent === 'number' && Number.isFinite(upgrade.percent)) {
+      return Math.max(0, Math.min(100, Math.round(upgrade.percent)))
+    }
+    if (
+      typeof upgrade.downloaded === 'number' &&
+      typeof upgrade.total === 'number' &&
+      upgrade.total > 0
+    ) {
+      return Math.max(0, Math.min(100, Math.round((upgrade.downloaded / upgrade.total) * 100)))
+    }
+    return 0
+  })()
+  const updateDownloadText =
+    upgrade &&
+    typeof upgrade.downloaded === 'number' &&
+    typeof upgrade.total === 'number' &&
+    upgrade.total > 0
+      ? `${formatBytes(upgrade.downloaded)} / ${formatBytes(upgrade.total)}`
+      : ''
+  let updateStatusText = ''
+  if (upgrade) {
+    switch (upgrade.phase) {
+      case 'preparing':
+        updateStatusText = upgrade.message || '正在准备升级…'
+        break
+      case 'checking':
+        updateStatusText = upgrade.message || '正在检查更新…'
+        break
+      case 'downloading':
+        updateStatusText = upgrade.message || '正在下载新版本…'
+        break
+      case 'installing':
+        updateStatusText = upgrade.message || '正在安装新版本…'
+        break
+      case 'restarting':
+        updateStatusText = upgrade.message || '正在重启服务…'
+        break
+      case 'done':
+        updateStatusText = upgrade.message || '升级完成，正在重新加载页面…'
+        break
+      case 'error':
+        updateStatusText = upgrade.message || '升级失败，请稍后重试'
+        break
+    }
+  }
+  const updateAvailableVersion = updateCheckResult
+    ? normalizeVersion(updateCheckResult.latest_version || updateCheckResult.release?.version)
+    : ''
+  const updateLatestVersion = updateCheckResult
+    ? normalizeVersion(
+        updateCheckResult.latest_version ||
+          updateCheckResult.current_version ||
+          updateCheckResult.release?.version,
+      )
+    : ''
+  const showUpdateProgressBar =
+    upgrade?.phase === 'downloading' &&
+    (updatePercent > 0 || Boolean(updateDownloadText))
 
   return (
     <div className="page settings-page">
@@ -2550,10 +2864,24 @@ export function SettingsView({
             <p>Go 后端与前端资源打包在同一个可执行文件中，复制文件即可完成部署。</p>
           </div>
         </div>
+        <label className="field upgrade-url-field">
+          <span>升级服务器</span>
+          <input
+            type="url"
+            value={form.upgradeUrl}
+            onChange={(event) => update('upgradeUrl', event.target.value)}
+            placeholder={DEFAULT_UPGRADE_URL}
+            spellCheck={false}
+          />
+          <small>
+            默认使用 {DEFAULT_UPGRADE_URL}。支持 GitHub Releases 地址或自定义版本清单 JSON
+            地址；检查与下载更新会遵循“在线与网络”中的代理设置，保存后生效。
+          </small>
+        </label>
         <dl className="about-grid">
           <div>
             <dt>版本</dt>
-            <dd>v{system.version}</dd>
+            <dd>v{normalizeVersion(system.version)}</dd>
           </div>
           <div>
             <dt>监听地址</dt>
@@ -2572,6 +2900,144 @@ export function SettingsView({
           <IconCheck size={15} />
           无需 Python、Node.js 或 Docker 即可运行；前端已内嵌在二进制中。
         </p>
+        <div className="update-panel">
+          <div className="update-panel-head">
+            <div>
+              <strong>检查更新与一键升级</strong>
+              <span>升级会下载并替换当前可执行文件后自动重启，重启后可能需要重新登录。</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => void handleCheckUpdate(true)}
+              disabled={updateChecking || upgradeRunning}
+            >
+              <IconRefresh size={15} className={updateChecking ? 'spin' : undefined} />
+              {updateChecking ? '检查中…' : '检查更新'}
+            </button>
+          </div>
+          {updateCheckError ? (
+            <p className="field-error" role="alert">
+              {updateCheckError}
+            </p>
+          ) : null}
+          {updateCheckResult ? (
+            updateCheckResult.update_available ? (
+              <div className="update-release">
+                <div className="update-release-head">
+                  <div>
+                    <strong>发现新版本 v{updateAvailableVersion}</strong>
+                    {updateCheckResult.release?.published_at ? (
+                      <span>发布于 {formatDateTime(updateCheckResult.release.published_at)}</span>
+                    ) : null}
+                  </div>
+                  {updateCheckResult.release?.page_url ? (
+                    <a
+                      className="update-release-link"
+                      href={updateCheckResult.release.page_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      查看发布页
+                    </a>
+                  ) : null}
+                </div>
+                {updateCheckResult.release?.notes ? (
+                  <div className="update-notes">{updateCheckResult.release.notes}</div>
+                ) : null}
+                <div className="update-release-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void startUpgrade()}
+                    disabled={updateChecking || upgradeRunning}
+                  >
+                    {upgradeRunning ? '升级中…' : '立即升级'}
+                  </button>
+                  <span className="update-hint">
+                    升级会替换当前程序并自动重启；运行服务的用户需要对程序所在目录有写入权限，重启后可能需要重新登录。
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="update-latest">
+                当前已是最新版本 v{updateLatestVersion || normalizeVersion(system.version)}
+              </p>
+            )
+          ) : null}
+          {upgrade ? (
+            <div className={cx('update-progress', `is-${upgrade.phase}`)} role="status">
+              <div className="update-progress-head">
+                <strong>
+                  {upgrade.phase === 'done'
+                    ? '升级完成'
+                    : upgrade.phase === 'error'
+                      ? '升级失败'
+                      : upgrade.phase === 'restarting'
+                        ? '正在重启服务'
+                        : '升级进行中'}
+                </strong>
+                {upgrade.phase === 'downloading' ? (
+                  <span>
+                    {updatePercent}%{updateDownloadText ? ` · ${updateDownloadText}` : ''}
+                  </span>
+                ) : null}
+              </div>
+              <p className="update-progress-text">{updateStatusText}</p>
+              {showUpdateProgressBar ? (
+                <div className="update-bar" aria-hidden="true">
+                  <span style={{ width: `${updatePercent}%` }} />
+                </div>
+              ) : null}
+              {upgrade.error ? (
+                <p className="field-error" role="alert">
+                  {upgrade.error}
+                </p>
+              ) : null}
+              {upgrade.phase === 'error' ? (
+                <div className="update-progress-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void startUpgrade()}
+                    disabled={updateChecking || upgradeRunning}
+                  >
+                    重试升级
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => window.location.reload()}
+                  >
+                    刷新页面
+                  </button>
+                </div>
+              ) : null}
+              {upgrade.phase === 'done' ? (
+                <div className="update-progress-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => window.location.reload()}
+                  >
+                    立即刷新页面
+                  </button>
+                </div>
+              ) : null}
+              {upgrade.phase === 'restarting' && updateManualRefresh ? (
+                <div className="update-progress-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => window.location.reload()}
+                  >
+                    手动刷新页面
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         <div className="about-actions">
           <a className="btn btn-outline" href="/api/logs?download=1">
             下载诊断日志

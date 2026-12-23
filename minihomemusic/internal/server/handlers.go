@@ -18,6 +18,7 @@ import (
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/online"
 	"minihomemusic/internal/player"
+	"minihomemusic/internal/updater"
 	"minihomemusic/internal/xiaomi"
 )
 
@@ -33,6 +34,7 @@ type settingsDTO struct {
 	ExcludeDirs       []string                  `json:"exclude_dirs"`
 	OnlineSource      string                    `json:"online_source"`
 	PluginListURL     string                    `json:"plugin_list_url"`
+	UpgradeURL        string                    `json:"upgrade_url"`
 	VoiceEnabled      bool                      `json:"voice_enabled"`
 	FadeEnabled       bool                      `json:"fade_enabled"`
 	PlaylistStartMode string                    `json:"playlist_start_mode"`
@@ -89,6 +91,7 @@ func settingsFromConfig(c config.Config) settingsDTO {
 		ExcludeDirs:       excludes,
 		OnlineSource:      c.OnlineSource,
 		PluginListURL:     c.PluginListURL,
+		UpgradeURL:        c.UpgradeURL,
 		VoiceEnabled:      c.VoiceEnabled,
 		FadeEnabled:       c.FadeEnabled,
 		PlaylistStartMode: c.PlaylistStartMode,
@@ -278,6 +281,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		Proxy             *string                    `json:"proxy"`
 		ExcludeDirs       *[]string                  `json:"exclude_dirs"`
 		PluginListURL     *string                    `json:"plugin_list_url"`
+		UpgradeURL        *string                    `json:"upgrade_url"`
 		MigrateMusicFiles *bool                      `json:"migrate_music_files"`
 		VoiceEnabled      *bool                      `json:"voice_enabled"`
 		FadeEnabled       *bool                      `json:"fade_enabled"`
@@ -366,6 +370,13 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 				return errors.New("插件列表地址需以 http:// 或 https:// 开头")
 			}
 			c.PluginListURL = value
+		}
+		if patch.UpgradeURL != nil {
+			value := strings.TrimSpace(*patch.UpgradeURL)
+			if value != "" && !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") {
+				return errors.New("升级服务器地址需以 http:// 或 https:// 开头")
+			}
+			c.UpgradeURL = value
 		}
 		if patch.VoiceEnabled != nil {
 			c.VoiceEnabled = *patch.VoiceEnabled
@@ -487,6 +498,13 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 			if err := s.voicePlugins.SetProxy(after.Proxy); err != nil {
 				return err
 			}
+		}
+		if s.updateMgr != nil {
+			hc, err := updater.NewHTTPClient(after.Proxy)
+			if err != nil {
+				return err
+			}
+			s.updateMgr.SetClient(updater.NewClient(hc, "MiniHomeMusic/"+s.version))
 		}
 	}
 	if before.Account != after.Account || before.Password != after.Password || before.Cookie != after.Cookie {

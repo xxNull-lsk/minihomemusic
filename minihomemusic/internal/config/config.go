@@ -19,6 +19,7 @@ const (
 	DefaultPort          = 8090
 	DefaultBind          = "0.0.0.0"
 	DefaultPluginListURL = "https://raw.gitcode.com/maotoumao/MusicFreePlugins/raw/master/plugins.json"
+	DefaultUpgradeURL    = "https://github.com/xxNull-lsk/minihomemusic/releases"
 )
 
 // CSVList accepts either a JSON array of strings or a comma separated string.
@@ -153,6 +154,7 @@ type Config struct {
 	ExcludeDirs         CSVList            `json:"exclude_dirs"`
 	OnlineSource        string             `json:"online_source"`
 	PluginListURL       string             `json:"plugin_list_url"`
+	UpgradeURL          string             `json:"upgrade_url"`
 	VoiceEnabled        bool               `json:"voice_enabled"`
 	FadeEnabled         bool               `json:"fade_enabled"`
 	PlaylistStartMode   string             `json:"playlist_start_mode"`
@@ -191,6 +193,7 @@ func Default() Config {
 		MusicPath:         "./music",
 		OnlineSource:      "netease",
 		PluginListURL:     DefaultPluginListURL,
+		UpgradeURL:        DefaultUpgradeURL,
 		VoiceEnabled:      true,
 		FadeEnabled:       true,
 		PlaylistStartMode: "random",
@@ -317,6 +320,10 @@ func normalise(cfg *Config) {
 	cfg.PluginListURL = strings.TrimSpace(cfg.PluginListURL)
 	if cfg.PluginListURL == "" {
 		cfg.PluginListURL = DefaultPluginListURL
+	}
+	cfg.UpgradeURL = strings.TrimSpace(cfg.UpgradeURL)
+	if cfg.UpgradeURL == "" {
+		cfg.UpgradeURL = DefaultUpgradeURL
 	}
 	cfg.PlaylistStartMode = strings.ToLower(strings.TrimSpace(cfg.PlaylistStartMode))
 	if cfg.PlaylistStartMode == "" {
@@ -534,6 +541,9 @@ func validate(cfg Config) error {
 	}
 	if cfg.AIAPIURL != "" && !strings.HasPrefix(cfg.AIAPIURL, "http://") && !strings.HasPrefix(cfg.AIAPIURL, "https://") {
 		return errors.New("AI 接口地址需以 http:// 或 https:// 开头")
+	}
+	if cfg.UpgradeURL != "" && !strings.HasPrefix(cfg.UpgradeURL, "http://") && !strings.HasPrefix(cfg.UpgradeURL, "https://") {
+		return errors.New("升级服务器地址需以 http:// 或 https:// 开头")
 	}
 	anyThemeScheduled := false
 	for _, theme := range cfg.AIRecommendThemes {

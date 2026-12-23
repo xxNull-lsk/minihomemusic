@@ -1,0 +1,612 @@
+package updater
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestNormalizeVersionAndCompareVersions(t *testing.T) {
+	if got := NormalizeVersion(" v1.0.31 "); got != "1.0.31" {
+		t.Fatalf("NormalizeVersion = %q", got)
+	}
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"1.0.31", "1.0.31", 0},
+		{"v1.0.31", "1.0.31", 0},
+		{"1.0.32", "1.0.31", 1},
+		{"1.0.9", "1.0.10", -1},
+		{"1.1", "1.0.99", 1},
+		{"1.0.31-rc1", "1.0.31", -1},
+		{"dev", "0.0.1", -1},
+		{"1.0.0", "dev", 1},
+		{"dev", "dev", 0},
+	}
+	for _, tc := range cases {
+		got := CompareVersions(tc.a, tc.b)
+		if (tc.want < 0 && got >= 0) || (tc.want > 0 && got <= 0) || (tc.want == 0 && got != 0) {
+			t.Errorf("CompareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestGitHubAPIEndpoint(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{
+			"https://github.com/xxNull-lsk/minihomemusic/releases",
+			"https://api.github.com/repos/xxNull-lsk/minihomemusic/releases/latest",
+			true,
+		},
+		{
+			"https://github.com/xxNull-lsk/minihomemusic/releases/",
+			"https://api.github.com/repos/xxNull-lsk/minihomemusic/releases/latest",
+			true,
+		},
+		{
+			"https://github.com/xxNull-lsk/minihomemusic/releases/latest",
+			"https://api.github.com/repos/xxNull-lsk/minihomemusic/releases/latest",
+			true,
+		},
+		{
+			"https://github.com/xxNull-lsk/minihomemusic/releases/tag/v1.0.31",
+			"https://api.github.com/repos/xxNull-lsk/minihomemusic/releases/tags/v1.0.31",
+			true,
+		},
+		{
+			"https://api.github.com/repos/xxNull-lsk/minihomemusic/releases/latest",
+			"https://api.github.com/repos/xxNull-lsk/minihomemusic/releases/latest",
+			true,
+		},
+		{"https://updates.example.com/latest.json", "", false},
+		{"https://github.com/xxNull-lsk/minihomemusic", "", false},
+	}
+	for _, tc := range cases {
+		u, err := url.Parse(tc.in)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.in, err)
+		}
+		got, ok := githubAPIEndpoint(u)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("githubAPIEndpoint(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestParseReleaseManifestSimpleAndGitHub(t *testing.T) {
+	base, _ := url.Parse("https://updates.example.com/releases/latest.json")
+	simple := []byte(`{
+		"version":"v1.2.3",
+		"notes":"修复若干问题",
+		"page_url":"https://updates.example.com/releases/v1.2.3",
+		"published_at":"2026-12-23T00:00:00Z",
+		"assets":[
+			{"name":"minihomemusic-v1.2.3-linux-amd64.tar.gz","url":"/downloads/minihomemusic-v1.2.3-linux-amd64.tar.gz","size":123,"sha256":"ABCDEF"},
+			{"name":"minihomemusic-v1.2.3-linux-amd64","download_url":"https://cdn.example.com/minihomemusic-v1.2.3-linux-amd64"}
+		]
+	}`)
+	release, err := parseReleaseManifest(simple, base)
+	if err != nil {
+		t.Fatalf("parse simple: %v", err)
+	}
+	if release.Version != "1.2.3" || release.Notes != "修复若干问题" || release.PageURL == "" {
+		t.Fatalf("unexpected release: %+v", release)
+	}
+	if len(release.Assets) != 2 {
+		t.Fatalf("assets = %+v", release.Assets)
+	}
+	if release.Assets[0].URL != "https://updates.example.com/downloads/minihomemusic-v1.2.3-linux-amd64.tar.gz" {
+		t.Fatalf("relative asset URL = %q", release.Assets[0].URL)
+	}
+	if release.Assets[0].SHA256 != "abcdef" {
+		t.Fatalf("sha256 = %q", release.Assets[0].SHA256)
+	}
+
+	githubAPI := []byte(`{
+		"tag_name":"v1.0.31",
+		"name":"v1.0.31",
+		"body":"release notes",
+		"html_url":"https://github.com/xxNull-lsk/minihomemusic/releases/tag/v1.0.31",
+		"published_at":"2026-12-20T12:26:08Z",
+		"assets":[
+			{"name":"minihomemusic-v1.0.31-linux-amd64","browser_download_url":"https://github.com/xxNull-lsk/minihomemusic/releases/download/v1.0.31/minihomemusic-v1.0.31-linux-amd64","size":10,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+		]
+	}`)
+	gh, err := parseReleaseManifest(githubAPI, nil)
+	if err != nil {
+		t.Fatalf("parse github: %v", err)
+	}
+	if gh.Version != "1.0.31" || gh.TagName != "v1.0.31" || gh.Notes != "release notes" {
+		t.Fatalf("unexpected github release: %+v", gh)
+	}
+	if len(gh.Assets) != 1 || gh.Assets[0].SHA256 != strings.Repeat("a", 64) {
+		t.Fatalf("github asset = %+v", gh.Assets)
+	}
+
+	if _, err := parseReleaseManifest([]byte(`{"notes":"missing version"}`), nil); err == nil {
+		t.Fatal("expected missing version error")
+	}
+}
+
+func TestFetchReleaseFromServer(t *testing.T) {
+	var gotPath, gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotUA = r.Header.Get("User-Agent")
+		_, _ = io.WriteString(w, `{
+			"version":"2.0.0",
+			"assets":[
+				{"name":"minihomemusic-v2.0.0-linux-amd64.tar.gz","url":"https://example.com/minihomemusic-v2.0.0-linux-amd64.tar.gz"}
+			]
+		}`)
+	}))
+	defer srv.Close()
+	client := NewClient(srv.Client(), "MiniHomeMusic/test")
+	result, err := client.Check(context.Background(), srv.URL+"/latest.json", "1.0.0")
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if gotPath != "/latest.json" || gotUA != "MiniHomeMusic/test" {
+		t.Fatalf("request path=%q ua=%q", gotPath, gotUA)
+	}
+	if !result.UpdateAvailable || result.LatestVersion != "2.0.0" || result.CurrentVersion != "1.0.0" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+
+	if err := ValidateSourceURL("ftp://example.com/latest.json"); err == nil {
+		t.Fatal("expected invalid scheme error")
+	}
+}
+
+func TestSelectAssetPrefersArchiveAndMatchesArchExactly(t *testing.T) {
+	assets := []Asset{
+		{Name: "minihomemusic-v1.0.31-linux-amd64", URL: "https://example.com/raw"},
+		{Name: "minihomemusic-v1.0.31-linux-amd64.tar.gz", URL: "https://example.com/archive"},
+		{Name: "minihomemusic-v1.0.31-linux-arm64.tar.gz", URL: "https://example.com/arm64"},
+		{Name: "SHA256SUMS", URL: "https://example.com/sums"},
+	}
+	got, err := SelectAsset(assets, "linux", "amd64")
+	if err != nil {
+		t.Fatalf("SelectAsset: %v", err)
+	}
+	if got.Name != "minihomemusic-v1.0.31-linux-amd64.tar.gz" {
+		t.Fatalf("selected = %q", got.Name)
+	}
+
+	got, err = SelectAsset(assets, "linux", "arm")
+	if err == nil {
+		t.Fatalf("linux/arm unexpectedly selected %q", got.Name)
+	}
+
+	windowsAssets := []Asset{
+		{Name: "minihomemusic-v1.0.31-windows-amd64.exe", URL: "https://example.com/raw.exe"},
+		{Name: "minihomemusic-v1.0.31-windows-amd64.zip", URL: "https://example.com/archive.zip"},
+	}
+	got, err = SelectAsset(windowsAssets, "windows", "amd64")
+	if err != nil {
+		t.Fatalf("SelectAsset windows: %v", err)
+	}
+	if !strings.HasSuffix(got.Name, ".zip") {
+		t.Fatalf("windows selected = %q", got.Name)
+	}
+	if _, err := SelectAsset(assets, "plan9", "amd64"); err == nil {
+		t.Fatal("expected unsupported platform error")
+	}
+}
+
+func TestExtractExecutableFromTarAndZip(t *testing.T) {
+	dir := t.TempDir()
+	payload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("new-binary-payload")...)
+
+	tarPath := filepath.Join(dir, "pkg.tar.gz")
+	f, err := os.Create(tarPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "minihomemusic/README.md", Mode: 0o644, Size: 2, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: "minihomemusic/minihomemusic", Mode: 0o755, Size: int64(len(payload)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tarOut := filepath.Join(dir, "out-tar")
+	if err := ExtractExecutable(tarPath, "minihomemusic-v1.2.0-linux-amd64.tar.gz", tarOut, "linux"); err != nil {
+		t.Fatalf("extract tar: %v", err)
+	}
+	got, err := os.ReadFile(tarOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("tar payload mismatch: %q", got)
+	}
+	if err := VerifyExecutable(tarOut, "linux"); err != nil {
+		t.Fatalf("VerifyExecutable tar: %v", err)
+	}
+
+	zipPath := filepath.Join(dir, "pkg.zip")
+	zf, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	entry, err := zw.Create("minihomemusic/minihomemusic.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	winPayload := append([]byte{'M', 'Z'}, []byte("pe-payload")...)
+	if _, err := entry.Write(winPayload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipOut := filepath.Join(dir, "out-zip")
+	if err := ExtractExecutable(zipPath, "minihomemusic-v1.2.0-windows-amd64.zip", zipOut, "windows"); err != nil {
+		t.Fatalf("extract zip: %v", err)
+	}
+	if err := VerifyExecutable(zipOut, "windows"); err != nil {
+		t.Fatalf("VerifyExecutable zip: %v", err)
+	}
+
+	rawPath := filepath.Join(dir, "raw")
+	if err := os.WriteFile(rawPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rawOut := filepath.Join(dir, "out-raw")
+	if err := ExtractExecutable(rawPath, "minihomemusic-v1.2.0-linux-amd64", rawOut, "linux"); err != nil {
+		t.Fatalf("extract raw: %v", err)
+	}
+
+	if err := VerifyExecutable(zipOut, "linux"); err == nil {
+		t.Fatal("expected linux magic check to reject PE binary")
+	}
+}
+
+func TestParseChecksums(t *testing.T) {
+	sumA := strings.Repeat("a", 64)
+	sumB := strings.Repeat("b", 64)
+	text := "# comment\n" + sumA + "  minihomemusic-v1-linux-amd64.tar.gz\n" + strings.ToUpper(sumB) + " *./minihomemusic-v1-windows-amd64.zip\nbad line\n"
+	got := parseChecksums(text)
+	if got["minihomemusic-v1-linux-amd64.tar.gz"] != sumA {
+		t.Fatalf("checksum A = %q", got["minihomemusic-v1-linux-amd64.tar.gz"])
+	}
+	if got["minihomemusic-v1-windows-amd64.zip"] != sumB {
+		t.Fatalf("checksum B = %q", got["minihomemusic-v1-windows-amd64.zip"])
+	}
+	if len(got) != 2 {
+		t.Fatalf("checksums = %v", got)
+	}
+	if err := ValidateSHA256(sumA); err != nil {
+		t.Fatalf("ValidateSHA256: %v", err)
+	}
+	if err := ValidateSHA256("xyz"); err == nil {
+		t.Fatal("expected invalid checksum error")
+	}
+}
+
+func testTarGz(t *testing.T, payload []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "minihomemusic/minihomemusic", Mode: 0o755, Size: int64(len(payload)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestManagerApplyReplacesExecutableAndRestarts(t *testing.T) {
+	oldPayload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("old-binary")...)
+	newPayload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("new-binary")...)
+	archive := testTarGz(t, newPayload)
+	sum := sha256.Sum256(archive)
+	sumHex := hex.EncodeToString(sum[:])
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			manifest := map[string]any{
+				"version": "1.2.0",
+				"notes":   "new release",
+				"assets": []map[string]any{
+					{
+						"name":   "minihomemusic-v1.2.0-linux-amd64.tar.gz",
+						"url":    srvURL + "/pkg.tar.gz",
+						"size":   len(archive),
+						"sha256": sumHex,
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(manifest)
+		case "/pkg.tar.gz":
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "minihomemusic")
+	if err := os.WriteFile(exePath, oldPayload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var restartedMu sync.Mutex
+	var restartedPath string
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mgr := NewManager(Options{
+		Client:         NewClient(srv.Client(), "MiniHomeMusic/test"),
+		CurrentVersion: "1.0.0",
+		Logger:         logger,
+		ExePath:        func() (string, error) { return exePath, nil },
+		Restart: func(path string) error {
+			restartedMu.Lock()
+			restartedPath = path
+			restartedMu.Unlock()
+			return nil
+		},
+		GOOS:         "linux",
+		GOARCH:       "amd64",
+		RestartDelay: -1,
+	})
+
+	check, err := mgr.Check(context.Background(), srv.URL+"/latest.json")
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !check.UpdateAvailable || check.LatestVersion != "1.2.0" {
+		t.Fatalf("check = %+v", check)
+	}
+
+	if err := mgr.Start(srv.URL + "/latest.json"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	status := waitForTerminalStatus(t, mgr)
+	if status.State != StateDone {
+		t.Fatalf("status = %+v", status)
+	}
+	if status.LatestVersion != "1.2.0" || status.Percent != 100 {
+		t.Fatalf("status progress = %+v", status)
+	}
+	restartedMu.Lock()
+	gotRestart := restartedPath
+	restartedMu.Unlock()
+	if gotRestart != exePath {
+		t.Fatalf("restart path = %q, want %q", gotRestart, exePath)
+	}
+	got, err := os.ReadFile(exePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, newPayload) {
+		t.Fatalf("installed payload = %q", got)
+	}
+	info, err := os.Stat(exePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("installed executable lost exec bits: %o", info.Mode().Perm())
+	}
+}
+
+func TestManagerApplyRejectsChecksumMismatch(t *testing.T) {
+	oldPayload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("old-binary")...)
+	newPayload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("new-binary")...)
+	archive := testTarGz(t, newPayload)
+	badSum := strings.Repeat("0", 64)
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": "1.2.0",
+				"assets": []map[string]any{{
+					"name":   "minihomemusic-v1.2.0-linux-amd64.tar.gz",
+					"url":    srvURL + "/pkg.tar.gz",
+					"sha256": badSum,
+				}},
+			})
+		case "/pkg.tar.gz":
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "minihomemusic")
+	if err := os.WriteFile(exePath, oldPayload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restarted := false
+	mgr := NewManager(Options{
+		Client:         NewClient(srv.Client(), "MiniHomeMusic/test"),
+		CurrentVersion: "1.0.0",
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ExePath:        func() (string, error) { return exePath, nil },
+		Restart: func(string) error {
+			restarted = true
+			return nil
+		},
+		GOOS:         "linux",
+		GOARCH:       "amd64",
+		RestartDelay: -1,
+	})
+	if err := mgr.Start(srv.URL + "/latest.json"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	status := waitForTerminalStatus(t, mgr)
+	if status.State != StateError || !strings.Contains(status.Error, "校验失败") {
+		t.Fatalf("status = %+v", status)
+	}
+	if restarted {
+		t.Fatal("restart should not run after checksum failure")
+	}
+	got, err := os.ReadFile(exePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, oldPayload) {
+		t.Fatalf("executable was modified: %q", got)
+	}
+}
+
+func TestManagerRejectsBusyAndLatestVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"version": "1.0.0"})
+	}))
+	defer srv.Close()
+	mgr := NewManager(Options{
+		Client:         NewClient(srv.Client(), "test"),
+		CurrentVersion: "1.0.0",
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ExePath:        func() (string, error) { return filepath.Join(t.TempDir(), "minihomemusic"), nil },
+		Restart:        func(string) error { return nil },
+		GOOS:           "linux",
+		GOARCH:         "amd64",
+		RestartDelay:   -1,
+	})
+	if err := mgr.Start(srv.URL + "/latest.json"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	status := waitForTerminalStatus(t, mgr)
+	if status.State != StateError || !strings.Contains(status.Error, "已是最新版本") {
+		t.Fatalf("status = %+v", status)
+	}
+	if err := mgr.Start("ftp://bad.example.com/latest.json"); err == nil {
+		t.Fatal("expected invalid source URL error")
+	}
+}
+
+func waitForTerminalStatus(t *testing.T, mgr *Manager) Status {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status := mgr.Status()
+		switch status.State {
+		case StateDone, StateError:
+			return status
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for terminal status: %+v", mgr.Status())
+	return Status{}
+}
+
+func TestManagerUsesSHA256SUMSWhenAssetDigestMissing(t *testing.T) {
+	newPayload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("new-binary")...)
+	archive := testTarGz(t, newPayload)
+	sum := sha256.Sum256(archive)
+	sumHex := hex.EncodeToString(sum[:])
+	assetName := "minihomemusic-v1.2.0-linux-amd64.tar.gz"
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": "1.2.0",
+				"assets": []map[string]any{
+					{"name": assetName, "url": srvURL + "/pkg.tar.gz"},
+					{"name": "SHA256SUMS", "url": srvURL + "/SHA256SUMS"},
+				},
+			})
+		case "/SHA256SUMS":
+			_, _ = io.WriteString(w, sumHex+"  "+assetName+"\n")
+		case "/pkg.tar.gz":
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "minihomemusic")
+	if err := os.WriteFile(exePath, append([]byte{0x7f, 'E', 'L', 'F'}, []byte("old")...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(Options{
+		Client:         NewClient(srv.Client(), "test"),
+		CurrentVersion: "1.0.0",
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ExePath:        func() (string, error) { return exePath, nil },
+		Restart:        func(string) error { return nil },
+		GOOS:           "linux",
+		GOARCH:         "amd64",
+		RestartDelay:   -1,
+	})
+	if err := mgr.Start(srv.URL + "/latest.json"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	status := waitForTerminalStatus(t, mgr)
+	if status.State != StateDone {
+		t.Fatalf("status = %+v", status)
+	}
+	got, err := os.ReadFile(exePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, newPayload) {
+		t.Fatalf("installed payload mismatch")
+	}
+}

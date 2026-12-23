@@ -24,6 +24,7 @@ import (
 	"minihomemusic/internal/online"
 	"minihomemusic/internal/player"
 	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/updater"
 	"minihomemusic/internal/voiceplugins"
 	"minihomemusic/internal/xiaomi"
 	"minihomemusic/web"
@@ -55,6 +56,7 @@ type Server struct {
 	player       *player.Player
 	plugins      *plugins.Manager
 	voicePlugins *voiceplugins.Manager
+	updateMgr    *updater.Manager
 
 	sessions     *auth.Manager
 	loginLimiter *auth.Limiter
@@ -105,6 +107,15 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
+	updateHTTP, err := updater.NewHTTPClient(c.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	updateMgr := updater.NewManager(updater.Options{
+		Client:         updater.NewClient(updateHTTP, "MiniHomeMusic/"+version),
+		CurrentVersion: version,
+		Logger:         logger,
+	})
 
 	xi := xiaomi.New(filepath.Join(cfg.Dir(), ".mi.token"))
 	xi.SetLogger(logger)
@@ -124,17 +135,18 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 	}
 
 	s := &Server{
-		cfg:      cfg,
-		version:  version,
-		logger:   logger,
-		started:  time.Now(),
-		broker:   broker,
-		lib:      lib,
-		online:   onlineSvc,
+		cfg:          cfg,
+		version:      version,
+		logger:       logger,
+		started:      time.Now(),
+		broker:       broker,
+		lib:          lib,
+		online:       onlineSvc,
 		xiaomi:       xi,
 		player:       p,
 		plugins:      pluginMgr,
 		voicePlugins: voicePluginMgr,
+		updateMgr:    updateMgr,
 		staticFS:     web.DistFS(),
 
 		sessions:     auth.NewManager(),
@@ -248,6 +260,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("GET /api/system/info", s.handleSystemInfo)
 	mux.HandleFunc("GET /api/system/dirs", s.handleSystemDirs)
+	mux.HandleFunc("GET /api/system/update/check", s.handleUpdateCheck)
+	mux.HandleFunc("POST /api/system/update/apply", s.handleUpdateApply)
+	mux.HandleFunc("GET /api/system/update/status", s.handleUpdateStatus)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 

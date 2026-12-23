@@ -12,6 +12,7 @@ import type {
   PlayMode,
   DownloadDirsResponse,
   DownloadResponse,
+  HealthResponse,
   PluginInfo,
   PluginsResponse,
   PluginStoreResponse,
@@ -23,6 +24,8 @@ import type {
   SmartRecommendResponse,
   Track,
   TracksResponse,
+  UpdateCheckResponse,
+  UpdateStatusResponse,
   VoicePluginInfo,
   VoicePluginsResponse,
   VoicePluginSavePayload,
@@ -150,6 +153,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   bootstrap: () => request<Bootstrap>('/api/bootstrap'),
+  health: () => request<HealthResponse>('/api/health'),
+  checkUpdate: () => request<UpdateCheckResponse>('/api/system/update/check'),
+  applyUpdate: () =>
+    request<UpdateStatusResponse>('/api/system/update/apply', { method: 'POST' }),
+  updateStatus: () => request<UpdateStatusResponse>('/api/system/update/status'),
   settings: () => request<SettingsEnvelope>('/api/settings'),
   listDirectories: (path?: string) =>
     request<DirectoryListResponse>(

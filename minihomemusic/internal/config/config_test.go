@@ -54,6 +54,9 @@ func TestLoadCreatesAndNormalisesDefault(t *testing.T) {
 	if cfg.PluginListURL != DefaultPluginListURL {
 		t.Fatalf("PluginListURL = %q", cfg.PluginListURL)
 	}
+	if cfg.UpgradeURL != DefaultUpgradeURL {
+		t.Fatalf("UpgradeURL = %q, want %q", cfg.UpgradeURL, DefaultUpgradeURL)
+	}
 	wantExcludes := []string{"tmp", "cache", "@eaDir", ".git"}
 	if !reflect.DeepEqual([]string(cfg.ExcludeDirs), wantExcludes) {
 		t.Fatalf("ExcludeDirs = %v, want %v", cfg.ExcludeDirs, wantExcludes)
@@ -219,6 +222,7 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 		c.MusicPath = filepath.Join(dir, "music")
 		c.Hostname = "https://music.example.com/"
 		c.Proxy = "http://127.0.0.1:7890"
+		c.UpgradeURL = "  https://updates.example.com/latest.json  "
 		c.ExcludeDirs = CSVList{" tmp ", "tmp", "private"}
 		c.OnlineSource = "netease"
 		return nil
@@ -226,7 +230,8 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if updated.Account != "alice" || updated.Port != 9001 || updated.Hostname != "https://music.example.com" {
+	if updated.Account != "alice" || updated.Port != 9001 || updated.Hostname != "https://music.example.com" ||
+		updated.UpgradeURL != "https://updates.example.com/latest.json" {
 		t.Fatalf("unexpected normalized update: %+v", updated)
 	}
 	if !reflect.DeepEqual([]string(updated.ExcludeDirs), []string{"tmp", "private"}) {
@@ -240,7 +245,8 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 	got := reloaded.Get()
 	if got.Account != "alice" || got.Password != "pw" || got.Bind != "127.0.0.1" ||
 		got.Port != 9001 || got.MusicPath != filepath.Join(dir, "music") ||
-		got.Hostname != "https://music.example.com" || got.Proxy != "http://127.0.0.1:7890" {
+		got.Hostname != "https://music.example.com" || got.Proxy != "http://127.0.0.1:7890" ||
+		got.UpgradeURL != "https://updates.example.com/latest.json" {
 		t.Fatalf("reloaded config mismatch: %+v", got)
 	}
 
@@ -277,6 +283,27 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 	}
 	if store.Get().Proxy != "http://127.0.0.1:7890" {
 		t.Fatalf("proxy changed after failed validation: %q", store.Get().Proxy)
+	}
+	_, err = store.Update(func(c *Config) error {
+		c.UpgradeURL = "updates.example.com/latest.json"
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected validation error for upgrade URL without scheme")
+	}
+	if store.Get().UpgradeURL != "https://updates.example.com/latest.json" {
+		t.Fatalf("upgrade URL changed after failed validation: %q", store.Get().UpgradeURL)
+	}
+	// Clearing the custom URL falls back to the default upgrade server.
+	cleared, err := store.Update(func(c *Config) error {
+		c.UpgradeURL = "   "
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("clear upgrade URL: %v", err)
+	}
+	if cleared.UpgradeURL != DefaultUpgradeURL {
+		t.Fatalf("cleared UpgradeURL = %q, want default", cleared.UpgradeURL)
 	}
 }
 
