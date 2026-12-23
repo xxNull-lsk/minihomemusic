@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -181,9 +182,10 @@ type Config struct {
 
 // Store owns the configuration file and serialises updates.
 type Store struct {
-	mu   sync.RWMutex
-	path string
-	cfg  Config
+	mu    sync.RWMutex
+	path  string
+	cfg   Config
+	extra map[string]json.RawMessage
 }
 
 func Default() Config {
@@ -203,6 +205,38 @@ func Default() Config {
 		AIRecommendThemes: []AIRecommendTheme{defaultAIRecommendTheme()},
 		ExcludeDirs:       CSVList{"tmp", "cache", "@eaDir", ".git"},
 	}
+}
+
+// knownConfigJSONKeys lists every top-level setting.json key understood by the
+// current version. Unknown fields from other versions are preserved verbatim
+// when the configuration is rewritten so upgrades and rollbacks do not lose
+// settings.
+var knownConfigJSONKeys = func() map[string]struct{} {
+	keys := map[string]struct{}{"mi_did": {}}
+	t := reflect.TypeOf(Config{})
+	for i := 0; i < t.NumField(); i++ {
+		tag := t.Field(i).Tag.Get("json")
+		name := strings.Split(tag, ",")[0]
+		if name == "" || name == "-" {
+			continue
+		}
+		keys[name] = struct{}{}
+	}
+	return keys
+}()
+
+func extractUnknownConfigFields(raw map[string]json.RawMessage) map[string]json.RawMessage {
+	extras := make(map[string]json.RawMessage)
+	for key, value := range raw {
+		if _, known := knownConfigJSONKeys[key]; known {
+			continue
+		}
+		extras[key] = append(json.RawMessage(nil), value...)
+	}
+	if len(extras) == 0 {
+		return nil
+	}
+	return extras
 }
 
 // DefaultPath returns the default config file location relative to the working
@@ -232,6 +266,7 @@ func Load(path string) (*Store, error) {
 	cfg := Default()
 	created := false
 	needsSave := false
+	var extraFields map[string]json.RawMessage
 	raw, err := os.ReadFile(abs)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -251,6 +286,7 @@ func Load(path string) (*Store, error) {
 		cfg = decoded.Config
 		var rawFields map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &rawFields)
+		extraFields = extractUnknownConfigFields(rawFields)
 		if _, hasThemes := rawFields["ai_recommend_themes"]; !hasThemes {
 			legacy := defaultAIRecommendTheme()
 			legacy.Keywords = cfg.AIRecommendKeywords
@@ -282,7 +318,14 @@ func Load(path string) (*Store, error) {
 	}
 
 	normalise(&cfg)
-	store := &Store{path: abs, cfg: cfg}
+	if !created && (needsSave || configMigrationNeeded(raw, cfg)) {
+		// Keep the pre-upgrade file as setting.json.bak before writing the
+		// migrated configuration. Both operations are best-effort so an older
+		// read-only config directory does not prevent startup.
+		_ = backupConfig(abs, raw)
+		needsSave = true
+	}
+	store := &Store{path: abs, cfg: cfg, extra: extraFields}
 	if created {
 		if err := store.saveLocked(); err != nil {
 			return nil, err
@@ -293,6 +336,64 @@ func Load(path string) (*Store, error) {
 		_ = store.saveLocked()
 	}
 	return store, nil
+}
+
+// configMigrationNeeded reports whether the persisted configuration differs
+// from the current schema after defaults and legacy fields were applied. It is
+// used to migrate setting.json written by older versions on first start and to
+// preserve a backup before rewriting it.
+func configMigrationNeeded(raw []byte, cfg Config) bool {
+	var rawMap map[string]any
+	if err := json.Unmarshal(raw, &rawMap); err != nil {
+		return false
+	}
+	if _, legacy := rawMap["mi_did"]; legacy {
+		return true
+	}
+	normalized, err := json.Marshal(cfg)
+	if err != nil {
+		return false
+	}
+	var normMap map[string]any
+	if err := json.Unmarshal(normalized, &normMap); err != nil {
+		return false
+	}
+	for key, want := range normMap {
+		got, ok := rawMap[key]
+		if !ok || !reflect.DeepEqual(got, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func backupConfig(path string, raw []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".setting-bak-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path+".bak"); err != nil {
+		return err
+	}
+	return nil
 }
 
 func normalise(cfg *Config) {
@@ -627,11 +728,33 @@ func validate(cfg Config) error {
 	return nil
 }
 
+func (s *Store) configPayloadLocked() (map[string]json.RawMessage, error) {
+	base, err := json.Marshal(s.cfg)
+	if err != nil {
+		return nil, err
+	}
+	payload := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(base, &payload); err != nil {
+		return nil, err
+	}
+	for key, value := range s.extra {
+		if _, exists := payload[key]; exists {
+			continue
+		}
+		payload[key] = append(json.RawMessage(nil), value...)
+	}
+	return payload, nil
+}
+
 func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return fmt.Errorf("创建配置目录: %w", err)
 	}
-	data, err := json.MarshalIndent(s.cfg, "", "  ")
+	payload, err := s.configPayloadLocked()
+	if err != nil {
+		return fmt.Errorf("编码配置: %w", err)
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return fmt.Errorf("编码配置: %w", err)
 	}

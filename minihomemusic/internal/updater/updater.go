@@ -7,6 +7,7 @@ package updater
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -387,6 +388,8 @@ func (c *Client) fetch(ctx context.Context, endpoint string, limit int64, isGitH
 
 type manifestAsset struct {
 	Name               string `json:"name"`
+	File               string `json:"file"`
+	Path               string `json:"path"`
 	URL                string `json:"url"`
 	DownloadURL        string `json:"download_url"`
 	BrowserDownloadURL string `json:"browser_download_url"`
@@ -395,7 +398,7 @@ type manifestAsset struct {
 	Digest             string `json:"digest"`
 }
 
-type manifestPayload struct {
+type manifestRelease struct {
 	Version       string          `json:"version"`
 	LatestVersion string          `json:"latest_version"`
 	TagName       string          `json:"tag_name"`
@@ -404,6 +407,7 @@ type manifestPayload struct {
 	Changelog     string          `json:"changelog"`
 	Body          string          `json:"body"`
 	Description   string          `json:"description"`
+	Content       string          `json:"content"`
 	PageURL       string          `json:"page_url"`
 	HTMLURL       string          `json:"html_url"`
 	PublishedAt   string          `json:"published_at"`
@@ -413,35 +417,109 @@ type manifestPayload struct {
 	SHA256        string          `json:"sha256"`
 	Digest        string          `json:"digest"`
 	Assets        []manifestAsset `json:"assets"`
+	Files         []manifestAsset `json:"files"`
+}
+
+type manifestPayload struct {
+	manifestRelease
+	Versions []manifestRelease `json:"versions"`
+	Releases []manifestRelease `json:"releases"`
 }
 
 func parseReleaseManifest(body []byte, base *url.URL) (Release, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var entries []manifestRelease
+		if err := json.Unmarshal(trimmed, &entries); err != nil {
+			return Release{}, fmt.Errorf("升级索引不是有效 JSON 版本列表: %w", err)
+		}
+		return selectLatestRelease(entries, base, "")
+	}
 	var payload manifestPayload
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
 		return Release{}, fmt.Errorf("升级服务器返回的不是有效 JSON 版本信息: %w", err)
 	}
-	rawVersion := firstNonEmpty(payload.Version, payload.LatestVersion, payload.TagName)
+	entries := make([]manifestRelease, 0, len(payload.Versions)+len(payload.Releases))
+	entries = append(entries, payload.Versions...)
+	entries = append(entries, payload.Releases...)
+	if len(entries) > 0 {
+		return selectLatestRelease(entries, base, NormalizeVersion(payload.LatestVersion))
+	}
+	return parseReleaseEntry(payload.manifestRelease, base)
+}
+
+func selectLatestRelease(entries []manifestRelease, base *url.URL, preferred string) (Release, error) {
+	releases := make([]Release, 0, len(entries))
+	for _, entry := range entries {
+		release, err := parseReleaseEntry(entry, base)
+		if err != nil {
+			return Release{}, err
+		}
+		if release.Version != "" {
+			releases = append(releases, release)
+		}
+	}
+	if len(releases) == 0 {
+		return Release{}, errors.New("升级索引中没有有效的版本条目")
+	}
+	if preferred != "" {
+		for _, release := range releases {
+			if CompareVersions(release.Version, preferred) == 0 {
+				return release, nil
+			}
+		}
+	}
+	best := releases[0]
+	for _, release := range releases[1:] {
+		if CompareVersions(release.Version, best.Version) > 0 {
+			best = release
+		}
+	}
+	return best, nil
+}
+
+func parseReleaseEntry(entry manifestRelease, base *url.URL) (Release, error) {
+	rawVersion := firstNonEmpty(entry.Version, entry.LatestVersion, entry.TagName)
 	version := NormalizeVersion(rawVersion)
 	if version == "" {
 		return Release{}, errors.New("升级服务器未返回版本号")
 	}
 	release := Release{
 		Version:     version,
-		TagName:     strings.TrimSpace(payload.TagName),
-		Name:        strings.TrimSpace(payload.Name),
-		Notes:       firstNonEmpty(payload.Notes, payload.Changelog, payload.Body, payload.Description),
-		PageURL:     sanitizePageURL(firstNonEmpty(payload.PageURL, payload.HTMLURL), base),
-		PublishedAt: strings.TrimSpace(payload.PublishedAt),
+		TagName:     strings.TrimSpace(entry.TagName),
+		Name:        strings.TrimSpace(entry.Name),
+		Notes:       firstNonEmpty(entry.Notes, entry.Changelog, entry.Body, entry.Description, entry.Content),
+		PageURL:     sanitizePageURL(firstNonEmpty(entry.PageURL, entry.HTMLURL), base),
+		PublishedAt: strings.TrimSpace(entry.PublishedAt),
 	}
-	for _, item := range payload.Assets {
-		name := strings.TrimSpace(item.Name)
+	items := make([]manifestAsset, 0, len(entry.Assets)+len(entry.Files))
+	items = append(items, entry.Assets...)
+	items = append(items, entry.Files...)
+	for _, item := range items {
+		name := firstNonEmpty(item.Name, item.File, item.Path)
 		rawURL := firstNonEmpty(item.URL, item.BrowserDownloadURL, item.DownloadURL)
-		if name == "" || rawURL == "" {
+		if rawURL == "" {
+			// Version indexes store upgrade files in the same directory as the
+			// index JSON, so a bare file name resolves relative to the index URL.
+			rawURL = name
+		}
+		if rawURL == "" {
 			continue
 		}
 		resolved, err := resolveAssetURL(rawURL, base)
 		if err != nil {
+			if name == "" {
+				name = rawURL
+			}
 			return Release{}, fmt.Errorf("升级包 %s 下载地址无效: %w", name, err)
+		}
+		if name == "" {
+			if parsed, parseErr := url.Parse(resolved); parseErr == nil {
+				name = path.Base(parsed.Path)
+			}
+		}
+		if name == "" || name == "." || name == "/" {
+			continue
 		}
 		sha := normalizeSHA256Field(item.SHA256)
 		if sha == "" {
@@ -456,7 +534,7 @@ func parseReleaseManifest(body []byte, base *url.URL) (Release, error) {
 	}
 	// Allow a compact single-file manifest with a top-level download URL.
 	if len(release.Assets) == 0 {
-		rawURL := firstNonEmpty(payload.DownloadURL, payload.URL)
+		rawURL := firstNonEmpty(entry.DownloadURL, entry.URL)
 		if rawURL != "" {
 			resolved, err := resolveAssetURL(rawURL, base)
 			if err != nil {
@@ -469,17 +547,17 @@ func parseReleaseManifest(body []byte, base *url.URL) (Release, error) {
 			if name == "" || name == "." || name == "/" {
 				name = "minihomemusic-" + version
 			}
-			if payload.Name != "" && strings.Contains(payload.Name, ".") && strings.Contains(payload.Name, "minihomemusic") {
-				name = strings.TrimSpace(payload.Name)
+			if entry.Name != "" && strings.Contains(entry.Name, ".") && strings.Contains(entry.Name, "minihomemusic") {
+				name = strings.TrimSpace(entry.Name)
 			}
-			sha := normalizeSHA256Field(payload.SHA256)
+			sha := normalizeSHA256Field(entry.SHA256)
 			if sha == "" {
-				sha = sha256FromDigest(payload.Digest)
+				sha = sha256FromDigest(entry.Digest)
 			}
 			release.Assets = append(release.Assets, Asset{
 				Name:   name,
 				URL:    resolved,
-				Size:   payload.Size,
+				Size:   entry.Size,
 				SHA256: sha,
 			})
 		}

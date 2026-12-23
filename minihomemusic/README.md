@@ -36,7 +36,7 @@ MiniHomeMusic（小家音乐台）的目标是把“本地曲库 + 在线搜歌 
 - **播放歌单设置**：可在“系统设置 → 播放与访问地址”中设置“播放歌单起始歌曲”（`从第一首开始` / `从随机一首开始`，默认随机一首）和“播放歌单播放方式”（`随机播放` / `顺序循环播放`，默认随机播放）。点击音乐库“播放全部”、通过语音“播放歌单 xxx”“播放 xxx”（回退到歌单）、“播放 xxx 的歌”（匹配歌单 / 歌手歌曲）开始播放歌单时，会按这两项设置选择起始歌曲并切换播放模式；显式点击“随机播放”按钮仍始终随机播放。
 - **系统设置**：采用左侧分类导航（账号与安全 / 账号与音箱 / 播放与访问 / 本地曲库 / 下载插件 / 语音插件 / AI 推荐 / 在线与网络 / 关于），支持访问账号管理（查看用户名 / 访问模式 / 会话过期时间、修改用户名或密码、查看并撤销活跃会话、退出当前登录 / 退出全部设备）、账号与 Cookie、扫码登录、音箱选择、局域网主机地址、音乐目录、忽略目录、在线代理、曲库刷新、设备刷新等；“语音插件”分类用于新增 / 编辑 / 上传 / 启用 / 禁用 / 删除语音扩展脚本并测试口令；“本地曲库”的音乐目录字段提供“选择目录”按钮，打开与首次引导相同的目录选择对话框，从文件系统根目录开始浏览，支持上一级、根目录、输入绝对路径跳转、点击文件夹进入和选择当前目录，显示当前目录路径并校验读写权限；无读写权限、系统根目录以及 Linux/macOS 的 `/etc`、`/proc`、`/sys`、`/dev`、`/var`、`/tmp`、`/usr`、`/boot`、`/run`、`/bin`、`/sbin`、`/lib*` 等目录（macOS 另含 `/System`、`/Library`、`/private`、`/Applications`、`/cores`），Windows 的 `Windows`（含 System32）、`Program Files`、`Program Files (x86)`、`ProgramData`、`$Recycle.Bin`、`System Volume Information` 等目录不可选择，手动输入这些路径或无效路径也会被拒绝；修改音乐目录后会出现“迁移原音乐目录下的文件”选项（默认不勾选），勾选后保存会把原目录中的歌曲和子文件夹移动到新目录，不勾选则只切换目录、原文件保留在原处；其中“小米账号与音箱”中的“扫码登录”入口会打开米家 App 扫码登录弹窗，弹出二维码并自动轮询扫码状态，成功后自动刷新音箱列表并更新默认设备，也可用于重新登录或切换账号；“播放与访问地址”还提供“播放歌单起始歌曲”与“播放歌单播放方式”设置（默认随机一首 + 随机播放，旧配置缺少这两个字段时自动使用默认值），用于点击“播放全部”或语音开始播放歌单时选择起始歌曲与播放模式，显式点击“随机播放”按钮仍始终随机播放。
 - **实时同步**：SSE 向前端推送播放器、曲库和设备状态，多标签页保持一致。
-- **在线更新与一键升级**：在“系统设置 → 关于”查看当前版本、检查最新发布并下载匹配当前平台的发布资源；校验 SHA-256 后替换当前可执行文件并自动重启服务。升级源地址由 `upgrade_url` 配置（默认 GitHub Releases），也可指向自建 JSON 版本清单，下载遵循 `proxy` 设置。升级要求服务用户对可执行文件目录有写权限；重启会清空内存中的网页会话，可能需要重新登录。
+- **在线更新与一键升级**：在“系统设置 → 关于”查看当前版本、检查最新发布并下载匹配当前平台的发布资源；校验 SHA-256 后替换当前可执行文件并自动重启服务。升级源地址由 `upgrade_url` 配置（默认 GitHub Releases），也可指向自建 JSON 版本清单，下载遵循 `proxy` 设置。升级要求服务用户对可执行文件目录有写权限；重启会清空内存中的网页会话，可能需要重新登录。发布包中的 `install.sh` 同样支持覆盖升级已安装的旧版本：识别已有安装目录与启动参数，保留配置/令牌/收藏/插件/音乐，备份旧程序（`minihomemusic.bak`）并在启动失败时回滚；旧版本 `setting.json` 首次启动时自动迁移并备份为 `setting.json.bak`。
 - **响应式界面**：桌面三栏布局与移动端紧凑布局；键盘空格可播放 / 暂停；保留 `prefers-reduced-motion`。
 
 ## 架构
@@ -132,8 +132,18 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 - `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
 - `dist/minihomemusic`：若本次打包包含当前宿主平台，则指向该平台的最新二进制的符号链接
 - `dist/SHA256SUMS`：本次生成的全部二进制与压缩包的校验值
+- 仓库根目录 `updates.json` 与 `dist/updates.json`：在线升级 JSON 索引，记录每个版本的更新内容（`notes`）、发布时间与各平台升级文件（`name` / `size` / `sha256`）；升级文件与 `dist/updates.json` 位于同一目录，索引中的资源可直接填写同级文件名
+
+打包完成后会自动执行发布流程：
+
+1. 调用 `opencode run --auto` 根据上次发布以来的提交和未提交改动归纳当前版本的更新内容；
+2. 将当前版本的更新内容、升级文件和校验值写入 `updates.json`（保留历史版本条目并追加/更新当前版本），同时复制到 `dist/updates.json`；
+3. 版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），写入仓库根目录 `VERSION`；
+4. 在 Git 仓库中自动 `git add -A` 并提交当前改动，提交信息使用本次更新内容，随后创建本地 annotated tag `v<版本>`（如 `v1.0.33`）。
 
 交叉编译统一使用 `CGO_ENABLED=0`，Go 产物为静态单文件；构建前端只需要执行一次。Windows 压缩包需要系统提供 `zip` 或 `python3`，Linux / macOS 压缩包使用系统自带的 `tar`。
+
+> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。
 
 每次成功打包后，版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），版本号保存在仓库根目录的 `VERSION` 文件中；`make build` 也会使用该版本号。
 
@@ -498,31 +508,58 @@ module.exports = {
 ### 在线更新与升级服务器
 
 - 在“系统设置 → 关于”可查看当前版本、检查更新（`GET /api/system/update/check`）、下载并应用更新（`POST /api/system/update/apply`）以及查看升级状态（`GET /api/system/update/status`）。
-- 更新源地址由 `upgrade_url` 配置（默认 `https://github.com/xxNull-lsk/minihomemusic/releases`），可在设置中修改，也可写入 `setting.json`。当地址为 `https://github.com/<owner>/<repo>/releases`（以及 `/releases/latest`、`/releases/tag/<tag>`）时，后端调用 GitHub API 获取最新或指定标签的 Release；其他地址按 JSON 版本清单接口解析。
-- 升级流程：按当前系统与 CPU 架构选择匹配的发布资源，下载后校验 SHA-256（优先使用发布资源自带的 digest / `SHA256SUMS` 清单），校验通过后替换当前可执行文件并自动重启服务。下载请求遵循 `proxy` 设置；服务重启会清空内存中的网页登录会话，用户可能需要重新登录。
+- 更新源地址由 `upgrade_url` 配置（默认 `https://github.com/xxNull-lsk/minihomemusic/releases`），可在设置中修改，也可写入 `setting.json`。当地址为 `https://github.com/<owner>/<repo>/releases`（以及 `/releases/latest`、`/releases/tag/<tag>`）时，后端调用 GitHub API 获取最新或指定标签的 Release；其他地址按 JSON 版本索引解析。
+- 支持 JSON 索引文件方式升级：索引记录多个版本 `versions`，每个版本包含 `version`、`notes`（该版本的更新内容）、`published_at`、`assets` 等字段；升级文件与 JSON 文件放在同级目录，`assets` 中可以只写文件名（`name`），后端会自动以 JSON 所在目录为基准解析下载地址。打包脚本会生成/维护这种索引并输出到仓库根目录 `updates.json` 与 `dist/updates.json`。
+- 升级流程：按当前系统与 CPU 架构选择匹配的发布资源，下载后校验 SHA-256（优先使用发布资源自带的 digest / `SHA256SUMS` 清单）。替换前先把当前程序备份为 `minihomemusic.bak`，校验当前 `setting.json` 为有效 JSON 并备份为 `setting.json.bak`，再写入升级回退标记、替换可执行文件并自动重启。下载请求遵循 `proxy` 设置；服务重启会清空内存中的网页登录会话，用户可能需要重新登录。
+- 启动与回退：新版本启动成功后会删除升级回退标记并保留备份；如果新版本在加载配置、初始化服务或监听端口/启动阶段失败，会自动恢复 `minihomemusic.bak` 和 `setting.json.bak` 后重启旧版本。替换文件前的重启失败也会在当前进程内恢复旧版本并重试启动。
+- 配置兼容：升级前若 `setting.json` 不是有效 JSON 会取消升级；配置读写会保留当前版本不认识的顶层字段，并在读取旧版本配置时自动补齐/迁移新字段（迁移前保留 `setting.json.bak`），确保旧版本升级到新版本以及回退时配置可用。
 - 权限要求：运行服务的用户必须对可执行文件所在目录有写权限，否则升级会失败并返回错误。
 
-自建版本清单接口应返回如下 JSON：
+自建 JSON 索引（如 `https://example.com/minihomemusic/updates.json`）推荐格式如下，升级文件与索引位于同一目录：
 
 ```json
 {
-  "version": "1.0.32",
-  "notes": "更新说明（可选）",
-  "published_at": "2026-12-23T00:00:00Z",
-  "page_url": "https://example.com/releases/v1.0.32",
-  "assets": [
+  "name": "MiniHomeMusic",
+  "latest_version": "1.0.33",
+  "updated_at": "2026-12-23T00:00:00Z",
+  "versions": [
     {
-      "name": "minihomemusic-v1.0.32-linux-amd64.tar.gz",
-      "url": "https://example.com/downloads/minihomemusic-v1.0.32-linux-amd64.tar.gz",
-      "size": 6263729,
-      "sha256": "optional sha256 hex"
+      "version": "1.0.33",
+      "tag_name": "v1.0.33",
+      "published_at": "2026-12-23T00:00:00Z",
+      "notes": "### 本次更新\n- 支持 JSON 索引升级\n- 自动生成升级索引",
+      "assets": [
+        {
+          "name": "minihomemusic-v1.0.33-linux-amd64.tar.gz",
+          "size": 6263729,
+          "sha256": "optional sha256 hex"
+        },
+        {
+          "name": "minihomemusic-v1.0.33-linux-amd64",
+          "size": 16580792,
+          "sha256": "optional sha256 hex"
+        }
+      ]
+    },
+    {
+      "version": "1.0.32",
+      "tag_name": "v1.0.32",
+      "published_at": "2026-12-22T00:00:00Z",
+      "notes": "上一版本的更新内容",
+      "assets": [
+        {
+          "name": "minihomemusic-v1.0.32-linux-amd64.tar.gz"
+        }
+      ]
     }
   ]
 }
 ```
 
+- 后端会从 `versions`（也兼容 `releases` 字段或顶层版本数组）中选择版本号最高的条目作为最新版本；每个版本的 `notes` 保留该版本的升级内容。
+- 升级文件与 JSON 同级时，资源可以只写 `name`（也支持 `file` / `path`）；如果写 `url`，相对路径同样以 JSON 文件所在目录为基准解析，也可以使用绝对 URL。
 - 资源 `name` 必须包含对应的平台标识（`linux-amd64`、`linux-arm64`、`linux-arm`、`darwin-amd64`、`darwin-arm64`、`windows-amd64`、`windows-arm64`），且为 `.tar.gz` / `.zip` 发布压缩包或原始可执行文件（Windows 为 `.exe`）。
-- 也接受 GitHub API 风格的 JSON（`tag_name`、`body`、`html_url`、`assets[].browser_download_url`、`digest` 等字段）。
+- 仍然兼容旧版单版本清单格式（顶层 `version` / `notes` / `assets`），也接受 GitHub API 风格的 JSON（`tag_name`、`body`、`html_url`、`assets[].browser_download_url`、`digest` 等字段）。
 
 ### 文件夹歌单管理
 

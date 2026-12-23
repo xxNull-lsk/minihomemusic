@@ -851,7 +851,8 @@ export function SettingsView({
               ? {
                   ...prev,
                   phase: 'restarting',
-                  message: '服务已恢复响应，但版本尚未切换；如长时间未变化可手动刷新页面。',
+                  message:
+                    '服务已恢复响应，但版本尚未切换（可能已自动回退到旧版本）；可刷新页面确认或查看日志。',
                 }
               : prev,
           )
@@ -902,6 +903,13 @@ export function SettingsView({
         message: status.message,
         error: status.error,
       })
+      if (status.state === 'idle') {
+        const message = '升级失败，服务仍运行原版本或已自动回退；请刷新页面确认当前版本并查看日志。'
+        setUpgrade({ phase: 'error', error: message })
+        upgradeActiveRef.current = false
+        onToast('error', message)
+        return
+      }
       if (status.state === 'error') {
         const message = status.error || status.message || '升级失败，请稍后重试'
         setUpgrade({ phase: 'error', error: message })
@@ -2874,8 +2882,8 @@ export function SettingsView({
             spellCheck={false}
           />
           <small>
-            默认使用 {DEFAULT_UPGRADE_URL}。支持 GitHub Releases 地址或自定义版本清单 JSON
-            地址；检查与下载更新会遵循“在线与网络”中的代理设置，保存后生效。
+            默认使用 {DEFAULT_UPGRADE_URL}。支持 GitHub Releases 地址或自定义 JSON 升级索引地址
+            （升级文件与 JSON 放在同一目录）；检查与下载更新会遵循“在线与网络”中的代理设置，保存后生效。
           </small>
         </label>
         <dl className="about-grid">

@@ -2,6 +2,7 @@ package updater
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -55,6 +56,7 @@ type Options struct {
 	Logger         *slog.Logger
 	ExePath        func() (string, error)
 	Restart        func(exePath string) error
+	ConfigPath     string
 	GOOS           string
 	GOARCH         string
 	RestartDelay   time.Duration
@@ -68,6 +70,7 @@ type Manager struct {
 	logger         *slog.Logger
 	exePath        func() (string, error)
 	restart        func(string) error
+	configPath     string
 	goos           string
 	goarch         string
 	restartDelay   time.Duration
@@ -115,6 +118,7 @@ func NewManager(opts Options) *Manager {
 		logger:         logger,
 		exePath:        exePath,
 		restart:        restart,
+		configPath:     strings.TrimSpace(opts.ConfigPath),
 		goos:           goos,
 		goarch:         goarch,
 		restartDelay:   delay,
@@ -232,20 +236,6 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		m.fail(err)
 		return
 	}
-	m.setStatus(func(status *Status) {
-		status.State = StateDownloading
-		status.LatestVersion = result.LatestVersion
-		status.UpdateAvailable = true
-		releaseCopy := result.Release
-		releaseCopy.Assets = append([]Asset(nil), result.Release.Assets...)
-		status.Release = &releaseCopy
-		status.Message = "正在下载新版本…"
-		status.Downloaded = 0
-		status.Total = 0
-		status.Percent = 0
-		status.Error = ""
-	})
-
 	rawExePath, err := m.exePath()
 	if err != nil {
 		m.fail(fmt.Errorf("无法定位当前程序文件: %w", err))
@@ -257,6 +247,31 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		return
 	}
 	exeDir := filepath.Dir(exePath)
+	backupPath := exePath + ".bak"
+
+	m.setStatus(func(status *Status) {
+		status.State = StateChecking
+		status.LatestVersion = result.LatestVersion
+		status.UpdateAvailable = true
+		releaseCopy := result.Release
+		releaseCopy.Assets = append([]Asset(nil), result.Release.Assets...)
+		status.Release = &releaseCopy
+		status.Message = "正在备份当前版本…"
+		status.Downloaded = 0
+		status.Total = 0
+		status.Percent = 0
+		status.Error = ""
+	})
+	if err := backupCurrentExecutable(exePath, backupPath); err != nil {
+		m.fail(fmt.Errorf("备份当前版本失败，已取消升级: %w", err))
+		return
+	}
+	m.logger.Info("已备份当前版本", "backup", backupPath, "version", m.currentVersion)
+
+	m.setStatus(func(status *Status) {
+		status.State = StateDownloading
+		status.Message = "正在下载新版本…"
+	})
 
 	tempDir, err := os.MkdirTemp("", "minihomemusic-update-*")
 	if err != nil {
@@ -305,7 +320,29 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		return
 	}
 	copyPermissionsForReplacement(exePath, exeTempPath)
+	if err := m.backupConfigBeforeUpgrade(); err != nil {
+		m.fail(err)
+		return
+	}
+	configPath := strings.TrimSpace(m.configPath)
+	configBackupPath := ""
+	if configPath != "" {
+		configBackupPath = configPath + ".bak"
+	}
+	if err := WritePendingUpgrade(PendingUpgrade{
+		ExePath:          exePath,
+		BackupPath:       backupPath,
+		ConfigPath:       configPath,
+		ConfigBackupPath: configBackupPath,
+		FromVersion:      m.currentVersion,
+		ToVersion:        result.LatestVersion,
+	}); err != nil {
+		m.fail(fmt.Errorf("写入升级回退信息失败，已取消升级: %w", err))
+		return
+	}
 	if err := replaceExecutable(exePath, exeTempPath); err != nil {
+		_ = ConfirmPendingUpgrade(exePath)
+		_ = restoreExecutableFromBackup(exePath, backupPath)
 		m.fail(err)
 		return
 	}
@@ -327,17 +364,30 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			m.fail(errors.New("升级超时，已取消重启"))
+			_ = ConfirmPendingUpgrade(exePath)
+			_ = restoreExecutableFromBackup(exePath, backupPath)
+			m.fail(errors.New("升级超时，已恢复旧版本，请手动重启服务"))
 			return
 		case <-timer.C:
 		}
 	}
 	if err := m.restart(exePath); err != nil {
+		_ = ConfirmPendingUpgrade(exePath)
+		rollbackErr := restoreExecutableFromBackup(exePath, backupPath)
+		if rollbackErr != nil {
+			m.fail(fmt.Errorf("新版本已安装，但自动重启失败：%v；恢复旧版本失败：%v，请手动处理备份 %s", err, rollbackErr, backupPath))
+			return
+		}
+		message := fmt.Sprintf("升级失败，自动重启新版本失败：%v；已恢复旧版本并准备重启", err)
+		m.logger.Warn("新版本重启失败，已回退旧版本", "err", err, "backup", backupPath)
+		if restartErr := m.restart(exePath); restartErr != nil {
+			message += fmt.Sprintf("，但重启旧版本失败：%v，请手动重启服务", restartErr)
+		}
 		m.mu.Lock()
 		m.busy = false
 		m.status.State = StateError
-		m.status.Error = fmt.Sprintf("新版本已安装，但自动重启失败：%v，请手动重启服务", err)
-		m.status.Message = m.status.Error
+		m.status.Error = message
+		m.status.Message = message
 		m.status.UpdatedAt = nowText()
 		m.mu.Unlock()
 		return
@@ -348,6 +398,53 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 	m.status.Message = "升级完成"
 	m.status.UpdatedAt = nowText()
 	m.mu.Unlock()
+}
+
+// backupConfigBeforeUpgrade validates the current setting.json and keeps a
+// copy as setting.json.bak so an incompatible configuration can be recovered
+// even if the upgraded binary cannot start. Older or newer configuration
+// fields are preserved by the config loader on the next start.
+func (m *Manager) backupConfigBeforeUpgrade() error {
+	path := strings.TrimSpace(m.configPath)
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("读取配置文件失败，已取消升级: %w", err)
+	}
+	if !json.Valid(data) {
+		return fmt.Errorf("配置文件不是有效的 JSON，已取消升级，请先修复 %s", path)
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".setting-backup-*.tmp")
+	if err != nil {
+		return fmt.Errorf("备份配置文件失败，已取消升级: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return fmt.Errorf("备份配置文件失败，已取消升级: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("备份配置文件失败，已取消升级: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("备份配置文件失败，已取消升级: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("备份配置文件失败，已取消升级: %w", err)
+	}
+	if err := os.Rename(tmpName, path+".bak"); err != nil {
+		return fmt.Errorf("保存配置备份失败，已取消升级: %w", err)
+	}
+	return nil
 }
 
 func (m *Manager) reportProgress(downloaded, total int64) {

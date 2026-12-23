@@ -115,6 +115,7 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		Client:         updater.NewClient(updateHTTP, "MiniHomeMusic/"+version),
 		CurrentVersion: version,
 		Logger:         logger,
+		ConfigPath:     cfg.Path(),
 	})
 
 	xi := xiaomi.New(filepath.Join(cfg.Dir(), ".mi.token"))

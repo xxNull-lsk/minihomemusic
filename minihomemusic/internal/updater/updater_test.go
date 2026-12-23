@@ -149,6 +149,124 @@ func TestParseReleaseManifestSimpleAndGitHub(t *testing.T) {
 	}
 }
 
+func TestParseReleaseIndexWithMultipleVersionsAndRelativeAssets(t *testing.T) {
+	base, _ := url.Parse("https://updates.example.com/minihomemusic/updates.json")
+	index := []byte(`{
+		"name": "MiniHomeMusic",
+		"latest_version": "1.2.0",
+		"versions": [
+			{
+				"version": "1.2.0",
+				"tag_name": "v1.2.0",
+				"published_at": "2026-12-23T10:00:00Z",
+				"notes": "### 本次更新\n- 新增 JSON 索引升级",
+				"assets": [
+					{"name": "minihomemusic-v1.2.0-linux-amd64.tar.gz", "size": 123, "sha256": "` + strings.Repeat("a", 64) + `"}
+				]
+			},
+			{
+				"version": "1.1.0",
+				"tag_name": "v1.1.0",
+				"notes": "旧版本更新说明",
+				"files": [
+					{"file": "minihomemusic-v1.1.0-linux-amd64.tar.gz"}
+				]
+			}
+		]
+	}`)
+	release, err := parseReleaseManifest(index, base)
+	if err != nil {
+		t.Fatalf("parse index: %v", err)
+	}
+	if release.Version != "1.2.0" || release.TagName != "v1.2.0" {
+		t.Fatalf("selected version = %+v", release)
+	}
+	if !strings.Contains(release.Notes, "新增 JSON 索引升级") {
+		t.Fatalf("selected notes = %q", release.Notes)
+	}
+	if len(release.Assets) != 1 {
+		t.Fatalf("assets = %+v", release.Assets)
+	}
+	if release.Assets[0].URL != "https://updates.example.com/minihomemusic/minihomemusic-v1.2.0-linux-amd64.tar.gz" {
+		t.Fatalf("same-directory asset URL = %q", release.Assets[0].URL)
+	}
+	if release.Assets[0].SHA256 != strings.Repeat("a", 64) || release.Assets[0].Size != 123 {
+		t.Fatalf("asset metadata = %+v", release.Assets[0])
+	}
+
+	// A top-level array of version entries is also accepted.
+	arrayIndex := []byte(`[
+		{"version":"1.0.10","notes":"older","assets":[{"name":"minihomemusic-v1.0.10-linux-amd64.tar.gz"}]},
+		{"version":"1.0.9","notes":"oldest","assets":[{"name":"minihomemusic-v1.0.9-linux-amd64.tar.gz"}]}
+	]`)
+	release, err = parseReleaseManifest(arrayIndex, base)
+	if err != nil {
+		t.Fatalf("parse array index: %v", err)
+	}
+	if release.Version != "1.0.10" || release.Notes != "older" {
+		t.Fatalf("array selected release = %+v", release)
+	}
+	if len(release.Assets) != 1 || release.Assets[0].URL != "https://updates.example.com/minihomemusic/minihomemusic-v1.0.10-linux-amd64.tar.gz" {
+		t.Fatalf("array asset = %+v", release.Assets)
+	}
+
+	if _, err := parseReleaseManifest([]byte(`{"versions":[]}`), base); err == nil {
+		t.Fatal("expected empty index error")
+	}
+	// An explicit top-level latest_version wins over a higher prerelease entry.
+	preferredIndex := []byte(`{
+		"latest_version": "1.2.0",
+		"versions": [
+			{"version":"1.3.0-rc1","notes":"rc","assets":[{"name":"minihomemusic-v1.3.0-rc1-linux-amd64.tar.gz"}]},
+			{"version":"1.2.0","notes":"stable","assets":[{"name":"minihomemusic-v1.2.0-linux-amd64.tar.gz"}]}
+		]
+	}`)
+	release, err = parseReleaseManifest(preferredIndex, base)
+	if err != nil {
+		t.Fatalf("parse preferred index: %v", err)
+	}
+	if release.Version != "1.2.0" || release.Notes != "stable" {
+		t.Fatalf("preferred selected release = %+v", release)
+	}
+}
+
+func TestFetchReleaseIndexFromHTTPServer(t *testing.T) {
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/updates/updates.json" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"latest_version": "2.0.0",
+			"versions": []map[string]any{{
+				"version": "2.0.0",
+				"notes":   "index notes",
+				"assets": []map[string]any{{
+					"name": "minihomemusic-v2.0.0-linux-amd64.tar.gz",
+				}},
+			}},
+		})
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+	client := NewClient(srv.Client(), "MiniHomeMusic/test")
+	result, err := client.Check(context.Background(), srvURL+"/updates/updates.json", "1.0.0")
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !result.UpdateAvailable || result.LatestVersion != "2.0.0" || result.Release.Notes != "index notes" {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(result.Release.Assets) != 1 {
+		t.Fatalf("assets = %+v", result.Release.Assets)
+	}
+	wantURL := srvURL + "/updates/minihomemusic-v2.0.0-linux-amd64.tar.gz"
+	if result.Release.Assets[0].URL != wantURL {
+		t.Fatalf("asset URL = %q, want %q", result.Release.Assets[0].URL, wantURL)
+	}
+}
+
 func TestFetchReleaseFromServer(t *testing.T) {
 	var gotPath, gotUA string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +503,14 @@ func TestManagerApplyReplacesExecutableAndRestarts(t *testing.T) {
 	if err := os.WriteFile(exePath, oldPayload, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	configPath := filepath.Join(dir, "conf", "setting.json")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configData := []byte("{\n  \"port\": 8090\n}\n")
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var restartedMu sync.Mutex
 	var restartedPath string
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -399,6 +525,7 @@ func TestManagerApplyReplacesExecutableAndRestarts(t *testing.T) {
 			restartedMu.Unlock()
 			return nil
 		},
+		ConfigPath:   configPath,
 		GOOS:         "linux",
 		GOARCH:       "amd64",
 		RestartDelay: -1,
@@ -441,6 +568,27 @@ func TestManagerApplyReplacesExecutableAndRestarts(t *testing.T) {
 	}
 	if info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("installed executable lost exec bits: %o", info.Mode().Perm())
+	}
+	backup, err := os.ReadFile(exePath + ".bak")
+	if err != nil {
+		t.Fatalf("read executable backup: %v", err)
+	}
+	if !bytes.Equal(backup, oldPayload) {
+		t.Fatalf("executable backup mismatch: %q", backup)
+	}
+	configBackup, err := os.ReadFile(configPath + ".bak")
+	if err != nil {
+		t.Fatalf("read config backup: %v", err)
+	}
+	if !bytes.Equal(configBackup, configData) {
+		t.Fatalf("config backup mismatch: %q", configBackup)
+	}
+	record, err := ReadPendingUpgrade(exePath)
+	if err != nil {
+		t.Fatalf("read pending upgrade marker: %v", err)
+	}
+	if record.FromVersion != "1.0.0" || record.ToVersion != "1.2.0" || record.BackupPath != exePath+".bak" {
+		t.Fatalf("pending upgrade marker = %+v", record)
 	}
 }
 
