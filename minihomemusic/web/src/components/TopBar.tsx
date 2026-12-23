@@ -15,6 +15,7 @@ interface TopBarProps {
   devices: DevicesPayload
   realtimeConnected: boolean
   accountBound: boolean
+  lan: boolean
   onTargetChange: (target: OutputTarget, deviceDid?: string) => void
   onOpenSettings: () => void
 }
@@ -41,6 +42,7 @@ export function TopBar({
   devices,
   realtimeConnected,
   accountBound,
+  lan,
   onTargetChange,
   onOpenSettings,
 }: TopBarProps) {
@@ -48,6 +50,7 @@ export function TopBar({
   const menuRef = useRef<HTMLDivElement>(null)
   const meta = viewMeta[view]
   const currentDevice = activeDevice(player, devices)
+  const effectiveTarget: OutputTarget = lan && player.target === 'speaker' ? 'speaker' : 'browser'
 
   useEffect(() => {
     if (!open) return
@@ -73,7 +76,7 @@ export function TopBar({
   }
 
   const summary =
-    player.target === 'speaker'
+    effectiveTarget === 'speaker'
       ? currentDevice?.name || '小爱音箱'
       : '本机播放'
 
@@ -93,13 +96,13 @@ export function TopBar({
         <div className="output-menu" ref={menuRef}>
           <button
             type="button"
-            className={cx('output-trigger', player.target === 'speaker' && 'is-speaker')}
+            className={cx('output-trigger', effectiveTarget === 'speaker' && 'is-speaker')}
             onClick={() => setOpen((value) => !value)}
             aria-haspopup="menu"
             aria-expanded={open}
           >
             <span className="output-icon">
-              {player.target === 'speaker' ? <IconSpeaker size={18} /> : <IconHeadphones size={18} />}
+              {effectiveTarget === 'speaker' ? <IconSpeaker size={18} /> : <IconHeadphones size={18} />}
             </span>
             <span className="output-copy">
               <span className="output-label">输出</span>
@@ -112,8 +115,8 @@ export function TopBar({
               <button
                 type="button"
                 role="menuitemradio"
-                aria-checked={player.target === 'browser'}
-                className={cx('output-option', player.target === 'browser' && 'is-active')}
+                aria-checked={effectiveTarget === 'browser'}
+                className={cx('output-option', effectiveTarget === 'browser' && 'is-active')}
                 onClick={() => select('browser')}
               >
                 <span className="option-icon">
@@ -123,50 +126,59 @@ export function TopBar({
                   <strong>本机浏览器</strong>
                   <small>使用当前设备扬声器播放</small>
                 </span>
-                {player.target === 'browser' ? <IconCheck size={17} /> : null}
+                {effectiveTarget === 'browser' ? <IconCheck size={17} /> : null}
               </button>
-              <div className="output-divider">小爱音箱</div>
-              {devices.devices.length === 0 ? (
-                <div className="output-empty">
-                  <p>还没有发现小爱音箱</p>
-                  {devices.error ? <p className="output-error">{devices.error}</p> : null}
-                  <button
-                    type="button"
-                    className="text-link"
-                    onClick={() => {
-                      setOpen(false)
-                      onOpenSettings()
-                    }}
-                  >
-                    <IconSettings size={15} />
-                    {accountBound ? '查看账号与设备设置' : '去绑定小米账号'}
-                  </button>
-                </div>
+              {lan ? (
+                <>
+                  <div className="output-divider">小爱音箱</div>
+                  {devices.devices.length === 0 ? (
+                    <div className="output-empty">
+                      <p>还没有发现小爱音箱</p>
+                      {devices.error ? <p className="output-error">{devices.error}</p> : null}
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() => {
+                          setOpen(false)
+                          onOpenSettings()
+                        }}
+                      >
+                        <IconSettings size={15} />
+                        {accountBound ? '查看账号与设备设置' : '去绑定小米账号'}
+                      </button>
+                    </div>
+                  ) : (
+                    devices.devices.map((device) => {
+                      const checked =
+                        player.target === 'speaker' &&
+                        (player.device_did === device.did ||
+                          (!player.device_did && currentDevice?.did === device.did))
+                      return (
+                        <button
+                          key={device.did}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={checked}
+                          className={cx('output-option', checked && 'is-active')}
+                          onClick={() => select('speaker', device.did)}
+                        >
+                          <span className="option-icon">
+                            <IconSpeaker size={18} />
+                          </span>
+                          <span className="option-text">
+                            <strong>{device.name}</strong>
+                            <small>{device.hardware || device.did}</small>
+                          </span>
+                          {checked ? <IconCheck size={17} /> : null}
+                        </button>
+                      )
+                    })
+                  )}
+                </>
               ) : (
-                devices.devices.map((device) => {
-                  const checked =
-                    player.target === 'speaker' &&
-                    (player.device_did === device.did || (!player.device_did && currentDevice?.did === device.did))
-                  return (
-                    <button
-                      key={device.did}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={checked}
-                      className={cx('output-option', checked && 'is-active')}
-                      onClick={() => select('speaker', device.did)}
-                    >
-                      <span className="option-icon">
-                        <IconSpeaker size={18} />
-                      </span>
-                      <span className="option-text">
-                        <strong>{device.name}</strong>
-                        <small>{device.hardware || device.did}</small>
-                      </span>
-                      {checked ? <IconCheck size={17} /> : null}
-                    </button>
-                  )
-                })
+                <div className="output-empty">
+                  <p>公网访问仅支持本机播放</p>
+                </div>
               )}
             </div>
           ) : null}

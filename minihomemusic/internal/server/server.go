@@ -17,12 +17,15 @@ import (
 	"sync"
 	"time"
 
+	"minihomemusic/internal/auth"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/library"
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/online"
 	"minihomemusic/internal/player"
 	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/updater"
+	"minihomemusic/internal/voiceplugins"
 	"minihomemusic/internal/xiaomi"
 	"minihomemusic/web"
 )
@@ -49,9 +52,15 @@ type Server struct {
 	lib    *library.Library
 	online onlineService
 
-	xiaomi  *xiaomi.Client
-	player  *player.Player
-	plugins *plugins.Manager
+	xiaomi       *xiaomi.Client
+	player       *player.Player
+	plugins      *plugins.Manager
+	voicePlugins *voiceplugins.Manager
+	updateMgr    *updater.Manager
+
+	sessions     *auth.Manager
+	loginLimiter *auth.Limiter
+	streamSecret []byte
 
 	deviceMu            sync.Mutex
 	deviceErrMu         sync.RWMutex
@@ -94,6 +103,20 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
+	voicePluginMgr, err := voiceplugins.New(filepath.Join(cfg.Dir(), "voice_plugins"), c.Proxy, logger)
+	if err != nil {
+		return nil, err
+	}
+	updateHTTP, err := updater.NewHTTPClient(c.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	updateMgr := updater.NewManager(updater.Options{
+		Client:         updater.NewClient(updateHTTP, "MiniHomeMusic/"+version),
+		CurrentVersion: version,
+		Logger:         logger,
+		ConfigPath:     cfg.Path(),
+	})
 
 	xi := xiaomi.New(filepath.Join(cfg.Dir(), ".mi.token"))
 	xi.SetLogger(logger)
@@ -107,22 +130,33 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		p.SetBaseURL(c.Hostname)
 	}
 	broker := NewBroker()
+	streamSecret, err := newStreamSecret()
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
-		cfg:      cfg,
-		version:  version,
-		logger:   logger,
-		started:  time.Now(),
-		broker:   broker,
-		lib:      lib,
-		online:   onlineSvc,
-		xiaomi:   xi,
-		player:   p,
-		plugins:  pluginMgr,
-		staticFS: web.DistFS(),
+		cfg:          cfg,
+		version:      version,
+		logger:       logger,
+		started:      time.Now(),
+		broker:       broker,
+		lib:          lib,
+		online:       onlineSvc,
+		xiaomi:       xi,
+		player:       p,
+		plugins:      pluginMgr,
+		voicePlugins: voicePluginMgr,
+		updateMgr:    updateMgr,
+		staticFS:     web.DistFS(),
+
+		sessions:     auth.NewManager(),
+		loginLimiter: auth.NewLimiter(),
+		streamSecret: streamSecret,
 	}
 	lib.SetOnChange(s.publishLibrary)
 	p.SetOnUpdate(func(state player.State) { s.broker.Publish("player", state) })
+	p.SetStreamURLDecorator(s.decorateSpeakerStreamURL)
 	s.fileServer = http.FileServer(http.FS(s.staticFS))
 	s.handler = s.wrap(s.routes())
 	return s, nil
@@ -212,11 +246,24 @@ const (
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 
+	// Auth & web account security
+	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("POST /api/auth/setup", s.handleAuthSetup)
+	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("POST /api/auth/logout-all", s.handleAuthLogoutAll)
+	mux.HandleFunc("GET /api/auth/sessions", s.handleAuthSessions)
+	mux.HandleFunc("POST /api/auth/sessions/revoke", s.handleAuthSessionRevoke)
+	mux.HandleFunc("PUT /api/auth/account", s.handleAuthAccountUpdate)
+
 	// Meta & realtime
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("GET /api/system/info", s.handleSystemInfo)
 	mux.HandleFunc("GET /api/system/dirs", s.handleSystemDirs)
+	mux.HandleFunc("GET /api/system/update/check", s.handleUpdateCheck)
+	mux.HandleFunc("POST /api/system/update/apply", s.handleUpdateApply)
+	mux.HandleFunc("GET /api/system/update/status", s.handleUpdateStatus)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 
@@ -232,6 +279,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/xiaomi/qr/start", s.handleQRStart)
 	mux.HandleFunc("GET /api/xiaomi/qr/status", s.handleQRStatus)
 	mux.HandleFunc("POST /api/voice/command", s.handleVoiceCommand)
+
+	// Native voice plugins
+	mux.HandleFunc("GET /api/voice/plugins", s.handleVoicePluginsList)
+	mux.HandleFunc("POST /api/voice/plugins/save", s.handleVoicePluginSave)
+	mux.HandleFunc("POST /api/voice/plugins/upload", s.handleVoicePluginUpload)
+	mux.HandleFunc("POST /api/voice/plugins/toggle", s.handleVoicePluginToggle)
+	mux.HandleFunc("POST /api/voice/plugins/remove", s.handleVoicePluginRemove)
+	mux.HandleFunc("POST /api/voice/plugins/test", s.handleVoicePluginTest)
 	mux.HandleFunc("POST /api/recommend/refresh", s.handleRecommendRefresh)
 	mux.HandleFunc("POST /api/ai/test", s.handleAITest)
 
@@ -345,8 +400,26 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		}()
 		sw.Header().Set("X-Content-Type-Options", "nosniff")
 		sw.Header().Set("Referrer-Policy", "same-origin")
+		cfg := s.cfg.Get()
+		applySecurityHeaders(sw.Header(), isHTTPSRequest(r, cfg))
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			sw.Header().Set("Cache-Control", "no-store")
+			if !s.isPublicRequest(r) {
+				sess, token, ok := s.sessionForRequest(r)
+				if !ok {
+					writeAuthError(sw, http.StatusUnauthorized, "unauthorized", "请先登录")
+					return
+				}
+				r = r.WithContext(context.WithValue(r.Context(), authContextKey{}, authContext{session: sess, token: token}))
+				if isUnsafeMethod(r.Method) && !validCSRF(r, sess) {
+					writeAuthError(sw, http.StatusForbidden, "csrf_failed", "安全校验失败，请刷新页面后重试")
+					return
+				}
+				if !s.allowDeviceAccess(r) {
+					writeAuthError(sw, http.StatusForbidden, "lan_only", "该功能仅支持局域网访问")
+					return
+				}
+			}
 		}
 		next.ServeHTTP(sw, r)
 	})

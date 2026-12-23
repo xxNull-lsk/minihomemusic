@@ -21,19 +21,39 @@ import (
 	"testing"
 	"time"
 
+	"minihomemusic/internal/auth"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/player"
 )
 
+var (
+	testWebHashOnce sync.Once
+	testWebHash     string
+	testWebHashErr  error
+)
+
+func testWebPasswordHash(t *testing.T) string {
+	t.Helper()
+	testWebHashOnce.Do(func() {
+		testWebHash, testWebHashErr = auth.HashPassword("test-password-123")
+	})
+	if testWebHashErr != nil {
+		t.Fatalf("hash test password: %v", testWebHashErr)
+	}
+	return testWebHash
+}
+
 type testEnv struct {
-	t        *testing.T
-	dir      string
-	cfgPath  string
-	musicDir string
-	store    *config.Store
-	srv      *Server
-	ts       *httptest.Server
+	t            *testing.T
+	dir          string
+	cfgPath      string
+	musicDir     string
+	store        *config.Store
+	srv          *Server
+	ts           *httptest.Server
+	sessionToken string
+	csrfToken    string
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -48,6 +68,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	musicDir := filepath.Join(dir, "music")
 	if _, err := store.Update(func(c *config.Config) error {
 		c.MusicPath = musicDir
+		c.WebUsername = "admin"
+		c.WebPasswordHash = testWebPasswordHash(t)
 		return nil
 	}); err != nil {
 		t.Fatalf("update config: %v", err)
@@ -59,14 +81,20 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	token, sess, err := srv.sessions.Create("admin", "127.0.0.1", "test-agent")
+	if err != nil {
+		t.Fatalf("create test session: %v", err)
+	}
 	return &testEnv{
-		t:        t,
-		dir:      dir,
-		cfgPath:  store.Path(),
-		musicDir: musicDir,
-		store:    store,
-		srv:      srv,
-		ts:       ts,
+		t:            t,
+		dir:          dir,
+		cfgPath:      store.Path(),
+		musicDir:     musicDir,
+		store:        store,
+		srv:          srv,
+		ts:           ts,
+		sessionToken: token,
+		csrfToken:    sess.CSRF,
 	}
 }
 
@@ -125,12 +153,36 @@ func (e *testEnv) scanFixtures() (alpha model.Track, beta model.Track) {
 }
 
 type apiResponse struct {
-	Status int
-	Header http.Header
-	Body   []byte
+	Status  int
+	Header  http.Header
+	Body    []byte
+	Cookies []*http.Cookie
+}
+
+type requestOptions struct {
+	headers map[string]string
+	noAuth  bool
+	noCSRF  bool
+	cookie  *http.Cookie
+	xff     string
 }
 
 func (e *testEnv) request(method, path string, body any) apiResponse {
+	e.t.Helper()
+	return e.doRequest(method, path, body, requestOptions{})
+}
+
+func (e *testEnv) authorizeRequest(req *http.Request) {
+	e.t.Helper()
+	if e.sessionToken != "" {
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: e.sessionToken})
+	}
+	if isUnsafeMethod(req.Method) && e.csrfToken != "" {
+		req.Header.Set(csrfHeaderName, e.csrfToken)
+	}
+}
+
+func (e *testEnv) doRequest(method, path string, body any, opts requestOptions) apiResponse {
 	e.t.Helper()
 	var reader io.Reader
 	if body != nil {
@@ -152,6 +204,22 @@ func (e *testEnv) request(method, path string, body any) apiResponse {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	for key, value := range opts.headers {
+		req.Header.Set(key, value)
+	}
+	if opts.xff != "" {
+		req.Header.Set("X-Forwarded-For", opts.xff)
+	}
+	if !opts.noAuth {
+		if opts.cookie != nil {
+			req.AddCookie(opts.cookie)
+		} else if e.sessionToken != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: e.sessionToken})
+		}
+	}
+	if !opts.noCSRF && isUnsafeMethod(method) && e.csrfToken != "" {
+		req.Header.Set(csrfHeaderName, e.csrfToken)
+	}
 	resp, err := e.ts.Client().Do(req)
 	if err != nil {
 		e.t.Fatalf("%s %s: %v", method, path, err)
@@ -161,13 +229,39 @@ func (e *testEnv) request(method, path string, body any) apiResponse {
 	if err != nil {
 		e.t.Fatalf("read response: %v", err)
 	}
-	return apiResponse{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: data}
+	return apiResponse{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: data, Cookies: resp.Cookies()}
 }
 
 func (e *testEnv) expectStatus(resp apiResponse, want int) {
 	e.t.Helper()
 	if resp.Status != want {
 		e.t.Fatalf("status = %d, want %d; body=%s", resp.Status, want, resp.Body)
+	}
+}
+
+func assertSpeakerStreamURL(t *testing.T, srv *Server, got, base, streamPath string) {
+	t.Helper()
+	want := base + streamPath
+	gotURL, err := url.Parse(got)
+	if err != nil {
+		t.Fatalf("parse speaker URL %q: %v", got, err)
+	}
+	wantURL, err := url.Parse(want)
+	if err != nil {
+		t.Fatalf("parse expected URL %q: %v", want, err)
+	}
+	values := gotURL.Query()
+	if values.Get("st") == "" {
+		t.Fatalf("speaker URL %q has no signed token", got)
+	}
+	values.Del("st")
+	if gotURL.Scheme != wantURL.Scheme || gotURL.Host != wantURL.Host ||
+		gotURL.Path != wantURL.Path || values.Encode() != wantURL.Query().Encode() {
+		t.Fatalf("speaker URL = %q, want base+path %q with signed token", got, want)
+	}
+	req := httptest.NewRequest(http.MethodGet, got, nil)
+	if !srv.validStreamToken(req) {
+		t.Fatalf("speaker URL token is not valid: %q", got)
 	}
 }
 
@@ -433,6 +527,7 @@ func TestLibraryTracksStreamLyricsCoverAndRefresh(t *testing.T) {
 		t.Fatalf("stream length = %d, want %d", len(full.Body), alphaFileSize)
 	}
 	req, _ := http.NewRequest(http.MethodGet, env.ts.URL+streamPath, nil)
+	env.authorizeRequest(req)
 	req.Header.Set("Range", "bytes=0-3")
 	resp, err := env.ts.Client().Do(req)
 	if err != nil {
@@ -453,6 +548,7 @@ func TestLibraryTracksStreamLyricsCoverAndRefresh(t *testing.T) {
 		t.Fatalf("range content type = %q", resp.Header.Get("Content-Type"))
 	}
 	headReq, _ := http.NewRequest(http.MethodHead, env.ts.URL+streamPath, nil)
+	env.authorizeRequest(headReq)
 	headResp, err := env.ts.Client().Do(headReq)
 	if err != nil {
 		t.Fatal(err)
@@ -1174,6 +1270,7 @@ func TestPlayerSpeakerEndpoints(t *testing.T) {
 	speaker := &serverFakeSpeaker{}
 	env.srv.player = player.New(speaker)
 	env.srv.player.SetOnUpdate(func(state player.State) { env.srv.broker.Publish("player", state) })
+	env.srv.player.SetStreamURLDecorator(env.srv.decorateSpeakerStreamURL)
 	t.Cleanup(func() { env.srv.player.ClearQueue(context.Background()) })
 
 	// Play to speaker; DID falls back to the configured selected device and
@@ -1190,9 +1287,10 @@ func TestPlayerSpeakerEndpoints(t *testing.T) {
 		t.Fatalf("speaker play state = %+v", state)
 	}
 	playCall, ok := speaker.last("PlayURL")
-	if !ok || playCall.DID != "did-1" || playCall.URL != "http://speaker.local:8090"+alpha.StreamURL {
-		t.Fatalf("PlayURL call = %+v, %v (want %q)", playCall, ok, "http://speaker.local:8090"+alpha.StreamURL)
+	if !ok || playCall.DID != "did-1" {
+		t.Fatalf("PlayURL call = %+v, %v", playCall, ok)
 	}
+	assertSpeakerStreamURL(t, env.srv, playCall.URL, "http://speaker.local:8090", alpha.StreamURL)
 
 	// Pause/resume delegate to the speaker.
 	if s := decodeBody[player.State](t, env.request(http.MethodPost, "/api/player/pause", nil)); s.Playing {
@@ -1223,8 +1321,10 @@ func TestPlayerSpeakerEndpoints(t *testing.T) {
 	if nextState.Index != 1 || nextState.Track == nil || nextState.Track.ID != beta.ID {
 		t.Fatalf("speaker next state = %+v", nextState)
 	}
-	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-1" || call.URL != "http://speaker.local:8090"+beta.StreamURL {
+	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-1" {
 		t.Fatalf("next PlayURL = %+v, %v", call, ok)
+	} else {
+		assertSpeakerStreamURL(t, env.srv, call.URL, "http://speaker.local:8090", beta.StreamURL)
 	}
 
 	// Target switch to another DID stops the old speaker and pushes to the new.
@@ -1248,8 +1348,10 @@ func TestPlayerSpeakerEndpoints(t *testing.T) {
 	if !foundStop {
 		t.Fatalf("expected Stop:did-1 in ops=%v", ops)
 	}
-	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-2" || call.URL != "http://speaker.local:8090"+beta.StreamURL {
+	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-2" {
 		t.Fatalf("target PlayURL = %+v, %v", call, ok)
+	} else {
+		assertSpeakerStreamURL(t, env.srv, call.URL, "http://speaker.local:8090", beta.StreamURL)
 	}
 
 	// Switching back to browser stops the active speaker.
@@ -1288,6 +1390,7 @@ func TestEventsEndpointInitialEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env.authorizeRequest(req)
 	resp, err := env.ts.Client().Do(req)
 	if err != nil {
 		t.Fatalf("GET events: %v", err)

@@ -16,6 +16,7 @@ import (
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/player"
 	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/voiceplugins"
 )
 
 const voiceUsageHint = `支持：“播放本地歌曲 卡农”“播放歌曲 卡农”“播放音乐 卡农”“播放 卡农”“播放周杰伦的歌”“播放本地歌单 纯音乐”“播放歌单 纯音乐”“下一首”“上一首”“暂停”“继续”“停止/停/关闭”“刷新智能推荐歌单”“随机播放”“单曲循环”“全部循环”“顺序播放”“加入收藏”“取消收藏”`
@@ -96,21 +97,7 @@ var voicePlaylistPrefixes = []string{"播放本地歌单", "播放本地列表",
 var voiceSongPrefixes = []string{"播放本地歌曲", "播放本地音乐", "播放歌曲", "播放音乐"}
 
 func normalizeVoiceQuery(query string) string {
-	q := strings.TrimSpace(query)
-	q = strings.Trim(q, "。！？!?，,.;；:：\"“”‘’ ")
-	for _, wake := range []string{"小爱同学", "小爱音箱"} {
-		if strings.HasPrefix(q, wake) {
-			q = strings.TrimSpace(strings.TrimPrefix(q, wake))
-			q = strings.TrimLeft(q, "，,。. ")
-		}
-	}
-	for _, polite := range []string{"请帮我", "帮我", "请", "麻烦"} {
-		if strings.HasPrefix(q, polite) {
-			q = strings.TrimSpace(strings.TrimPrefix(q, polite))
-			break
-		}
-	}
-	return strings.TrimSpace(q)
+	return voiceplugins.NormalizeQuery(query)
 }
 
 func cleanVoiceArg(arg string) string {
@@ -738,6 +725,11 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 		if theme, ok := matchThemeVoiceCommand(cfg, query); ok {
 			intent = "refresh_recommend"
 			arg = theme.ID
+		}
+	}
+	if intent == "" {
+		if result, pluginErr, matched := s.runVoicePluginQuery(ctx, device, query); matched {
+			return "voice_plugin", result, pluginErr
 		}
 	}
 	if intent == "" {

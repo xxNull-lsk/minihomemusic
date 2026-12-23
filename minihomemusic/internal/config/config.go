@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ const (
 	DefaultPort          = 8090
 	DefaultBind          = "0.0.0.0"
 	DefaultPluginListURL = "https://raw.gitcode.com/maotoumao/MusicFreePlugins/raw/master/plugins.json"
+	DefaultUpgradeURL    = "https://github.com/xxNull-lsk/minihomemusic/releases"
 )
 
 // CSVList accepts either a JSON array of strings or a comma separated string.
@@ -67,6 +69,23 @@ func splitList(raw string) []string {
 	return out
 }
 
+func cleanList(entries CSVList) CSVList {
+	cleaned := make(CSVList, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		value := strings.TrimSpace(entry)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		cleaned = append(cleaned, value)
+	}
+	return cleaned
+}
+
 // AIRecommendTheme describes one user-managed smart recommendation theme.
 type AIRecommendTheme struct {
 	ID                   string `json:"id"`
@@ -81,6 +100,8 @@ type AIRecommendTheme struct {
 	VoiceCommand         string `json:"voice_command"`
 	Count                int    `json:"count"`
 	ScheduleEnabled      bool   `json:"schedule_enabled"`
+	CreatedAt            string `json:"created_at,omitempty"`
+	LastRefreshedAt      string `json:"last_refreshed_at,omitempty"`
 
 	scheduleEnabledSet bool
 }
@@ -134,6 +155,7 @@ type Config struct {
 	ExcludeDirs         CSVList            `json:"exclude_dirs"`
 	OnlineSource        string             `json:"online_source"`
 	PluginListURL       string             `json:"plugin_list_url"`
+	UpgradeURL          string             `json:"upgrade_url"`
 	VoiceEnabled        bool               `json:"voice_enabled"`
 	FadeEnabled         bool               `json:"fade_enabled"`
 	PlaylistStartMode   string             `json:"playlist_start_mode"`
@@ -148,15 +170,22 @@ type Config struct {
 	AIRecommendCount    int                `json:"ai_recommend_count"`
 	AIRecommendThemes   []AIRecommendTheme `json:"ai_recommend_themes"`
 
+	// Web access account. The password is stored as an encoded PBKDF2 hash
+	// and is never returned by the API.
+	WebUsername     string  `json:"web_username,omitempty"`
+	WebPasswordHash string  `json:"web_password_hash,omitempty"`
+	TrustedProxies  CSVList `json:"trusted_proxies,omitempty"`
+
 	// LegacyMiDID is only read while importing an old xiaomusic setting.json.
 	LegacyMiDID string `json:"mi_did,omitempty"`
 }
 
 // Store owns the configuration file and serialises updates.
 type Store struct {
-	mu   sync.RWMutex
-	path string
-	cfg  Config
+	mu    sync.RWMutex
+	path  string
+	cfg   Config
+	extra map[string]json.RawMessage
 }
 
 func Default() Config {
@@ -166,6 +195,7 @@ func Default() Config {
 		MusicPath:         "./music",
 		OnlineSource:      "netease",
 		PluginListURL:     DefaultPluginListURL,
+		UpgradeURL:        DefaultUpgradeURL,
 		VoiceEnabled:      true,
 		FadeEnabled:       true,
 		PlaylistStartMode: "random",
@@ -175,6 +205,38 @@ func Default() Config {
 		AIRecommendThemes: []AIRecommendTheme{defaultAIRecommendTheme()},
 		ExcludeDirs:       CSVList{"tmp", "cache", "@eaDir", ".git"},
 	}
+}
+
+// knownConfigJSONKeys lists every top-level setting.json key understood by the
+// current version. Unknown fields from other versions are preserved verbatim
+// when the configuration is rewritten so upgrades and rollbacks do not lose
+// settings.
+var knownConfigJSONKeys = func() map[string]struct{} {
+	keys := map[string]struct{}{"mi_did": {}}
+	t := reflect.TypeOf(Config{})
+	for i := 0; i < t.NumField(); i++ {
+		tag := t.Field(i).Tag.Get("json")
+		name := strings.Split(tag, ",")[0]
+		if name == "" || name == "-" {
+			continue
+		}
+		keys[name] = struct{}{}
+	}
+	return keys
+}()
+
+func extractUnknownConfigFields(raw map[string]json.RawMessage) map[string]json.RawMessage {
+	extras := make(map[string]json.RawMessage)
+	for key, value := range raw {
+		if _, known := knownConfigJSONKeys[key]; known {
+			continue
+		}
+		extras[key] = append(json.RawMessage(nil), value...)
+	}
+	if len(extras) == 0 {
+		return nil
+	}
+	return extras
 }
 
 // DefaultPath returns the default config file location relative to the working
@@ -203,10 +265,13 @@ func Load(path string) (*Store, error) {
 
 	cfg := Default()
 	created := false
+	needsSave := false
+	var extraFields map[string]json.RawMessage
 	raw, err := os.ReadFile(abs)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		created = true
+		needsSave = true
 	case err != nil:
 		return nil, fmt.Errorf("读取配置: %w", err)
 	default:
@@ -221,6 +286,7 @@ func Load(path string) (*Store, error) {
 		cfg = decoded.Config
 		var rawFields map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &rawFields)
+		extraFields = extractUnknownConfigFields(rawFields)
 		if _, hasThemes := rawFields["ai_recommend_themes"]; !hasThemes {
 			legacy := defaultAIRecommendTheme()
 			legacy.Keywords = cfg.AIRecommendKeywords
@@ -228,6 +294,7 @@ func Load(path string) (*Store, error) {
 			legacy.Count = cfg.AIRecommendCount
 			legacy.ScheduleEnabled = cfg.AIRecommendEnabled
 			cfg.AIRecommendThemes = []AIRecommendTheme{legacy}
+			needsSave = true
 		} else if cfg.AIRecommendThemes == nil {
 			cfg.AIRecommendThemes = []AIRecommendTheme{}
 		} else {
@@ -236,6 +303,11 @@ func Load(path string) (*Store, error) {
 				if !cfg.AIRecommendThemes[i].scheduleEnabledSet {
 					cfg.AIRecommendThemes[i].ScheduleEnabled = cfg.AIRecommendEnabled
 					cfg.AIRecommendThemes[i].scheduleEnabledSet = true
+				}
+				if strings.TrimSpace(cfg.AIRecommendThemes[i].CreatedAt) == "" {
+					// Backfill creation time once for themes saved before this
+					// timestamp field existed.
+					needsSave = true
 				}
 			}
 		}
@@ -246,17 +318,89 @@ func Load(path string) (*Store, error) {
 	}
 
 	normalise(&cfg)
-	store := &Store{path: abs, cfg: cfg}
+	if !created && (needsSave || configMigrationNeeded(raw, cfg)) {
+		// Keep the pre-upgrade file as setting.json.bak before writing the
+		// migrated configuration. Both operations are best-effort so an older
+		// read-only config directory does not prevent startup.
+		_ = backupConfig(abs, raw)
+		needsSave = true
+	}
+	store := &Store{path: abs, cfg: cfg, extra: extraFields}
 	if created {
 		if err := store.saveLocked(); err != nil {
 			return nil, err
 		}
+	} else if needsSave {
+		// Best-effort migration for older configs; keep running even if the
+		// config directory became read-only.
+		_ = store.saveLocked()
 	}
 	return store, nil
 }
 
+// configMigrationNeeded reports whether the persisted configuration differs
+// from the current schema after defaults and legacy fields were applied. It is
+// used to migrate setting.json written by older versions on first start and to
+// preserve a backup before rewriting it.
+func configMigrationNeeded(raw []byte, cfg Config) bool {
+	var rawMap map[string]any
+	if err := json.Unmarshal(raw, &rawMap); err != nil {
+		return false
+	}
+	if _, legacy := rawMap["mi_did"]; legacy {
+		return true
+	}
+	normalized, err := json.Marshal(cfg)
+	if err != nil {
+		return false
+	}
+	var normMap map[string]any
+	if err := json.Unmarshal(normalized, &normMap); err != nil {
+		return false
+	}
+	for key, want := range normMap {
+		got, ok := rawMap[key]
+		if !ok || !reflect.DeepEqual(got, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func backupConfig(path string, raw []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".setting-bak-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path+".bak"); err != nil {
+		return err
+	}
+	return nil
+}
+
 func normalise(cfg *Config) {
 	cfg.Account = strings.TrimSpace(cfg.Account)
+	cfg.WebUsername = strings.TrimSpace(cfg.WebUsername)
+	cfg.WebPasswordHash = strings.TrimSpace(cfg.WebPasswordHash)
+	cfg.TrustedProxies = cleanList(cfg.TrustedProxies)
 	cfg.Hostname = strings.TrimRight(strings.TrimSpace(cfg.Hostname), "/")
 	cfg.Proxy = strings.TrimSpace(cfg.Proxy)
 	cfg.MusicPath = strings.TrimSpace(cfg.MusicPath)
@@ -277,6 +421,10 @@ func normalise(cfg *Config) {
 	cfg.PluginListURL = strings.TrimSpace(cfg.PluginListURL)
 	if cfg.PluginListURL == "" {
 		cfg.PluginListURL = DefaultPluginListURL
+	}
+	cfg.UpgradeURL = strings.TrimSpace(cfg.UpgradeURL)
+	if cfg.UpgradeURL == "" {
+		cfg.UpgradeURL = DefaultUpgradeURL
 	}
 	cfg.PlaylistStartMode = strings.ToLower(strings.TrimSpace(cfg.PlaylistStartMode))
 	if cfg.PlaylistStartMode == "" {
@@ -301,20 +449,7 @@ func normalise(cfg *Config) {
 	if len(cfg.ExcludeDirs) == 0 {
 		cfg.ExcludeDirs = Default().ExcludeDirs
 	}
-	cleaned := make(CSVList, 0, len(cfg.ExcludeDirs))
-	seen := make(map[string]struct{}, len(cfg.ExcludeDirs))
-	for _, entry := range cfg.ExcludeDirs {
-		value := strings.TrimSpace(entry)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		cleaned = append(cleaned, value)
-	}
-	cfg.ExcludeDirs = cleaned
+	cfg.ExcludeDirs = cleanList(cfg.ExcludeDirs)
 }
 
 func (s *Store) Path() string { return s.path }
@@ -327,6 +462,7 @@ func (s *Store) Get() Config {
 	defer s.mu.RUnlock()
 	cfg := s.cfg
 	cfg.ExcludeDirs = append(CSVList(nil), s.cfg.ExcludeDirs...)
+	cfg.TrustedProxies = append(CSVList(nil), s.cfg.TrustedProxies...)
 	cfg.AIRecommendThemes = append([]AIRecommendTheme(nil), s.cfg.AIRecommendThemes...)
 	return cfg
 }
@@ -355,6 +491,7 @@ func (s *Store) Update(mutate func(*Config) error) (Config, error) {
 	defer s.mu.Unlock()
 	next := s.cfg
 	next.ExcludeDirs = append(CSVList(nil), s.cfg.ExcludeDirs...)
+	next.TrustedProxies = append(CSVList(nil), s.cfg.TrustedProxies...)
 	next.AIRecommendThemes = append([]AIRecommendTheme(nil), s.cfg.AIRecommendThemes...)
 	if mutate != nil {
 		if err := mutate(&next); err != nil {
@@ -384,10 +521,23 @@ func cleanThemeDirectoryPart(name string) string {
 	return name
 }
 
+func normalizeThemeTimestamp(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return ""
+	}
+	return parsed.Format(time.RFC3339)
+}
+
 func normaliseAIRecommendThemes(themes *[]AIRecommendTheme) {
 	if *themes == nil {
 		*themes = []AIRecommendTheme{defaultAIRecommendTheme()}
 	}
+	nowText := time.Now().Format(time.RFC3339)
 	seenIDs := make(map[string]struct{}, len(*themes))
 	for i := range *themes {
 		theme := &(*themes)[i]
@@ -402,6 +552,11 @@ func normaliseAIRecommendThemes(themes *[]AIRecommendTheme) {
 		}
 		theme.ScheduleMode = normaliseScheduleMode(theme.ScheduleMode)
 		theme.ScheduleStartDate = strings.TrimSpace(theme.ScheduleStartDate)
+		theme.CreatedAt = normalizeThemeTimestamp(theme.CreatedAt)
+		if theme.CreatedAt == "" {
+			theme.CreatedAt = nowText
+		}
+		theme.LastRefreshedAt = normalizeThemeTimestamp(theme.LastRefreshedAt)
 		if len(theme.ScheduleWeekdays) == 0 {
 			theme.ScheduleWeekdays = []int{}
 		} else {
@@ -488,6 +643,9 @@ func validate(cfg Config) error {
 	if cfg.AIAPIURL != "" && !strings.HasPrefix(cfg.AIAPIURL, "http://") && !strings.HasPrefix(cfg.AIAPIURL, "https://") {
 		return errors.New("AI 接口地址需以 http:// 或 https:// 开头")
 	}
+	if cfg.UpgradeURL != "" && !strings.HasPrefix(cfg.UpgradeURL, "http://") && !strings.HasPrefix(cfg.UpgradeURL, "https://") {
+		return errors.New("升级服务器地址需以 http:// 或 https:// 开头")
+	}
 	anyThemeScheduled := false
 	for _, theme := range cfg.AIRecommendThemes {
 		if theme.ScheduleEnabled {
@@ -570,11 +728,33 @@ func validate(cfg Config) error {
 	return nil
 }
 
+func (s *Store) configPayloadLocked() (map[string]json.RawMessage, error) {
+	base, err := json.Marshal(s.cfg)
+	if err != nil {
+		return nil, err
+	}
+	payload := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(base, &payload); err != nil {
+		return nil, err
+	}
+	for key, value := range s.extra {
+		if _, exists := payload[key]; exists {
+			continue
+		}
+		payload[key] = append(json.RawMessage(nil), value...)
+	}
+	return payload, nil
+}
+
 func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return fmt.Errorf("创建配置目录: %w", err)
 	}
-	data, err := json.MarshalIndent(s.cfg, "", "  ")
+	payload, err := s.configPayloadLocked()
+	if err != nil {
+		return fmt.Errorf("编码配置: %w", err)
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return fmt.Errorf("编码配置: %w", err)
 	}

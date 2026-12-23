@@ -18,6 +18,7 @@ import (
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/online"
 	"minihomemusic/internal/player"
+	"minihomemusic/internal/updater"
 	"minihomemusic/internal/xiaomi"
 )
 
@@ -33,6 +34,7 @@ type settingsDTO struct {
 	ExcludeDirs       []string                  `json:"exclude_dirs"`
 	OnlineSource      string                    `json:"online_source"`
 	PluginListURL     string                    `json:"plugin_list_url"`
+	UpgradeURL        string                    `json:"upgrade_url"`
 	VoiceEnabled      bool                      `json:"voice_enabled"`
 	FadeEnabled       bool                      `json:"fade_enabled"`
 	PlaylistStartMode string                    `json:"playlist_start_mode"`
@@ -89,6 +91,7 @@ func settingsFromConfig(c config.Config) settingsDTO {
 		ExcludeDirs:       excludes,
 		OnlineSource:      c.OnlineSource,
 		PluginListURL:     c.PluginListURL,
+		UpgradeURL:        c.UpgradeURL,
 		VoiceEnabled:      c.VoiceEnabled,
 		FadeEnabled:       c.FadeEnabled,
 		PlaylistStartMode: c.PlaylistStartMode,
@@ -211,15 +214,28 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if favorites == nil {
 		favorites = []model.Track{}
 	}
+	lan := s.isLANRequest(r)
+	settings := settingsFromConfig(c)
+	devices := s.devicesPayload()
+	if !lan {
+		// Device information and identifiers are only exposed on the LAN.
+		settings.DeviceDID = ""
+		devices = devicesPayload{Devices: []model.Device{}, SelectedDID: ""}
+	}
+	playerState := s.player.State()
+	if !lan {
+		playerState.DeviceDID = ""
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":      s.version,
 		"bound":        s.xiaomi.Configured(),
-		"settings":     settingsFromConfig(c),
+		"settings":     settings,
 		"system":       s.systemInfo(),
-		"devices":      s.devicesPayload(),
+		"devices":      devices,
+		"access":       map[string]any{"lan": lan},
 		"library":      libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()},
 		"favorites":    favorites,
-		"player":       s.player.State(),
+		"player":       playerState,
 		"capabilities": map[string]any{"online_sources": []string{online.SourceNetease}, "musicfree_plugins": true},
 	})
 }
@@ -265,6 +281,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		Proxy             *string                    `json:"proxy"`
 		ExcludeDirs       *[]string                  `json:"exclude_dirs"`
 		PluginListURL     *string                    `json:"plugin_list_url"`
+		UpgradeURL        *string                    `json:"upgrade_url"`
 		MigrateMusicFiles *bool                      `json:"migrate_music_files"`
 		VoiceEnabled      *bool                      `json:"voice_enabled"`
 		FadeEnabled       *bool                      `json:"fade_enabled"`
@@ -354,6 +371,13 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			}
 			c.PluginListURL = value
 		}
+		if patch.UpgradeURL != nil {
+			value := strings.TrimSpace(*patch.UpgradeURL)
+			if value != "" && !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") {
+				return errors.New("升级服务器地址需以 http:// 或 https:// 开头")
+			}
+			c.UpgradeURL = value
+		}
 		if patch.VoiceEnabled != nil {
 			c.VoiceEnabled = *patch.VoiceEnabled
 		}
@@ -381,7 +405,29 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			c.AIModel = strings.TrimSpace(*patch.AIModel)
 		}
 		if patch.AIRecommendThemes != nil {
-			c.AIRecommendThemes = append([]config.AIRecommendTheme(nil), (*patch.AIRecommendThemes)...)
+			existing := make(map[string]config.AIRecommendTheme, len(c.AIRecommendThemes))
+			for _, theme := range c.AIRecommendThemes {
+				existing[theme.ID] = theme
+			}
+			nowText := time.Now().Format(time.RFC3339)
+			next := make([]config.AIRecommendTheme, 0, len(*patch.AIRecommendThemes))
+			for _, incoming := range *patch.AIRecommendThemes {
+				incoming.ID = strings.TrimSpace(incoming.ID)
+				if prev, ok := existing[incoming.ID]; ok && incoming.ID != "" {
+					// Creation and last-refresh timestamps are owned by the
+					// server; keep them when an existing theme is edited.
+					incoming.CreatedAt = prev.CreatedAt
+					if incoming.CreatedAt == "" {
+						incoming.CreatedAt = nowText
+					}
+					incoming.LastRefreshedAt = prev.LastRefreshedAt
+				} else {
+					incoming.CreatedAt = nowText
+					incoming.LastRefreshedAt = ""
+				}
+				next = append(next, incoming)
+			}
+			c.AIRecommendThemes = next
 		}
 		return nil
 	})
@@ -447,6 +493,18 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 			if err := s.plugins.SetProxy(after.Proxy); err != nil {
 				return err
 			}
+		}
+		if s.voicePlugins != nil {
+			if err := s.voicePlugins.SetProxy(after.Proxy); err != nil {
+				return err
+			}
+		}
+		if s.updateMgr != nil {
+			hc, err := updater.NewHTTPClient(after.Proxy)
+			if err != nil {
+				return err
+			}
+			s.updateMgr.SetClient(updater.NewClient(hc, "MiniHomeMusic/"+s.version))
 		}
 	}
 	if before.Account != after.Account || before.Password != after.Password || before.Cookie != after.Cookie {
@@ -864,7 +922,11 @@ func (s *Server) handleOnlineStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.player.State())
+	state := s.player.State()
+	if !s.isLANRequest(r) {
+		state.DeviceDID = ""
+	}
+	writeJSON(w, http.StatusOK, state)
 }
 
 func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
@@ -877,6 +939,10 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(body.Target) == player.TargetSpeaker && !s.isLANRequest(r) {
+		writeAuthError(w, http.StatusForbidden, "lan_only", "小爱音箱播放仅支持局域网访问")
 		return
 	}
 	if body.Track == nil && len(body.Queue) == 0 {
@@ -961,6 +1027,10 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "未知播放目标")
 		return
 	}
+	if target == player.TargetSpeaker && !s.isLANRequest(r) {
+		writeAuthError(w, http.StatusForbidden, "lan_only", "小爱音箱播放仅支持局域网访问")
+		return
+	}
 	did := strings.TrimSpace(body.DeviceDID)
 	if did == "" {
 		did = state.DeviceDID
@@ -1020,6 +1090,9 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerPause(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state, err := s.player.Pause(ctx)
@@ -1031,6 +1104,9 @@ func (s *Server) handlePlayerPause(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerResume(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state, err := s.player.Resume(ctx)
@@ -1042,6 +1118,9 @@ func (s *Server) handlePlayerResume(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerStop(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state, err := s.player.Stop(ctx)
@@ -1053,6 +1132,9 @@ func (s *Server) handlePlayerStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerNext(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	var body struct {
 		Auto bool `json:"auto"`
 	}
@@ -1071,6 +1153,9 @@ func (s *Server) handlePlayerNext(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerPrev(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state, err := s.player.Previous(ctx)
@@ -1082,6 +1167,9 @@ func (s *Server) handlePlayerPrev(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerMode(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	var body struct {
 		Mode string `json:"mode"`
 	}
@@ -1098,6 +1186,9 @@ func (s *Server) handlePlayerMode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerVolume(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	var body struct {
 		Volume int `json:"volume"`
 	}
@@ -1124,6 +1215,10 @@ func (s *Server) handlePlayerTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
 		return
 	}
+	if body.Target == player.TargetSpeaker && !s.isLANRequest(r) {
+		writeAuthError(w, http.StatusForbidden, "lan_only", "小爱音箱播放仅支持局域网访问")
+		return
+	}
 	did := strings.TrimSpace(body.DeviceDID)
 	if did == "" {
 		did = s.selectedDeviceDID()
@@ -1139,6 +1234,9 @@ func (s *Server) handlePlayerTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerSeek(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	var body struct {
 		Position float64 `json:"position"`
 	}
@@ -1155,6 +1253,9 @@ func (s *Server) handlePlayerSeek(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlayerSync(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	var body struct {
 		Position float64 `json:"position"`
 	}
@@ -1167,6 +1268,9 @@ func (s *Server) handlePlayerSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	var body struct {
 		Index int `json:"index"`
 	}
@@ -1185,6 +1289,9 @@ func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleQueueClear(w http.ResponseWriter, r *http.Request) {
+	if rejectSpeakerControlForRemote(s, w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state := s.player.ClearQueue(ctx)
@@ -1219,15 +1326,18 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return true
 	}
-	if !sendInitial("player", s.player.State()) {
+	if !sendInitial("player", scrubPlayerStateForRemote(s.player.State(), s.isLANRequest(r))) {
 		return
 	}
+	lan := s.isLANRequest(r)
 	lib := s.getLibrary()
 	if lib != nil && !sendInitial("library", libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()}) {
 		return
 	}
-	if !sendInitial("devices", s.devicesPayload()) {
-		return
+	if lan {
+		if !sendInitial("devices", s.devicesPayload()) {
+			return
+		}
 	}
 
 	ticker := time.NewTicker(20 * time.Second)
@@ -1245,10 +1355,40 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Name, event.Data); err != nil {
+			name := event.Name
+			data := event.Data
+			if !lan {
+				if name == "devices" {
+					continue
+				}
+				if name == "player" {
+					data = scrubPlayerEventData(data)
+				}
+			}
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data); err != nil {
 				return
 			}
 			flusher.Flush()
 		}
 	}
+}
+
+func scrubPlayerStateForRemote(state player.State, lan bool) player.State {
+	if !lan {
+		state.DeviceDID = ""
+	}
+	return state
+}
+
+func scrubPlayerEventData(data []byte) []byte {
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return data
+	}
+	delete(payload, "device_did")
+	scrubbed, err := json.Marshal(payload)
+	if err != nil {
+		return data
+	}
+	return scrubbed
 }

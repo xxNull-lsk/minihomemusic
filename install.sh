@@ -4,6 +4,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_NAME="minihomemusic"
 LAUNCHD_LABEL="com.minihomemusic"
+INSTALL_TMP=""
+
+cleanup_install_tmp() {
+  if [ -n "${INSTALL_TMP:-}" ]; then
+    rm -f "$INSTALL_TMP" 2>/dev/null || true
+  fi
+}
+trap cleanup_install_tmp EXIT
 
 die() {
   printf '错误：%s\n' "$*" >&2
@@ -75,15 +83,130 @@ xml_escape() {
     -e 's/"/\&quot;/g'
 }
 
+xml_unescape() {
+  sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g'
+}
+
+# Split a command line into one argument per line, honoring double quotes and
+# backslash escapes produced by systemd_quote.
+split_command_line() {
+  awk '
+    {
+      s=$0; out=""; i=1; len=length(s);
+      while (i <= len) {
+        c=substr(s,i,1);
+        if (c==" " || c=="\t") { if (out!="") { print out; out="" }; i++; continue }
+        if (c=="\"") {
+          i++;
+          while (i <= len) {
+            c=substr(s,i,1);
+            if (c=="\\" && i < len) { out=out substr(s,i+1,1); i+=2; continue }
+            if (c=="\"") { i++; break }
+            out=out c; i++;
+          }
+          continue
+        }
+        if (c=="\\" && i < len) { out=out substr(s,i+1,1); i+=2; continue }
+        out=out c; i++;
+      }
+      if (out!="") print out;
+    }'
+}
+
+service_file_args() {
+  local file="$1"
+  case "$file" in
+    *.plist)
+      awk '
+        /<key>ProgramArguments<\/key>/ { in_args=1; next }
+        in_args && /<\/array>/ { exit }
+        in_args && /<string>.*<\/string>/ {
+          line=$0
+          sub(/^[ \t]*<string>/, "", line)
+          sub(/<\/string>[ \t]*$/, "", line)
+          print line
+        }
+      ' "$file" | xml_unescape
+      ;;
+    *)
+      local line
+      line="$(sed -n 's/^ExecStart=//p' "$file" | head -n 1)"
+      [ -n "$line" ] || return 1
+      printf '%s\n' "$line" | split_command_line
+      ;;
+  esac
+}
+
+find_existing_service_file() {
+  local candidate
+  if is_root; then
+    for candidate in \
+      "/etc/systemd/system/$SERVICE_NAME.service" \
+      "/Library/LaunchDaemons/$LAUNCHD_LABEL.plist"; do
+      if [ -f "$candidate" ]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  fi
+  for candidate in \
+    "$HOME/.config/systemd/user/$SERVICE_NAME.service" \
+    "$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"; do
+    if [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+value_for_flag() {
+  local flag="$1"
+  shift
+  local prev="" arg
+  for arg in "$@"; do
+    if [ "$prev" = "$flag" ]; then
+      printf '%s\n' "$arg"
+      return 0
+    fi
+    prev="$arg"
+  done
+  return 1
+}
+
+process_args() {
+  local pid="$1"
+  [ -n "$pid" ] || return 1
+  if [ -r "/proc/$pid/cmdline" ]; then
+    tr '\0' '\n' < "/proc/$pid/cmdline"
+    return 0
+  fi
+  if command -v ps >/dev/null 2>&1; then
+    ps -p "$pid" -ww -o args= 2>/dev/null | split_command_line
+    return 0
+  fi
+  return 1
+}
+
+read_json_string_field() {
+  local file="$1" field="$2"
+  [ -f "$file" ] || return 1
+  sed -n 's/^[[:space:]]*"'"$field"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' "$file" | head -n 1
+}
+
 DEFAULT_PREFIX="/opt/minihomemusic"
 if ! is_root; then
   DEFAULT_PREFIX="$HOME/minihomemusic"
 fi
 
 PREFIX="$DEFAULT_PREFIX"
+PREFIX_EXPLICIT=0
 MUSIC_DIR=""
+MUSIC_DIR_EXPLICIT=0
 PORT=""
+PORT_EXPLICIT=0
 LISTEN=""
+LISTEN_EXPLICIT=0
 NO_SERVICE=0
 FORCE_BACKGROUND=0
 
@@ -96,37 +219,45 @@ while [ $# -gt 0 ]; do
     -d|--dir|--prefix)
       [ $# -ge 2 ] || die "$1 需要一个目录参数"
       PREFIX="$2"
+      PREFIX_EXPLICIT=1
       shift 2
       ;;
     --dir=*|--prefix=*)
       PREFIX="${1#*=}"
+      PREFIX_EXPLICIT=1
       shift
       ;;
     -m|--music)
       [ $# -ge 2 ] || die "$1 需要一个目录参数"
       MUSIC_DIR="$2"
+      MUSIC_DIR_EXPLICIT=1
       shift 2
       ;;
     --music=*)
       MUSIC_DIR="${1#*=}"
+      MUSIC_DIR_EXPLICIT=1
       shift
       ;;
     -p|--port)
       [ $# -ge 2 ] || die "$1 需要一个端口参数"
       PORT="$2"
+      PORT_EXPLICIT=1
       shift 2
       ;;
     --port=*)
       PORT="${1#*=}"
+      PORT_EXPLICIT=1
       shift
       ;;
     --listen)
       [ $# -ge 2 ] || die "$1 需要一个监听地址参数"
       LISTEN="$2"
+      LISTEN_EXPLICIT=1
       shift 2
       ;;
     --listen=*)
       LISTEN="${1#*=}"
+      LISTEN_EXPLICIT=1
       shift
       ;;
     --background)
@@ -142,13 +273,6 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-
-if [ -n "$PORT" ]; then
-  [[ "$PORT" =~ ^[0-9]+$ ]] || die "端口必须是数字：$PORT"
-  if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
-    die "端口范围应为 1-65535：$PORT"
-  fi
-fi
 
 # 发布包模式：install.sh 与 minihomemusic 二进制、config.example.json 同目录。
 # 仓库源码模式：install.sh 在根目录，二进制位于 minihomemusic/bin/minihomemusic。
@@ -178,15 +302,102 @@ find_source_file() {
   return 1
 }
 
+EXISTING_SERVICE_FILE=""
+if detected_service="$(find_existing_service_file || true)" && [ -n "$detected_service" ]; then
+  EXISTING_SERVICE_FILE="$detected_service"
+fi
+EXISTING_SERVICE_ARGS=()
+if [ -n "$EXISTING_SERVICE_FILE" ]; then
+  while IFS= read -r service_arg; do
+    EXISTING_SERVICE_ARGS+=("$service_arg")
+  done < <(service_file_args "$EXISTING_SERVICE_FILE" 2>/dev/null || true)
+fi
+
+# 未显式指定安装目录时，优先沿用已有服务配置中的安装目录，
+# 避免旧版本装在自定义目录时重复安装到默认目录。
+if [ "$PREFIX_EXPLICIT" -ne 1 ] && [ "${#EXISTING_SERVICE_ARGS[@]}" -gt 0 ]; then
+  detected_bin="${EXISTING_SERVICE_ARGS[0]}"
+  if [ -n "$detected_bin" ]; then
+    detected_dir="$(dirname "$detected_bin")"
+    if [ "$detected_dir" != "/" ] && [ -d "$detected_dir" ]; then
+      PREFIX="$detected_dir"
+    fi
+  fi
+fi
+
 mkdir -p "$PREFIX" || die "无法创建安装目录：$PREFIX（可尝试使用 sudo，或通过 --prefix 指定可写目录）"
 PREFIX="$(cd "$PREFIX" && pwd)"
 case "$PREFIX" in
   "/"|"$HOME") die "安装目录不能是 / 或用户家目录：$PREFIX" ;;
 esac
 
+CONF_DIR="$PREFIX/conf"
+CONFIG_PATH="$CONF_DIR/setting.json"
+BIN_PATH="$PREFIX/minihomemusic"
+RUN_INSTALL_BACKUP="$PREFIX/minihomemusic.bak"
+UNINSTALL_PATH="$PREFIX/uninstall.sh"
+PID_FILE="$PREFIX/minihomemusic.pid"
+LOG_PATH="$PREFIX/minihomemusic.log"
+ERR_LOG_PATH="$PREFIX/minihomemusic.err.log"
+
+# 已有安装的启动参数：优先沿用现有 systemd / launchd 服务定义，
+# 其次读取后台进程命令行，最后回退到旧配置中的 music_path。
+EXISTING_RUNTIME_ARGS=()
+if [ "${#EXISTING_SERVICE_ARGS[@]}" -gt 0 ]; then
+  service_bin="${EXISTING_SERVICE_ARGS[0]}"
+  if [ -n "$service_bin" ] && [ "$(dirname "$service_bin")" = "$PREFIX" ]; then
+    for service_arg in "${EXISTING_SERVICE_ARGS[@]}"; do
+      EXISTING_RUNTIME_ARGS+=("$service_arg")
+    done
+  fi
+fi
+if [ "${#EXISTING_RUNTIME_ARGS[@]}" -eq 0 ] && [ -f "$PID_FILE" ]; then
+  old_pid="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+    while IFS= read -r proc_arg; do
+      EXISTING_RUNTIME_ARGS+=("$proc_arg")
+    done < <(process_args "$old_pid" 2>/dev/null || true)
+  fi
+fi
+
+EXISTING_MUSIC=""
+EXISTING_PORT=""
+EXISTING_LISTEN=""
+if [ "${#EXISTING_RUNTIME_ARGS[@]}" -gt 0 ]; then
+  EXISTING_MUSIC="$(value_for_flag -music "${EXISTING_RUNTIME_ARGS[@]}" || true)"
+  EXISTING_PORT="$(value_for_flag -port "${EXISTING_RUNTIME_ARGS[@]}" || true)"
+  EXISTING_LISTEN="$(value_for_flag -listen "${EXISTING_RUNTIME_ARGS[@]}" || true)"
+fi
+
+if [ "$MUSIC_DIR_EXPLICIT" -ne 1 ] && [ -n "$EXISTING_MUSIC" ]; then
+  MUSIC_DIR="$EXISTING_MUSIC"
+fi
+if [ "$MUSIC_DIR_EXPLICIT" -ne 1 ] && [ -z "$MUSIC_DIR" ] && [ -f "$CONFIG_PATH" ]; then
+  config_music="$(read_json_string_field "$CONFIG_PATH" music_path || true)"
+  if [ -n "$config_music" ]; then
+    case "$config_music" in
+      /*) MUSIC_DIR="$config_music" ;;
+      *) MUSIC_DIR="$PREFIX/${config_music#./}" ;;
+    esac
+  fi
+fi
 if [ -z "$MUSIC_DIR" ]; then
   MUSIC_DIR="$PREFIX/music"
 fi
+if [ "$PORT_EXPLICIT" -ne 1 ] && [ -n "$EXISTING_PORT" ]; then
+  PORT="$EXISTING_PORT"
+fi
+if [ "$LISTEN_EXPLICIT" -ne 1 ] && [ -n "$EXISTING_LISTEN" ]; then
+  LISTEN="$EXISTING_LISTEN"
+fi
+
+if [ -n "$PORT" ]; then
+  [[ "$PORT" =~ ^[0-9]+$ ]] || die "端口必须是数字：$PORT"
+  if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    die "端口范围应为 1-65535：$PORT"
+  fi
+fi
+
 mkdir -p "$MUSIC_DIR" || die "无法创建音乐目录：$MUSIC_DIR"
 MUSIC_DIR="$(cd "$MUSIC_DIR" && pwd)"
 case "$MUSIC_DIR" in
@@ -195,14 +406,6 @@ esac
 if [ "$MUSIC_DIR" = "$PREFIX" ]; then
   die "音乐目录不能与安装目录相同：$MUSIC_DIR"
 fi
-
-CONF_DIR="$PREFIX/conf"
-CONFIG_PATH="$CONF_DIR/setting.json"
-BIN_PATH="$PREFIX/minihomemusic"
-UNINSTALL_PATH="$PREFIX/uninstall.sh"
-PID_FILE="$PREFIX/minihomemusic.pid"
-LOG_PATH="$PREFIX/minihomemusic.log"
-ERR_LOG_PATH="$PREFIX/minihomemusic.err.log"
 
 RUN_ARGS=(-config "$CONFIG_PATH" -music "$MUSIC_DIR")
 if [ -n "$PORT" ]; then
@@ -253,6 +456,36 @@ SERVICE_MODE="none"
 UNIT_PATH=""
 PLIST_PATH=""
 START_OK=1
+
+wait_systemd_active() {
+  local scope="$1" i=0
+  while [ "$i" -lt 12 ]; do
+    if [ "$scope" = "system" ]; then
+      if systemctl is-active --quiet "$SERVICE_NAME.service" >/dev/null 2>&1; then
+        return 0
+      fi
+    else
+      if systemctl --user is-active --quiet "$SERVICE_NAME.service" >/dev/null 2>&1; then
+        return 0
+      fi
+    fi
+    sleep 0.25
+    i=$((i + 1))
+  done
+  return 1
+}
+
+wait_launchd_loaded() {
+  local i=0
+  while [ "$i" -lt 12 ]; do
+    if launchctl list 2>/dev/null | grep -q "$LAUNCHD_LABEL"; then
+      return 0
+    fi
+    sleep 0.25
+    i=$((i + 1))
+  done
+  return 1
+}
 
 install_systemd_unit() {
   local scope="$1"
@@ -308,6 +541,9 @@ EOF
     if ! restart_out="$(systemctl restart "$SERVICE_NAME.service" 2>&1)"; then
       START_OK=0
       warn "systemd 服务启动失败：$restart_out"
+    elif ! wait_systemd_active system; then
+      START_OK=0
+      warn "systemd 服务启动后未保持运行，请检查：journalctl -u $SERVICE_NAME -n 30"
     fi
   else
     SERVICE_MODE="systemd-user"
@@ -320,6 +556,9 @@ EOF
     if ! restart_out="$(systemctl --user restart "$SERVICE_NAME.service" 2>&1)"; then
       START_OK=0
       warn "用户级 systemd 服务启动失败：$restart_out"
+    elif ! wait_systemd_active user; then
+      START_OK=0
+      warn "用户级 systemd 服务启动后未保持运行，请检查：journalctl --user -u $SERVICE_NAME -n 30"
     fi
   fi
 }
@@ -372,6 +611,9 @@ EOF
   if ! load_out="$(launchctl load -w "$PLIST_PATH" 2>&1)"; then
     START_OK=0
     warn "launchd 服务启动失败：$load_out"
+  elif ! wait_launchd_loaded; then
+    START_OK=0
+    warn "launchd 服务启动后未加载，请检查日志：$ERR_LOG_PATH"
   fi
 }
 
@@ -381,7 +623,7 @@ start_background() {
   nohup "$BIN_PATH" "${RUN_ARGS[@]}" >> "$LOG_PATH" 2>&1 < /dev/null &
   local pid=$!
   printf '%s\n' "$pid" > "$PID_FILE"
-  sleep 0.5
+  sleep 1
   if kill -0 "$pid" 2>/dev/null; then
     START_OK=1
   else
@@ -389,6 +631,39 @@ start_background() {
     warn "后台进程启动后立即退出，请查看日志：$LOG_PATH"
     tail -n 10 "$LOG_PATH" 2>/dev/null >&2 || true
   fi
+}
+
+rollback_previous_binary() {
+  [ "$HAS_BACKUP" -eq 1 ] && [ -f "$RUN_INSTALL_BACKUP" ] || return 1
+  warn "新版本服务启动失败，正在恢复旧版本程序：$RUN_INSTALL_BACKUP"
+  if ! cp -p "$RUN_INSTALL_BACKUP" "$BIN_PATH" 2>/dev/null; then
+    cp "$RUN_INSTALL_BACKUP" "$BIN_PATH" || return 1
+  fi
+  chmod 0755 "$BIN_PATH" 2>/dev/null || true
+  case "$SERVICE_MODE" in
+    systemd-system)
+      if command -v systemctl >/dev/null 2>&1; then
+        systemctl restart "$SERVICE_NAME.service" >/dev/null 2>&1 || true
+      fi
+      ;;
+    systemd-user)
+      if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user restart "$SERVICE_NAME.service" >/dev/null 2>&1 || true
+      fi
+      ;;
+    launchd-daemon|launchd-agent)
+      if command -v launchctl >/dev/null 2>&1 && [ -n "$PLIST_PATH" ] && [ -f "$PLIST_PATH" ]; then
+        launchctl unload -w "$PLIST_PATH" >/dev/null 2>&1 || true
+        launchctl load -w "$PLIST_PATH" >/dev/null 2>&1 || true
+      fi
+      ;;
+    background)
+      start_background
+      ;;
+    none)
+      ;;
+  esac
+  return 0
 }
 
 write_uninstall_script() {
@@ -526,6 +801,9 @@ esac
 printf '==> 移除程序文件\n'
 rm -f \
   "$BIN_PATH" \
+  "$BIN_PATH.bak" \
+  "$BIN_PATH.upgrade.json" \
+  "$PREFIX"/.minihomemusic.new.* \
   "$PREFIX/config.example.json" \
   "$PREFIX/README.md" \
   "$PREFIX/install.md" \
@@ -576,11 +854,52 @@ UNINSTALL_BODY
   chmod 0755 "$UNINSTALL_PATH"
 }
 
-info "安装 MiniHomeMusic（$BIN_VERSION_OUT）到 $PREFIX"
+UPGRADE_MODE=0
+if [ -f "$BIN_PATH" ] || [ -f "$CONFIG_PATH" ]; then
+  UPGRADE_MODE=1
+fi
+OLD_VERSION_OUT=""
+if [ "$UPGRADE_MODE" -eq 1 ]; then
+  if [ -x "$BIN_PATH" ]; then
+    OLD_VERSION_OUT="$("$BIN_PATH" -version 2>&1 || true)"
+  fi
+  OLD_VERSION_LABEL="${OLD_VERSION_OUT#MiniHomeMusic }"
+  info "检测到已有安装，升级 MiniHomeMusic（${OLD_VERSION_LABEL:-未知旧版本} → $BIN_VERSION_OUT）到 $PREFIX"
+  info "将保留已有配置、音乐、收藏、插件、登录令牌和现有启动参数"
+else
+  info "安装 MiniHomeMusic（$BIN_VERSION_OUT）到 $PREFIX"
+fi
 stop_existing_services
+if [ "$NO_SERVICE" -eq 1 ] || [ "$FORCE_BACKGROUND" -eq 1 ]; then
+  if [ -n "$EXISTING_SERVICE_FILE" ] && [ -f "$EXISTING_SERVICE_FILE" ]; then
+    if rm -f "$EXISTING_SERVICE_FILE" 2>/dev/null; then
+      info "已移除旧的系统服务配置：$EXISTING_SERVICE_FILE"
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl daemon-reload >/dev/null 2>&1 || true
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+  fi
+fi
 mkdir -p "$CONF_DIR"
-cp "$BIN_SOURCE" "$BIN_PATH"
-chmod 0755 "$BIN_PATH"
+
+HAS_BACKUP=0
+if [ -f "$BIN_PATH" ]; then
+  if cp -p "$BIN_PATH" "$RUN_INSTALL_BACKUP" 2>/dev/null || cp "$BIN_PATH" "$RUN_INSTALL_BACKUP"; then
+    chmod 0755 "$RUN_INSTALL_BACKUP" 2>/dev/null || true
+    HAS_BACKUP=1
+  else
+    warn "无法备份旧版本程序：$BIN_PATH"
+  fi
+fi
+
+# 先写入同目录临时文件再原子替换，避免升级中断留下损坏的程序文件。
+INSTALL_TMP="$(mktemp "$PREFIX/.minihomemusic.new.XXXXXX")" || die "无法在安装目录创建临时文件：$PREFIX"
+cp "$BIN_SOURCE" "$INSTALL_TMP" || die "复制新版本程序失败"
+chmod 0755 "$INSTALL_TMP"
+mv -f "$INSTALL_TMP" "$BIN_PATH" || die "替换程序文件失败：$BIN_PATH"
+INSTALL_TMP=""
+rm -f "$BIN_PATH.upgrade.json"
 for doc_name in config.example.json README.md install.md LICENSE VERSION; do
   if doc_src="$(find_source_file "$doc_name")"; then
     cp "$doc_src" "$PREFIX/$doc_name"
@@ -589,6 +908,8 @@ done
 
 if [ ! -f "$CONFIG_PATH" ]; then
   info "首次运行将自动创建配置文件：$CONFIG_PATH"
+else
+  info "保留已有配置文件：$CONFIG_PATH"
 fi
 
 if [ "$NO_SERVICE" -eq 1 ]; then
@@ -643,7 +964,13 @@ echo
 echo "MiniHomeMusic 安装完成："
 printf '  版本：%s\n' "$BIN_VERSION_OUT"
 printf '  安装目录：%s\n' "$PREFIX"
-printf '  配置文件：%s（首次启动自动创建）\n' "$CONFIG_PATH"
+if [ "$UPGRADE_MODE" -eq 1 ] && [ -f "$CONFIG_PATH" ]; then
+  printf '  配置文件：%s（已保留，旧版本配置会在启动时自动迁移并备份）\n' "$CONFIG_PATH"
+elif [ -f "$CONFIG_PATH" ]; then
+  printf '  配置文件：%s（已创建）\n' "$CONFIG_PATH"
+else
+  printf '  配置文件：%s（首次启动自动创建）\n' "$CONFIG_PATH"
+fi
 printf '  音乐目录：%s\n' "$MUSIC_DIR"
 if [ -n "$PORT" ]; then
   display_port="$PORT"
@@ -679,8 +1006,18 @@ case "$SERVICE_MODE" in
     printf '\n'
     ;;
 esac
+if [ "$HAS_BACKUP" -eq 1 ]; then
+  printf '  旧版本备份：%s\n' "$RUN_INSTALL_BACKUP"
+fi
 printf '  卸载脚本：%s\n' "$UNINSTALL_PATH"
 if [ "$START_OK" -ne 1 ]; then
+  if [ "$HAS_BACKUP" -eq 1 ]; then
+    if rollback_previous_binary; then
+      warn "已恢复旧版本程序：$BIN_PATH（备份：$RUN_INSTALL_BACKUP）"
+    else
+      warn "恢复旧版本程序失败，请手动检查程序文件与日志。"
+    fi
+  fi
   warn "服务可能未成功启动，请检查日志或手动启动排查。"
   exit 1
 fi

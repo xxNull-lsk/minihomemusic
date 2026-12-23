@@ -13,7 +13,7 @@ MiniHomeMusic（小家音乐台）的目标是把“本地曲库 + 在线搜歌 
 - **单文件交付**：Go 标准库后端 + `go:embed` 内嵌 React 前端，运行时不依赖 Python、Node.js、Docker、ffmpeg 或 yt-dlp，复制一个二进制即可部署。
 - **本地优先、在线兜底**：优先播放本地曲库；本地未命中时再通过内置在线音源和 MusicFree 插件搜索，并缓存到音乐目录后播放。
 - **一套界面服务桌面与手机**：响应式 Web UI + SSE 实时同步，浏览器与小米音箱共享同一播放队列和播放状态。
-- **面向家庭局域网**：配置、令牌与脱敏日志保存在本机配置目录；默认不内置鉴权，建议只部署在可信局域网内或配合反向代理 / 防火墙使用。
+- **内置账号安全、面向家庭使用**：配置、令牌与脱敏日志保存在本机配置目录；Web 访问内置管理员账号（PBKDF2 密码哈希、会话 Cookie、CSRF 校验与登录限流），登录后可经 HTTPS 反向代理从公网浏览曲库与浏览器播放；小爱音箱设备控制接口保持仅限局域网。
 - **模块边界清晰**：音源、插件、AI 推荐、音箱控制按包拆分，外围能力可在现有接口上增量扩展。
 
 ## 功能
@@ -22,17 +22,21 @@ MiniHomeMusic（小家音乐台）的目标是把“本地曲库 + 在线搜歌 
 - **本地音乐库**：递归扫描音频目录，读取标题 / 歌手 / 专辑 / 封面 / 时长 / 歌词；一级子目录自动成为文件夹歌单，内置“全部歌曲 / 我的收藏 / 最近添加”。支持 mp3、flac、m4a、wav、ogg、opus、aac；文件夹歌单支持新建、改名和删除（“系统设置 → 本地曲库”会列出每个文件夹歌单的歌曲数量、总时长、总大小和创建时间），歌单内歌曲支持移动到其他歌单、复制到其他歌单和删除本地文件；首页歌单列表（侧栏歌单区和移动端歌单标签）按“系统歌单 / AI 推荐主题 / 本地文件夹歌单”分组显示，AI 推荐主题歌单不再与本地文件夹歌单混在一起，侧栏“AI 推荐主题”分组标题旁提供管理按钮（移动端为“管理主题”），本地文件夹歌单分组标题旁提供“管理歌单”按钮（图标或移动端“管理歌单”文字），分别直达“系统设置 → AI 推荐”分类与“系统设置 → 本地曲库 → 本地文件夹歌单”；曲库页“刷新曲库”旁保留管理按钮（查看本地文件夹歌单时为“管理歌单”，查看 AI 推荐主题歌单时为“管理主题”）；属于 AI 推荐主题下载目录的文件夹歌单会显示“AI”角标，其中已启用定时刷新的主题歌单还会显示“定时”角标（侧栏歌单列表和移动端歌单标签均显示）；这类歌单会从“系统设置 → 本地曲库 → 本地文件夹歌单”列表中排除，并提示已移至“AI 推荐”分类，统一在“AI 自动选歌与智能推荐 → AI推荐主题”中管理（修改主题 / 下载目录、刷新、删除）；在音乐库打开 AI 推荐主题歌单时，左上角分类文字显示“AI推荐主题”（不再是“文件夹歌单”），已启用定时刷新时显示“定时刷新”标识，操作区提供“刷新歌单”“新增主题”“删除主题”“管理主题”按钮（不再显示本地文件夹歌单的“新建歌单 / 删除歌单 / 管理歌单”），点击“刷新歌单”可立即通过 AI 刷新主题并下载新歌到此歌单，点击“新增主题”“删除主题”会跳转到“系统设置 → AI 推荐”分类并直接打开对应对话框（对应对话框确认后会自动保存设置；“删除主题”仍默认保留歌单、可勾选同时删除歌单）；空歌单时提示通过“刷新歌单”让 AI 立即推荐下载，或在 AI 推荐主题中启用定时刷新。
 - **在线搜歌与播放**：内置网易云搜索与音频代理，无需插件、Node 子进程或外部音源服务；支持浏览器直接播放和拖动进度（Range 代理），受版权限制的歌曲会给出明确提示；搜索结果可点击“下载”保存到音乐目录下的指定子目录（默认“在线搜歌”）。
 - **MusicFree 插件源**：支持 MusicFree 标准 CommonJS 插件脚本（如 `xiaowo.js`、`htqyy.js`），可在设置页（“系统设置 → MusicFree 下载插件”）从官方插件列表（`https://raw.gitcode.com/maotoumao/MusicFreePlugins/raw/master/plugins.json`）刷新安装，也可直接粘贴插件脚本 URL 或上传本地 `.js` 插件文件；支持添加、删除、启用 / 禁用、调整优先顺序、更新、插件用户变量、按来源或全部来源搜索、浏览器 / 小爱音箱播放代理，以及语音自动下载时作为音源。脚本在 Go 内置的 JS 运行时中执行，并提供 `axios`、`cheerio`、`crypto-js`、`dayjs`、`he`、`qs`、`big-integer`、`webdav` 等常用模块兼容层。
-- **首次打开引导绑定账号**：未成功登录小米账号时，打开页面会先进入绑定引导页，默认选中并优先展示“米家扫码”（标签顺序为米家扫码 / 账号密码 / Cookie 登录），进入页面即自动生成米家 App 登录二维码，扫码成功后自动刷新设备并进入绑定成功步骤；原有账号密码与 Cookie 登录方式仍可选；可以暂不绑定进入本机播放，之后页面顶部横幅和输出菜单都会继续提示绑定。引导页提供“本地曲库位置”设置（默认 `./music`，可手动填写路径，也可点击“选择目录”从文件系统根目录浏览选择文件夹），无论扫码、账号密码、Cookie 登录还是“暂不绑定”，都会保存所选位置。
+- **访问账号与安全**：首次从局域网打开页面会进入初始化页面，创建管理员账号（用户名 2-32 个字符，密码至少 8 位并确认密码）；首次初始化仅允许局域网访问。密码仅以加盐 PBKDF2-HMAC-SHA256（210,000 次迭代）哈希保存在 `setting.json` 的 `web_username` / `web_password_hash` 字段中，明文密码从不保存也不会由接口返回。除 `GET /api/health`、`GET /api/auth/status`、`POST /api/auth/login`、`POST /api/auth/setup` 以及携带有效 HMAC 签名参数 `st` 的 `/api/stream/*` 请求外，所有 `/api/*` 接口都需要登录；登录后使用 HttpOnly、SameSite=Lax 的会话 Cookie `mhm_session`（HTTPS 或受信任代理转发 `X-Forwarded-Proto: https` 时带 `Secure`），会话保存于内存、7 天过期，服务重启后需要重新登录。POST / PUT 等修改类请求必须携带与当前会话匹配的 `X-CSRF-Token` 请求头（缺失或不匹配返回 403 `csrf_failed`）。登录与当前密码校验按客户端 IP 限流：15 分钟内失败 5 次将锁定该 IP 15 分钟（429 并返回 `Retry-After`）。响应附带 CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`Permissions-Policy`，HTTPS 请求附带 HSTS。「系统设置 → 账号与安全」可查看当前用户名、访问模式（局域网 / 公网）与会话过期时间，修改用户名 / 密码（需输入当前密码，修改后会换发当前会话 Cookie 与 CSRF Token 并退出其他会话），查看活跃会话（IP、User-Agent、登录 / 最近活跃 / 过期时间、当前设备标记），撤销指定会话，以及「退出当前登录」「退出全部设备」。
+- **公网访问与局域网限制**：登录后可通过公网使用曲库浏览、本地 / 在线 / 插件音频播放、在线搜索、收藏、浏览器播放（`target: browser`）、下载和修改设置；`/api/devices*`、`/api/xiaomi/*`、`/api/voice/command` 以及音箱目标播放 / 音箱控制（`/api/player/play`、`/api/player/target` 指定音箱，或共享播放器当前目标为音箱时的控制请求）对非局域网客户端返回 403 JSON 错误码 `lan_only`。远程访问时 `/api/bootstrap` 与 `/api/events` 会隐藏设备列表、设备事件和设备 ID，前端也会隐藏音箱选项并固定使用浏览器播放。局域网判定基于直接连接来源 IP（回环、RFC1918 / ULA 私有地址、链路本地地址视为局域网）；同机回环反向代理或 `trusted_proxies` 中列出的代理会启用 `X-Forwarded-For` / `X-Real-IP` 与 `X-Forwarded-Proto`（从最靠近服务端的跳数往前解析，忽略可伪造的最左端条目）。
+- **首次打开引导绑定账号**：管理员账号登录后，未成功登录小米账号时，打开页面会进入绑定引导页，默认选中并优先展示“米家扫码”（标签顺序为米家扫码 / 账号密码 / Cookie 登录），进入页面即自动生成米家 App 登录二维码，扫码成功后自动刷新设备并进入绑定成功步骤；原有账号密码与 Cookie 登录方式仍可选；可以暂不绑定进入本机播放，之后页面顶部横幅和输出菜单都会继续提示绑定。引导页提供“本地曲库位置”设置（默认 `./music`，可手动填写路径，也可点击“选择目录”从文件系统根目录浏览选择文件夹），无论扫码、账号密码、Cookie 登录还是“暂不绑定”，都会保存所选位置。
 - **小爱音箱**：小米账号密码、米家 App 扫码或 Cookie 登录、设备列表、选择输出音箱；支持推送 URL 播放、暂停 / 继续 / 停止、音量同步和语音测试。协议移植自 `miservice-fork`，并兼容旧版 `.mi.token` 文件。“系统设置 → 小米账号与音箱”提供“扫码登录”入口和弹窗，弹出二维码并自动轮询扫码状态，成功后自动刷新小爱音箱列表并更新默认设备，可用于重新登录或切换账号。遇到小米新设备风控（`securityStatus=16`）时，界面会明确提示并引导改用米家扫码。
 - **诊断日志**：小米登录、serviceToken、MiNA 请求与设备刷新等关键步骤都有结构化日志（自动隐藏密码、Cookie、token、通知校验链接和二维码 URL）；可在设置页或绑定错误提示中下载 `/api/logs?download=1`，同时继续输出到标准输出 / systemd journal。
 - **语音播放服务器曲库**：开启后轮询小爱对话记录，支持“播放歌曲 卡农”“播放音乐 晴天”“播放本地歌曲 卡农”“播放本地音乐 卡农”“播放 纯音乐”“播放周杰伦的歌”“播放本地歌单 纯音乐”“播放歌单 纯音乐”“下一首”“暂停”“继续”“停止播放”“随机播放”“加入收藏”等自然口语口令，会自动停止小爱原生响应并在小爱音箱上播放服务器曲库；未命中时按规则回退：`播放歌曲 / 播放音乐 / 播放本地歌曲 / 播放本地音乐 <歌名>` 优先本地歌曲，否则在线搜索下载并播放；`播放 <歌名或歌单名>` 依次尝试本地歌曲 → 同名本地歌单 → 在线搜索下载播放；`播放 <歌手或歌单名> 的歌` 依次尝试同名本地歌单 → 本地该歌手歌曲 → 在线搜索下载播放；`播放本地歌单 / 播放歌单 / 播放列表 <歌单名>` 播放指定歌单；只说“播放歌曲 / 播放音乐 / 播放 / 播放本地歌曲 / 播放本地音乐”而未给出歌名时，会切换到随机播放模式并随机播放曲库中的全部歌曲（曲库为空时才提示）。在线歌曲会下载到音乐目录下的“自动下载”独立文件夹，加入曲库后立即播放（该文件夹也会作为独立歌单显示在侧栏）。默认输出为小爱音箱，支持在设置页开关语音口令，日志记录识别、匹配与下载结果。
 - **语音帮助与首次引导**：侧栏主导航提供“语音帮助”页面，列出播放歌曲 / 歌单、播放控制、播放模式、收藏、智能推荐、使用提示，以及当前各 AI 推荐主题的自定义语音唤醒命令；页面顶部显示语音口令是否已启用，关闭时可跳转到“系统设置 → 账号与音箱”开启。首次进入主界面会自动弹出语音指令引导弹窗，展示主要语音指令，可点击“查看完整帮助”跳转语音帮助页，或点击“我知道了，开始使用”关闭；关闭后在当前浏览器通过 `localStorage` 记住不再主动弹出。
+- **语音插件**：在“系统设置 → 语音插件”中管理扩展语音指令的 JavaScript（CommonJS）脚本，支持列表、新增 / 编辑 / 粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并可输入一句话测试匹配与执行结果。脚本保存在配置目录 `voice_plugins/` 下（脚本文件 `<plugin_id>.js` 权限 `0600`，元数据索引 `voice_plugins.json`，单脚本上限 256KB）。支持规范化后的精确匹配、正则字面量、匹配数组和前缀匹配，处理函数可同步或异步执行，可通过 `ctx.exec` / `ctx.execShell` 执行外部程序、通过 `ctx.http` 请求网络接口并返回语音结果；内置语音口令 → AI 推荐主题唤醒命令 → 已启用语音插件（按安装顺序）依次匹配，首个命中即执行。
 - **AI 自动选歌与智能推荐**：可在“系统设置 → AI 自动选歌与智能推荐”配置兼容 OpenAI Chat Completions 的接口地址、API Key 和模型名称，并提供配置“检测”按钮；可启用 AI 自动选歌（下载前让模型从候选中选歌）；可添加多个 AI 推荐主题（如热门歌曲、轻音乐、英文歌曲、乡村音乐、钢琴曲、萨克斯等），主题默认以摘要列表展示，点击“修改”或“新增主题”在“新增 AI 推荐主题 / 修改 AI 推荐主题”对话框中编辑；每个主题独立配置是否启用定时（“启用定时”复选框紧挨“定时时间”输入框）、个人喜好信息、下载目录、定时计划（每天、每周指定星期或每隔 N 天）、每次数量和语音唤醒命令（修改或新增主题名称时下载目录与语音命令会自动联动更新，仍可单独修改），自动下载缓存到对应目录，支持单主题刷新、全部刷新和语音触发；点击新增/修改主题对话框的确认按钮（“添加主题” / “保存修改”）后会自动保存设置，不再需要点击页面右上角的“保存更改”；删除主题确认对话框同样会自动保存，并可选择是否“同时删除歌单”：默认不删除歌单，原歌单降级为普通文件夹歌单，勾选后一并删除对应歌单目录及歌曲文件（不可恢复，主题使用多级目录或与其他主题共用歌单目录时不允许单独删除歌单）；修改或新增主题名称导致下载目录变为新的单级目录时，自动保存会同步重命名已有歌单文件夹（旧目录不被其他主题共用且目标目录不存在时），歌曲索引、收藏等同步更新。
 - **切歌渐入渐出**：默认开启，可在“系统设置 → 播放与访问地址”中关闭。浏览器播放通过本地音量渐变实现；小爱音箱通过 MiNA 音量指令先读取设备实际音量，淡出后推送新歌再淡入，并恢复原来的设备音量（不会把音量改成应用内的默认值）。由于每次音量指令都需要一次 MiNA 往返，小爱音箱切歌会多约 1～3 秒的过渡时间。
 - **统一播放器**：本地与在线歌曲共用一个队列；顺序播放、列表循环、单曲循环、随机播放；上一首 / 下一首 / 停止、拖动进度、音量、收藏。默认输出为已连接的小爱音箱（没有可用音箱时回退本机浏览器），也可在右上角「输出」中切换。
 - **播放歌单设置**：可在“系统设置 → 播放与访问地址”中设置“播放歌单起始歌曲”（`从第一首开始` / `从随机一首开始`，默认随机一首）和“播放歌单播放方式”（`随机播放` / `顺序循环播放`，默认随机播放）。点击音乐库“播放全部”、通过语音“播放歌单 xxx”“播放 xxx”（回退到歌单）、“播放 xxx 的歌”（匹配歌单 / 歌手歌曲）开始播放歌单时，会按这两项设置选择起始歌曲并切换播放模式；显式点击“随机播放”按钮仍始终随机播放。
-- **系统设置**：采用左侧分类导航（账号与音箱 / 播放与访问 / 本地曲库 / 下载插件 / AI 推荐 / 在线与网络 / 关于），支持账号与 Cookie、扫码登录、音箱选择、局域网主机地址、音乐目录、忽略目录、在线代理、曲库刷新、设备刷新等；“本地曲库”的音乐目录字段提供“选择目录”按钮，打开与首次引导相同的目录选择对话框，从文件系统根目录开始浏览，支持上一级、根目录、输入绝对路径跳转、点击文件夹进入和选择当前目录，显示当前目录路径并校验读写权限；无读写权限、系统根目录以及 Linux/macOS 的 `/etc`、`/proc`、`/sys`、`/dev`、`/var`、`/tmp`、`/usr`、`/boot`、`/run`、`/bin`、`/sbin`、`/lib*` 等目录（macOS 另含 `/System`、`/Library`、`/private`、`/Applications`、`/cores`），Windows 的 `Windows`（含 System32）、`Program Files`、`Program Files (x86)`、`ProgramData`、`$Recycle.Bin`、`System Volume Information` 等目录不可选择，手动输入这些路径或无效路径也会被拒绝；修改音乐目录后会出现“迁移原音乐目录下的文件”选项（默认不勾选），勾选后保存会把原目录中的歌曲和子文件夹移动到新目录，不勾选则只切换目录、原文件保留在原处；其中“小米账号与音箱”中的“扫码登录”入口会打开米家 App 扫码登录弹窗，弹出二维码并自动轮询扫码状态，成功后自动刷新音箱列表并更新默认设备，也可用于重新登录或切换账号；“播放与访问地址”还提供“播放歌单起始歌曲”与“播放歌单播放方式”设置（默认随机一首 + 随机播放，旧配置缺少这两个字段时自动使用默认值），用于点击“播放全部”或语音开始播放歌单时选择起始歌曲与播放模式，显式点击“随机播放”按钮仍始终随机播放。
+- **系统设置**：采用左侧分类导航（账号与安全 / 账号与音箱 / 播放与访问 / 本地曲库 / 下载插件 / 语音插件 / AI 推荐 / 在线与网络 / 关于），支持访问账号管理（查看用户名 / 访问模式 / 会话过期时间、修改用户名或密码、查看并撤销活跃会话、退出当前登录 / 退出全部设备）、账号与 Cookie、扫码登录、音箱选择、局域网主机地址、音乐目录、忽略目录、在线代理、曲库刷新、设备刷新等；“语音插件”分类用于新增 / 编辑 / 上传 / 启用 / 禁用 / 删除语音扩展脚本并测试口令；“本地曲库”的音乐目录字段提供“选择目录”按钮，打开与首次引导相同的目录选择对话框，从文件系统根目录开始浏览，支持上一级、根目录、输入绝对路径跳转、点击文件夹进入和选择当前目录，显示当前目录路径并校验读写权限；无读写权限、系统根目录以及 Linux/macOS 的 `/etc`、`/proc`、`/sys`、`/dev`、`/var`、`/tmp`、`/usr`、`/boot`、`/run`、`/bin`、`/sbin`、`/lib*` 等目录（macOS 另含 `/System`、`/Library`、`/private`、`/Applications`、`/cores`），Windows 的 `Windows`（含 System32）、`Program Files`、`Program Files (x86)`、`ProgramData`、`$Recycle.Bin`、`System Volume Information` 等目录不可选择，手动输入这些路径或无效路径也会被拒绝；修改音乐目录后会出现“迁移原音乐目录下的文件”选项（默认不勾选），勾选后保存会把原目录中的歌曲和子文件夹移动到新目录，不勾选则只切换目录、原文件保留在原处；其中“小米账号与音箱”中的“扫码登录”入口会打开米家 App 扫码登录弹窗，弹出二维码并自动轮询扫码状态，成功后自动刷新音箱列表并更新默认设备，也可用于重新登录或切换账号；“播放与访问地址”还提供“播放歌单起始歌曲”与“播放歌单播放方式”设置（默认随机一首 + 随机播放，旧配置缺少这两个字段时自动使用默认值），用于点击“播放全部”或语音开始播放歌单时选择起始歌曲与播放模式，显式点击“随机播放”按钮仍始终随机播放。
 - **实时同步**：SSE 向前端推送播放器、曲库和设备状态，多标签页保持一致。
+- **在线更新与一键升级**：在“系统设置 → 关于”查看当前版本、检查最新发布并下载匹配当前平台的发布资源；校验 SHA-256 后替换当前可执行文件并自动重启服务。升级源地址由 `upgrade_url` 配置（默认 GitHub Releases），也可指向自建 JSON 版本清单，下载遵循 `proxy` 设置。升级要求服务用户对可执行文件目录有写权限；重启会清空内存中的网页会话，可能需要重新登录。发布包中的 `install.sh` 同样支持覆盖升级已安装的旧版本：识别已有安装目录与启动参数，保留配置/令牌/收藏/插件/音乐，备份旧程序（`minihomemusic.bak`）并在启动失败时回滚；旧版本 `setting.json` 首次启动时自动迁移并备份为 `setting.json.bak`。
 - **响应式界面**：桌面三栏布局与移动端紧凑布局；键盘空格可播放 / 暂停；保留 `prefers-reduced-motion`。
 
 ## 架构
@@ -59,12 +63,14 @@ MiniHomeMusic（小家音乐台）的目标是把“本地曲库 + 在线搜歌 
 minihomemusic/
 ├── main.go                     命令行入口、信号处理、HTTP 服务启动
 ├── internal/
+│   ├── auth/                   访问账号密码哈希、会话与 CSRF 管理
 │   ├── config/                 配置模型、默认值、旧 setting.json 兼容读取
 │   ├── model/                  统一 Track / Playlist / Device 模型
 │   ├── library/                曲库扫描、元数据、封面、歌词、时长解析、收藏
 │   ├── online/                 网易云搜索、音源解析缓存、Range 代理
 │   ├── xiaomi/                 小米登录、令牌持久化、MiNA 请求、ubus 播放控制
 │   ├── player/                 播放状态机、队列、输出切换、音箱定时器
+│   ├── voiceplugins/           语音插件脚本校验、加载、匹配与执行
 │   └── server/                 HTTP 路由、SSE、中间件、静态资源回退
 ├── web/                        React 19 + TypeScript + Vite 前端
 │   ├── src/                    页面与组件（音乐库、搜歌、队列、设置、底部播放器）
@@ -78,9 +84,10 @@ minihomemusic/
 
 运行时数据都在配置目录中：
 
-- `conf/setting.json`：应用配置，自动以 `0600` 权限保存。
+- `conf/setting.json`：应用配置，自动以 `0600` 权限保存（含访问账号用户名与密码哈希）。
 - `conf/.mi.token`：小米登录令牌（与旧版 `xiaomusic` 同名同格式）。
 - `conf/favorites.json`：收藏歌曲（含本地与在线歌曲元数据）。
+- `conf/voice_plugins/`：语音插件脚本与元数据索引（脚本文件 `<plugin_id>.js` 权限 `0600`，索引 `voice_plugins.json`，单脚本上限 256KB）。
 
 ## 快速开始
 
@@ -92,7 +99,7 @@ make build                 # 构建前端 + 编译单一二进制到 bin/minihom
 ./bin/minihomemusic -config ./conf/setting.json -music ./music
 ```
 
-打开 `http://localhost:8090`。首次运行会自动创建配置目录、配置文件和音乐目录。
+打开 `http://localhost:8090`。首次运行会自动创建配置目录、配置文件和音乐目录。首次访问页面时若尚未初始化访问账号，需要在局域网内创建管理员账号（用户名 2-32 个字符，密码至少 8 位并确认密码）；远程 / 公网客户端无法完成首次初始化。
 
 ### 打包发布
 
@@ -125,8 +132,18 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 - `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
 - `dist/minihomemusic`：若本次打包包含当前宿主平台，则指向该平台的最新二进制的符号链接
 - `dist/SHA256SUMS`：本次生成的全部二进制与压缩包的校验值
+- 仓库根目录 `updates.json` 与 `dist/updates.json`：在线升级 JSON 索引，记录每个版本的更新内容（`notes`）、发布时间与各平台升级文件（`name` / `size` / `sha256`）；升级文件与 `dist/updates.json` 位于同一目录，索引中的资源可直接填写同级文件名
+
+打包完成后会自动执行发布流程：
+
+1. 调用 `opencode run --auto` 根据上次发布以来的提交和未提交改动归纳当前版本的更新内容；
+2. 将当前版本的更新内容、升级文件和校验值写入 `updates.json`（保留历史版本条目并追加/更新当前版本），同时复制到 `dist/updates.json`；
+3. 版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），写入仓库根目录 `VERSION`；
+4. 在 Git 仓库中自动 `git add -A` 并提交当前改动，提交信息使用本次更新内容，随后创建本地 annotated tag `v<版本>`（如 `v1.0.33`）。
 
 交叉编译统一使用 `CGO_ENABLED=0`，Go 产物为静态单文件；构建前端只需要执行一次。Windows 压缩包需要系统提供 `zip` 或 `python3`，Linux / macOS 压缩包使用系统自带的 `tar`。
+
+> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。
 
 每次成功打包后，版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），版本号保存在仓库根目录的 `VERSION` 文件中；`make build` 也会使用该版本号。
 
@@ -230,19 +247,23 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
 
 ## 配置说明
 
-配置文件示例见 [`config.example.json`](config.example.json)。系统设置页面可修改除端口 / 监听地址之外的大部分选项；修改端口与监听地址请编辑 `setting.json` 或使用命令行参数。
+配置文件示例见 [`config.example.json`](config.example.json)。系统设置页面可修改除端口 / 监听地址、`trusted_proxies` 之外的大部分选项；修改端口、监听地址与 `trusted_proxies` 请编辑 `setting.json` 或使用命令行参数。
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `account` | `""` | 小米账号（手机号 / 邮箱 / 小米 ID） |
 | `password` | `""` | 小米账号密码（明文保存在 `0600` 配置文件中，读取接口不会返回） |
 | `cookie` | `""` | 可选登录 Cookie：`userId=...; passToken=...` 或 `userId=...; serviceToken=...` |
+| `web_username` | `""` | Web 访问用户名；首次在局域网打开页面时通过初始化页面创建，之后可在「系统设置 → 账号与安全」修改。为空表示尚未初始化访问账号 |
+| `web_password_hash` | `""` | Web 访问密码哈希（加盐 PBKDF2-HMAC-SHA256，210,000 次迭代），由程序写入；请勿手动填写明文密码或伪造哈希。为空表示尚未初始化访问账号，首次打开页面时会引导创建 |
+| `trusted_proxies` | `[]` | 可信任的反向代理 IP 或 CIDR 列表，例如 `["172.17.0.1", "10.0.0.0/8"]`；回环地址始终受信任。仅当请求来自受信任代理时才采信 `X-Forwarded-For` / `X-Real-IP` 与 `X-Forwarded-Proto`。不在设置页面中提供，请编辑 `setting.json` |
 | `hostname` | `""` | 小爱音箱访问本机的局域网地址，如 `http://192.168.1.10:8090`；详见下文 |
-| `bind` | `0.0.0.0` | 监听地址；改为 `127.0.0.1` 可只允许本机访问 |
+| `bind` | `0.0.0.0` | 监听地址；改为 `127.0.0.1` 可只允许本机访问（适合同机反向代理或配合 VPN） |
 | `port` | `8090` | HTTP 端口 |
 | `music_path` | `./music` | 音乐目录，可填绝对路径；一级子目录成为歌单。首次引导和“系统设置 → 本地曲库”均可手动填写或通过“选择目录”浏览选择（屏蔽系统目录与不可写目录）；修改时可通过 `PUT /api/settings` 的 `migrate_music_files` 选择是否迁移原目录文件 |
 | `device_did` | `""` | 默认小爱音箱的 `miotDID`；刷新设备后会自动选中第一台 |
-| `proxy` | `""` | 在线搜歌 / 在线播放使用的 HTTP 代理，如 `http://127.0.0.1:7890` |
+| `proxy` | `""` | 在线搜歌 / 在线播放使用的 HTTP 代理，如 `http://127.0.0.1:7890`；在线更新下载同样遵循该设置 |
+| `upgrade_url` | `https://github.com/xxNull-lsk/minihomemusic/releases` | 在线更新检查地址；默认为 GitHub Releases 页面，也可填自建 JSON 版本清单接口，说明见下文「在线更新与升级服务器」；可在“系统设置 → 关于”修改 |
 | `exclude_dirs` | `["tmp","cache","@eaDir",".git"]` | 扫描时忽略的子目录名 |
 | `online_source` | `netease` | 内置在线音源，目前为网易云 |
 | `plugin_list_url` | MusicFree 官方 `plugins.json` | MusicFree 插件列表订阅地址；可在“系统设置 → MusicFree 插件源”修改并刷新 |
@@ -254,9 +275,49 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
 | `ai_api_url` | `""` | 兼容 OpenAI Chat Completions 的接口地址；填写 `/v1` 结尾地址时会自动补全 `/chat/completions` |
 | `ai_api_key` | `""` | AI 接口 API Key（明文保存在 `0600` 配置文件中，读取接口不会返回；本地模型可留空） |
 | `ai_model` | `""` | AI 模型名称，如 `gpt-4o-mini`、`deepseek-chat` |
-| `ai_recommend_themes` | 默认 1 个「热门歌曲」主题 | 智能推荐主题数组，每项包含 `id`、`name`、`keywords`（个人喜好）、`directory`（下载目录，相对音乐目录，默认为主题名称）、`schedule_time`（本地时间 HH:MM，可多个逗号分隔）、`schedule_mode`（定时模式：`daily` 每天（默认，兼容旧配置）、`weekdays` 每周指定星期、`interval` 每隔 N 天）、`schedule_weekdays`（`weekdays` 模式使用，1-7 表示周一至周日，如 `[1,3,5]` 即周一、三、五）、`schedule_interval_days`（`interval` 模式使用，间隔天数 1-365）、`schedule_start_date`（`interval` 模式可选起始日期 YYYY-MM-DD，从该日期起按间隔计算；留空则按自然日序号每 N 天执行）、`voice_command`（语音唤醒命令）、`count`（1-30 首）、`schedule_enabled`（是否启用该主题的定时任务）；主题名称、下载目录、语音命令不能重复。旧版全局 `ai_recommend_enabled` 和 `ai_recommend_time/keywords/count` 会自动迁移到默认主题的 `schedule_enabled` 与相关字段 |
+| `ai_recommend_themes` | 默认 1 个「热门歌曲」主题 | 智能推荐主题数组，每项包含 `id`、`name`、`keywords`（个人喜好）、`directory`（下载目录，相对音乐目录，默认为主题名称）、`schedule_time`（本地时间 HH:MM，可多个逗号分隔）、`schedule_mode`（定时模式：`daily` 每天（默认，兼容旧配置）、`weekdays` 每周指定星期、`interval` 每隔 N 天）、`schedule_weekdays`（`weekdays` 模式使用，1-7 表示周一至周日，如 `[1,3,5]` 即周一、三、五）、`schedule_interval_days`（`interval` 模式使用，间隔天数 1-365）、`schedule_start_date`（`interval` 模式可选起始日期 YYYY-MM-DD，从该日期起按间隔计算；留空则按自然日序号每 N 天执行）、`voice_command`（语音唤醒命令）、`count`（1-30 首）、`schedule_enabled`（是否启用该主题的定时任务）、`created_at`（主题创建时间，RFC3339，由服务端首次保存时写入，旧配置加载时自动补齐）、`last_refreshed_at`（最后一次成功刷新时间，RFC3339，由服务端在刷新成功后写入；尚未刷新时为空）；主题名称、下载目录、语音命令不能重复，编辑已有主题时服务端会保留这两个时间戳。旧版全局 `ai_recommend_enabled` 和 `ai_recommend_time/keywords/count` 会自动迁移到默认主题的 `schedule_enabled` 与相关字段 |
 
 > 为兼容旧部署，程序仍识别 `MIMUSIC_CONFIG`、`MIMUSIC_MUSIC_PATH`、`MIMUSIC_PORT`、`MIMUSIC_BIND`、`MIMUSIC_LOG_LEVEL` 等旧环境变量；新旧变量同时存在时优先使用 `MINIHOMEMUSIC_*`。
+
+### 访问账号、会话与公网访问
+
+- 首次访问：若尚未初始化访问账号，打开 Web 界面会显示初始化页面，要求创建管理员账号（用户名 2-32 个字符，密码至少 8 位并确认密码）。首次初始化仅允许从局域网访问，远程 / 公网请求会返回 403 `lan_only`，请先在局域网内完成初始化。密码仅以加盐 PBKDF2-HMAC-SHA256（210,000 次迭代）哈希保存在 `setting.json` 的 `web_username` / `web_password_hash` 中，明文密码不会保存，也不会由 API 返回。
+- 认证范围：除 `GET /api/health`、`GET /api/auth/status`、`POST /api/auth/login`、`POST /api/auth/setup` 外，所有 `/api/*` 接口都需要登录；此外，下发给小爱音箱的 `/api/stream/*` 播放地址会自动附加 24 小时有效的 HMAC 签名参数 `st`，携带有效签名的流请求无需浏览器会话 Cookie（令牌绑定具体路径与查询参数，不能用于其他接口）。静态前端资源保持公开，以便加载登录页。
+- 会话与 CSRF：登录成功后下发 HttpOnly、SameSite=Lax 的会话 Cookie `mhm_session`（通过 HTTPS 或受信任代理转发 `X-Forwarded-Proto: https` 时附加 `Secure`），会话保存在内存中，7 天后过期，服务重启后需要重新登录。POST / PUT 等修改类请求必须携带 `X-CSRF-Token` 请求头（令牌由 `/api/auth/status`、`/api/auth/login`、`/api/auth/setup`、`/api/auth/account` 返回），缺失或不匹配返回 403 `csrf_failed`。
+- 登录限流：同一客户端 IP 在 15 分钟内登录失败或当前密码校验失败 5 次后会被锁定 15 分钟，返回 429 并携带 `Retry-After`。
+- 安全响应头：服务端为响应添加 `Content-Security-Policy`、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`Permissions-Policy`，HTTPS 请求还会返回 HSTS。
+- 账号管理：在「系统设置 → 账号与安全」可查看当前用户名、访问模式（局域网 / 公网）和会话过期时间；修改用户名 / 密码需验证当前密码，修改后会轮换当前会话 Cookie 与 CSRF Token 并退出其他所有会话；可查看活跃会话列表（IP、User-Agent、登录 / 最近活跃 / 过期时间、当前设备标记），撤销指定会话，或「退出当前登录」「退出全部设备」。如果忘记管理员密码，可停止服务后编辑 `setting.json` 清空 `web_username` 与 `web_password_hash`，重启后在局域网内重新初始化账号。
+- 公网访问范围：登录后，网页端可从公网使用曲库浏览、本地 / 在线 / 插件音频流播放、在线搜索、收藏、浏览器播放（`target: browser`）、下载和设置修改等功能。小爱音箱相关接口 `/api/devices*`、`/api/xiaomi/*`、`/api/voice/command`，以及音箱目标播放 / 控制（`/api/player/play`、`/api/player/target` 指定音箱，或共享播放器当前目标为音箱时的控制请求）仅限局域网，远程请求返回 403 JSON 错误码 `lan_only`。远程访问时 `/api/bootstrap` 与 `/api/events` 会隐藏设备列表、设备事件与设备 ID，前端隐藏音箱选项并固定使用浏览器播放。
+- 局域网判定与 `trusted_proxies`：客户端 IP 默认取直接连接对端地址；回环地址、RFC1918 / ULA 私有地址和链路本地地址视为局域网。若服务位于同机回环反向代理之后，或代理地址位于 `trusted_proxies`（IP 或 CIDR 数组，例如 `["172.17.0.1", "10.0.0.0/8"]`，回环始终受信任）中，则采信 `X-Forwarded-For`（或 `X-Real-IP`）与 `X-Forwarded-Proto`，从最靠近服务端的跳数往前解析，并忽略可伪造的最左端条目。`trusted_proxies` 不在设置页面中提供，请直接编辑 `setting.json`。
+
+> **重要**：反向代理必须转发真实客户端 IP 与协议头。如果代理未转发 `X-Forwarded-For` / `X-Real-IP`，远程请求会以代理 / 回环地址被识别为局域网来源，设备接口也会变得可远程访问；请同时转发 `X-Forwarded-Proto`，以便 HTTPS 下会话 Cookie 正确带上 `Secure`。
+
+Nginx 反向代理示例（同机代理，服务监听 `127.0.0.1:8090`）：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name music.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/music.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/music.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+- 公网暴露建议：务必使用 HTTPS 反向代理（Caddy / Nginx）或 VPN，不要把明文 HTTP 直接暴露到公网。反向代理与服务在同一台机器时可将 `bind` 设为 `127.0.0.1`（命令行 `-listen 127.0.0.1` 或 `setting.json`）；Docker 或独立主机上的代理等非回环来源需将该代理 IP / 网段加入 `trusted_proxies`。
 
 ### 小爱音箱的“主机地址”
 
@@ -265,6 +326,7 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
 - 推荐填写本机的局域网地址，例如 `http://192.168.1.10:8090`。设置页面会列出检测到的本机局域网地址，点击即可填入。
 - 留空时服务端会使用当前浏览器请求的 Host。若你用 `http://localhost:8090` 打开页面，下发给音箱的地址也会是 localhost，音箱将无法访问。
 - 修改后请点击“保存更改”；正在以音箱为输出时，建议先停止播放再切换。
+- 服务端下发给音箱的音频地址会自动附加 24 小时有效的 HMAC 签名参数 `st`，因此音箱无需登录 Cookie 即可拉取音频；令牌绑定具体路径与查询参数，不能用于访问其他接口。
 
 ### MusicFree 插件源
 
@@ -290,7 +352,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 - 在“系统设置 → AI 自动选歌与智能推荐”中填写 AI 接口地址、模型名称、API Key（可选），可点击“检测”按钮：会使用当前填写但尚未保存的地址/模型/API Key（API Key 留空时复用已保存值）发送一条短消息，并显示连接成功、模型名、耗时和模型回复。
 - 接口需兼容 OpenAI Chat Completions（`POST /chat/completions`，使用 `Authorization: Bearer <API Key>`）；兼容 OpenAI、DeepSeek、OpenCode Go 等常见服务及本地兼容服务。请求会自动附带 `User-Agent: MiniHomeMusic/<版本>` 和稳定的 `x-opencode-session` 会话头，以兼容 OpenCode Go 的路由要求；日志仅记录模型名、选中歌曲和理由，不记录 API Key。
 - **AI 自动选歌**：勾选“启用 AI 自动选歌”后，语音口令“播放本地歌曲 / 播放本地音乐”在曲库未命中、完成内置网易云与 MusicFree 插件搜索后，会把搜索候选（最多前 10 个）交给大模型，由模型返回最匹配的候选编号，再优先下载该歌曲；若该候选下载失败，仍会继续尝试其余候选。AI 接口调用失败、超时或返回格式异常时会记录警告并回退到原有本地匹配排序；若模型明确返回无匹配（`index: -1`），则不会下载歌曲并返回提示。
-- **AI 定时智能推荐（多主题）**：在设置页“AI推荐主题”中以摘要列表展示所有主题（主题名称、定时启用 / 未启用徽标、下载目录、可读的定时计划、每次数量、语音命令和个人喜好）；点击“新增主题”或每项“修改”按钮，在“新增 AI 推荐主题 / 修改 AI 推荐主题”对话框中新增或编辑主题（点击确认按钮“添加主题” / “保存修改”后会自动保存设置，无需再点击页面右上角的“保存更改”），例如：
+- **AI 定时智能推荐（多主题）**：在设置页“AI推荐主题”中以摘要列表展示所有主题（主题名称、定时启用 / 未启用徽标、下载目录、可读的定时计划、创建时间、最后刷新时间、每次数量、语音命令和个人喜好）；点击“新增主题”或每项“修改”按钮，在“新增 AI 推荐主题 / 修改 AI 推荐主题”对话框中新增或编辑主题（点击确认按钮“添加主题” / “保存修改”后会自动保存设置，无需再点击页面右上角的“保存更改”），例如：
   - 热门歌曲：默认目录 `热门歌曲`，每天 `08:00`，语音命令 `刷新本地热门歌曲`；
   - 轻音乐：默认目录 `轻音乐`，每天 `09:00`，个人喜好 `钢琴、久石让、放松`，语音命令 `刷新本地轻音乐`；
   - 英文歌曲 / 乡村音乐 / 钢琴曲 / 萨克斯：各自独立目录、定时计划、个人喜好与语音唤醒命令。
@@ -301,7 +363,8 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 ### 首次打开与账号绑定
 
-- 当没有已验证的小米登录会话（`.mi.token` 中同时存在落库的 userId 与 serviceToken）时，打开页面会先显示绑定引导页，而不是直接进入音乐库。仅保存了账号密码但登录尚未成功，也仍会进入引导页，方便改用扫码或 Cookie。
+- 首次访问 Web 界面时，若尚未创建访问账号，会先显示初始化页面，要求在本机局域网内创建管理员账号（用户名 2-32 个字符，密码至少 8 位并确认密码）；首次初始化仅允许局域网客户端执行，远程 / 公网请求会返回 403 `lan_only`。
+- 创建并登录管理员账号后，当没有已验证的小米登录会话（`.mi.token` 中同时存在落库的 userId 与 serviceToken）时，打开页面会显示绑定引导页，而不是直接进入音乐库。仅保存了账号密码但登录尚未成功，也仍会进入引导页，方便改用扫码或 Cookie。
 - 引导页默认选中并优先展示 **米家扫码**（标签顺序依次为“米家扫码 / 账号密码 / Cookie 登录”）：进入页面即自动生成米家 App 登录二维码，打开手机米家 App → 扫一扫 → 确认登录；扫码成功后会自动刷新设备并进入绑定成功步骤。若密码正确但小米返回 `securityStatus=16`（新设备风控 / 二次验证），推荐使用此方式；旧版经验也表明跨设备短信验证经常无效。
 - 原有两种方式仍可选：
   - **账号密码**：正常小米账号密码登录；
@@ -316,11 +379,13 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 - 填入小米账号密码后点击“保存更改”，页面会自动刷新设备；也可以单独点击“刷新设备”。登录成功后令牌写入 `conf/.mi.token`，之后的请求优先复用令牌。
 - 如果密码正确但仍报错：请先查看错误提示或下载诊断日志。典型情况是小米 `serviceLoginAuth2` 返回 `code=0`、`result=ok` 但 `securityStatus=16` 并缺少 `nonce/ssecurity/location` —— 这表示密码已通过，但账号/设备触发了新设备二次验证，密码流程无法取得 serviceToken；请改用“米家扫码”登录（绑定引导页或系统设置的“扫码登录”）。日志会记录 `security_status=16`、`password_accepted=true`、`has_notification_url=true` 等脱敏字段。
 - 复用旧版 `xiaomusic` 的登录状态：把旧配置目录下的 `.mi.token` 复制到新的配置目录即可（令牌格式兼容）；`setting.json` 中的 `account`、`password`、`hostname`、`port`、`music_path`、旧字段 `mi_did` 等常用字段也能被直接读取，保存后写回精简后的新格式。
-- **安全提示**：配置文件和令牌文件权限为 `0600`，但密码 / Cookie 为明文保存；服务默认没有内置登录鉴权并监听 `0.0.0.0`，请只在可信局域网使用，或通过防火墙 / 反向代理限制访问，也可将 `bind` 设为 `127.0.0.1` 后通过本机反向代理暴露。
+- **安全提示**：配置文件和令牌文件权限为 `0600`。Web 访问账号的密码仅以加盐 PBKDF2-HMAC-SHA256 哈希保存，不会明文存储；但小米账号 `password` / `cookie` 仍为明文保存在 `setting.json` 中，请妥善保护配置目录。服务内置登录鉴权、会话 Cookie 与 CSRF 校验，登录后网页端可经 HTTPS 反向代理从公网访问；小爱音箱设备接口与音箱播放控制仍仅限局域网。公网部署请务必使用 HTTPS 反向代理或 VPN，确保代理转发真实客户端 IP 与协议头，并可将 `bind` 设为 `127.0.0.1` 仅监听本机回环。
 
 ### 用语音播放服务器里的音乐
 
 启用语音口令后（默认开启），可以直接对小爱音箱说（口令前可加“小爱同学”“请”“帮我”等，句尾常见标点和“吧 / 啊 / 呀”等语气词会被忽略）：
+
+语音指令的匹配顺序为：内置语音口令 → AI 推荐主题唤醒命令 → 已启用的语音插件（按安装顺序），首个命中即执行；语音插件命中时，语音轮询日志会记录意图 `voice_plugin`。
 
 - **播放歌曲 / 音乐**：`播放歌曲 <歌名>`、`播放音乐 <歌名>`，以及原有的 `播放本地歌曲 <歌名>`、`播放本地音乐 <歌名>`（如“播放歌曲 卡农”“播放本地音乐 晴天”）
   - 优先在本地曲库中按歌名 / 歌手 / 专辑 / 文件名模糊匹配；同一文件夹歌单会成为当前播放队列，因此之后说“下一首”可继续播放同歌单歌曲。
@@ -353,12 +418,148 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
     -d '{"query":"播放本地歌曲 卡农"}'
   ```
 
+### 语音插件
+
+MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。
+
+脚本使用 CommonJS 格式（`module.exports = {...}` 或 `exports...`），示例如下：
+
+```js
+module.exports = {
+  name: "我的语音插件",
+  version: "1.0.0",
+  author: "allan",
+  description: "用 JS 扩展语音指令",
+  timeout_ms: 30000, // 可选，默认 30000，最大 300000
+  commands: [
+    {
+      id: "greet",                    // 可选
+      description: "打个招呼",         // 可选，显示在管理列表
+      match: "打个招呼",               // 字符串精确匹配（规范化后）；也可用正则字面量 /.../flags 或数组
+      handler(ctx, match) { return "你好，语音插件已执行"; }
+    },
+    {
+      id: "calc",
+      description: "计算两个数字之和",
+      match: /^计算 (\d+) 加 (\d+)$/,
+      handler(ctx, match) { return String(Number(match[1]) + Number(match[2])); }
+    },
+    {
+      id: "time",
+      description: "调用外部程序获取时间",
+      match: "查看系统时间",
+      handler(ctx) {
+        const res = ctx.exec("date", ["+%Y-%m-%d %H:%M:%S"]);
+        return res.stdout.trim();
+      }
+    },
+    {
+      id: "weather",
+      description: "调用网络接口",
+      prefix: "查询天气",              // 前缀匹配，前缀后的文本放在 ctx.arg
+      handler(ctx) {
+        const res = ctx.http.get("https://api.example.com/weather?city=" + encodeURIComponent(ctx.arg.trim()));
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = JSON.parse(res.body);
+        return data.summary || res.body;
+      }
+    }
+  ]
+};
+```
+
+**指令匹配与返回值**
+
+- `commands` 也可以是普通对象，把精确短语映射到处理函数，例如 `commands: { "打开客厅灯": (ctx) => { ... } }`。
+- 支持的匹配方式：
+  - `match` 字符串：对规范化后的口令做精确匹配；
+  - `match` 正则字面量 `/.../flags`：对规范化后的口令测试，捕获组作为 `handler` 的第二个参数 `match` 传入；
+  - `match` 数组：可混合字符串与正则；
+  - `prefix` 字符串或数组：前缀匹配，前缀后的剩余文本通过 `ctx.arg` 获取。
+- 处理函数可以是同步或异步（返回 Promise）函数。
+- 返回值规则：字符串直接作为语音结果；返回带字符串 `message` 字段的对象时使用 `message`；返回 `null` / `undefined` 时使用默认结果“语音插件「名称」已执行”；其他返回值会转为 JSON 字符串。
+- 口令规范化规则与内置语音口令一致：去掉开头的“小爱同学” / “小爱音箱”、请 / 帮我等礼貌前缀，以及首尾空白和标点。
+- 匹配顺序为：内置语音口令 → AI 推荐主题语音唤醒命令 → 已启用的语音插件（按安装顺序）；首个命中的指令执行。语音轮询日志会记录意图 `voice_plugin`。
+
+**处理上下文 `ctx`**
+
+- `ctx.rawQuery`：识别到的原始文本；`ctx.query`：规范化后的口令文本；`ctx.arg`：前缀匹配后的剩余文本（无则为空字符串）。
+- `ctx.device`：`{did, device_id, name, hardware}`；`ctx.plugin`：`{id, name}`。
+- `ctx.exec(program, args?, options?)`：不经过 Shell 直接运行外部程序。`args` 为字符串数组（默认 `[]`）；`options` 支持 `{timeout_ms?, cwd?, env?}`（`timeout_ms` 默认 15000，最大 300000；`env` 对象会合并进继承的环境变量）。返回 `{exit_code, stdout, stderr}`；非零退出码会正常返回（通过 `exit_code` 判断），启动失败或超时会抛出异常；`stdout` / `stderr` 各自上限 1MB。
+- `ctx.execShell(command, options?)`：使用 `sh -c`（Unix）或 `cmd /C`（Windows）执行命令，返回值和 `options` 约定与 `ctx.exec` 相同。
+- `ctx.http.request(options)`：`options` 支持 `{url, method?, headers?, body?, json?, timeout_ms?}`。默认 `GET`；`json` 会序列化为 JSON 并设置 `Content-Type: application/json`；`timeout_ms` 默认 15000，最大 300000；响应体大小有限制。返回 `{status, ok, headers, body}`；网络错误或超时会抛出异常，HTTP 4xx / 5xx 不会抛出（请检查 `res.ok` / `res.status`）。
+- `ctx.http.get(url, options?)`：GET 快捷方法；`ctx.http.post(url, body?, options?)`：POST 快捷方法，`body` 为对象时自动序列化为 JSON；其他方法可使用 `ctx.http.request`。
+- `ctx.log(...args)`：写入应用诊断日志的插件命名空间；`console.log` / `info` / `warn` / `error` 也会映射到应用日志。
+- 不支持 Node.js 的 `require` / 模块加载，脚本需自包含：进程与网络访问请使用上述 `ctx` 辅助方法。支持标准 JavaScript 内建对象、Promise 与异步处理函数。每个插件执行受顶层 `timeout_ms` 限制（默认 30 秒，最大 5 分钟），各辅助调用另有自己的超时限制。
+
+**接口与安全提示**
+
+- 语音插件管理接口（`/api/voice/plugins*`，详见下文 HTTP API 概览）与其他管理接口一样需要已登录会话与 `X-CSRF-Token`，但不受局域网限制。
+- 保存脚本前会先校验并编译，脚本无效时返回 400 与编译错误；运行期错误和超时会记录日志并作为错误返回。
+- 脚本在服务进程内以服务运行用户的系统权限执行，能够运行外部程序并访问网络。请只安装可信来源的脚本，并把语音插件管理视同管理员 / Shell 权限；公网暴露时请使用 HTTPS 反向代理和强账号密码。服务端诊断日志会记录插件 ID、名称以及插件通过 `ctx.log` / `console` 输出的消息，请勿在脚本中输出密钥等敏感信息。忘记某个语音插件时，可在界面中禁用 / 删除，或停止服务后删除 `conf/voice_plugins/` 下对应脚本文件与索引记录。
+
 ### 诊断日志
 
 - 运行日志同时写入标准输出（systemd 下可用 `journalctl -u minihomemusic` 查看）和内存环形缓冲（最近约 512 KiB）。
 - 在“系统设置 → 关于 MiniHomeMusic”可点击“下载诊断日志”或“查看最近日志”；绑定引导页出错时也可直接下载。
 - 日志会严格脱敏：不记录密码、Cookie、token、`ssecret`、签名参数、二维码 ticket/URL、通知验证链接；只记录阶段、状态码、错误码、`securityStatus`、字段是否存在、cookie 名称与响应长度等定位信息。
 - 也提供 `GET /api/logs`（纯文本）和 `GET /api/logs?download=1`（附件 `minihomemusic.log`）。
+
+### 在线更新与升级服务器
+
+- 在“系统设置 → 关于”可查看当前版本、检查更新（`GET /api/system/update/check`）、下载并应用更新（`POST /api/system/update/apply`）以及查看升级状态（`GET /api/system/update/status`）。
+- 更新源地址由 `upgrade_url` 配置（默认 `https://github.com/xxNull-lsk/minihomemusic/releases`），可在设置中修改，也可写入 `setting.json`。当地址为 `https://github.com/<owner>/<repo>/releases`（以及 `/releases/latest`、`/releases/tag/<tag>`）时，后端调用 GitHub API 获取最新或指定标签的 Release；其他地址按 JSON 版本索引解析。
+- 支持 JSON 索引文件方式升级：索引记录多个版本 `versions`，每个版本包含 `version`、`notes`（该版本的更新内容）、`published_at`、`assets` 等字段；升级文件与 JSON 文件放在同级目录，`assets` 中可以只写文件名（`name`），后端会自动以 JSON 所在目录为基准解析下载地址。打包脚本会生成/维护这种索引并输出到仓库根目录 `updates.json` 与 `dist/updates.json`。
+- 升级流程：按当前系统与 CPU 架构选择匹配的发布资源，下载后校验 SHA-256（优先使用发布资源自带的 digest / `SHA256SUMS` 清单）。替换前先把当前程序备份为 `minihomemusic.bak`，校验当前 `setting.json` 为有效 JSON 并备份为 `setting.json.bak`，再写入升级回退标记、替换可执行文件并自动重启。下载请求遵循 `proxy` 设置；服务重启会清空内存中的网页登录会话，用户可能需要重新登录。
+- 启动与回退：新版本启动成功后会删除升级回退标记并保留备份；如果新版本在加载配置、初始化服务或监听端口/启动阶段失败，会自动恢复 `minihomemusic.bak` 和 `setting.json.bak` 后重启旧版本。替换文件前的重启失败也会在当前进程内恢复旧版本并重试启动。
+- 配置兼容：升级前若 `setting.json` 不是有效 JSON 会取消升级；配置读写会保留当前版本不认识的顶层字段，并在读取旧版本配置时自动补齐/迁移新字段（迁移前保留 `setting.json.bak`），确保旧版本升级到新版本以及回退时配置可用。
+- 权限要求：运行服务的用户必须对可执行文件所在目录有写权限，否则升级会失败并返回错误。
+
+自建 JSON 索引（如 `https://example.com/minihomemusic/updates.json`）推荐格式如下，升级文件与索引位于同一目录：
+
+```json
+{
+  "name": "MiniHomeMusic",
+  "latest_version": "1.0.33",
+  "updated_at": "2026-12-23T00:00:00Z",
+  "versions": [
+    {
+      "version": "1.0.33",
+      "tag_name": "v1.0.33",
+      "published_at": "2026-12-23T00:00:00Z",
+      "notes": "### 本次更新\n- 支持 JSON 索引升级\n- 自动生成升级索引",
+      "assets": [
+        {
+          "name": "minihomemusic-v1.0.33-linux-amd64.tar.gz",
+          "size": 6263729,
+          "sha256": "optional sha256 hex"
+        },
+        {
+          "name": "minihomemusic-v1.0.33-linux-amd64",
+          "size": 16580792,
+          "sha256": "optional sha256 hex"
+        }
+      ]
+    },
+    {
+      "version": "1.0.32",
+      "tag_name": "v1.0.32",
+      "published_at": "2026-12-22T00:00:00Z",
+      "notes": "上一版本的更新内容",
+      "assets": [
+        {
+          "name": "minihomemusic-v1.0.32-linux-amd64.tar.gz"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- 后端会从 `versions`（也兼容 `releases` 字段或顶层版本数组）中选择版本号最高的条目作为最新版本；每个版本的 `notes` 保留该版本的升级内容。
+- 升级文件与 JSON 同级时，资源可以只写 `name`（也支持 `file` / `path`）；如果写 `url`，相对路径同样以 JSON 文件所在目录为基准解析，也可以使用绝对 URL。
+- 资源 `name` 必须包含对应的平台标识（`linux-amd64`、`linux-arm64`、`linux-arm`、`darwin-amd64`、`darwin-arm64`、`windows-amd64`、`windows-arm64`），且为 `.tar.gz` / `.zip` 发布压缩包或原始可执行文件（Windows 为 `.exe`）。
+- 仍然兼容旧版单版本清单格式（顶层 `version` / `notes` / `assets`），也接受 GitHub API 风格的 JSON（`tag_name`、`body`、`html_url`、`assets[].browser_download_url`、`digest` 等字段）。
 
 ### 文件夹歌单管理
 
@@ -390,15 +591,32 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/bootstrap` | 一次性返回配置、设备、曲库摘要、收藏、播放器状态 |
+| `GET` | `/api/health` | 健康检查（无需登录） |
+| `GET` | `/api/auth/status` | 查询访问账号是否已初始化、当前登录状态、用户名、访问模式、会话过期时间与 CSRF Token（无需登录） |
+| `POST` | `/api/auth/setup` | 首次创建管理员账号（仅局域网；用户名 2-32 个字符、密码至少 8 位并确认） |
+| `POST` | `/api/auth/login` | 登录并下发会话 Cookie 与 CSRF Token |
+| `POST` | `/api/auth/logout`、`/api/auth/logout-all` | 退出当前登录 / 退出全部设备 |
+| `GET` | `/api/auth/sessions` | 查看活跃会话列表（IP、User-Agent、登录 / 最近活跃 / 过期时间等） |
+| `POST` | `/api/auth/sessions/revoke` | 撤销指定会话 |
+| `PUT` | `/api/auth/account` | 修改用户名 / 密码（需验证当前密码，轮换当前会话 Cookie 与 CSRF Token 并退出其他会话） |
+| `GET` | `/api/bootstrap` | 一次性返回配置、设备、曲库摘要、收藏、播放器状态（远程访问时隐藏设备信息） |
 | `GET` | `/api/logs` | 最近的脱敏诊断日志（`?download=1` 下载附件） |
-| `GET` | `/api/events` | SSE：`player` / `library` / `devices` 事件 |
-| `GET` / `PUT` | `/api/settings` | 读取 / 保存配置（密码与 Cookie 不回显）；`PUT` 可传可选布尔字段 `migrate_music_files`（配合 `music_path`，表示是否迁移旧音乐目录文件） |
+| `GET` | `/api/events` | SSE：`player` / `library` / `devices` 事件（远程访问时不推送设备事件） |
+| `GET` / `PUT` | `/api/settings` | 读取 / 保存配置（小米密码与 Cookie 不回显，访问账号信息通过 `/api/auth/status` 获取；`PUT` 可传可选布尔字段 `migrate_music_files`（配合 `music_path`，表示是否迁移旧音乐目录文件）；另含 `upgrade_url` 更新源地址） |
 | `GET` | `/api/system/dirs?path=<绝对路径>` | 列出指定目录的子文件夹、当前路径及是否可写；省略 `path` 默认为文件系统根目录；屏蔽系统目录，拒绝相对路径、无效路径和非文件夹 |
+| `GET` | `/api/system/update/check` | 检查最新版本（使用 `upgrade_url`，下载与检查遵循 `proxy` 设置） |
+| `POST` | `/api/system/update/apply` | 下载匹配当前平台的发布资源，校验 SHA-256 后替换可执行文件并重启服务；需要可执行文件目录写权限，重启后会话失效、可能需重新登录 |
+| `GET` | `/api/system/update/status` | 查询在线升级状态 |
 | `GET` | `/api/devices`、`/api/devices/status` | 设备列表 / 音箱播放状态 |
 | `POST` | `/api/devices/refresh`、`/api/devices/tts` | 登录并刷新设备 / 发送语音测试 |
 | `POST` / `GET` | `/api/xiaomi/qr/start`、`/api/xiaomi/qr/status` | 创建米家扫码登录二维码 / 轮询扫码状态 |
 | `POST` | `/api/voice/command` | 模拟语音口令（与对话轮询共用匹配 / 执行逻辑，便于测试） |
+| `GET` | `/api/voice/plugins` | 列出语音插件（返回 `{plugins: VoicePluginInfo[]}`） |
+| `POST` | `/api/voice/plugins/save` | 新增或更新语音插件，请求体 `{id?, file_name?, script, enabled?}`，返回 `{plugin}`；脚本无效时返回 400 与编译错误 |
+| `POST` | `/api/voice/plugins/upload` | 上传本地 `.js` / `.cjs` 文件（multipart 字段 `file`），返回 `{plugin}` |
+| `POST` | `/api/voice/plugins/toggle` | 启用 / 禁用语音插件，请求体 `{id, enabled}`，返回 `{plugin}` |
+| `POST` | `/api/voice/plugins/remove` | 删除语音插件，请求体 `{id}`，返回 `{ok: true}` |
+| `POST` | `/api/voice/plugins/test` | 测试语音口令匹配与执行，请求体 `{query, id?}`，返回 `{matched, plugin_id?, plugin_name?, command_id?, result?, error?, hint?}`；传入 `id` 时即使插件已禁用也会测试该插件，不传时测试已启用插件；执行错误通过 `error` 返回且 HTTP 状态为 200 |
 | `POST` | `/api/ai/test` | 检测当前 / 已保存的 AI 大模型配置 |
 | `POST` | `/api/recommend/refresh` | 立即通过 AI 刷新智能推荐主题（可选 `theme_id`，省略则刷新全部主题） |
 | `GET` | `/api/plugins`、`/api/plugins/store` | 已安装插件列表 / 插件订阅列表 |
@@ -420,6 +638,8 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 | `POST` | `/api/player/mode`、`volume`、`target`、`seek`、`sync` | 模式、音量、输出目标、进度 |
 | `POST` | `/api/player/queue/remove`、`queue/clear` | 队列操作 |
 
+> 除 `GET /api/health`、`GET /api/auth/status`、`POST /api/auth/login`、`POST /api/auth/setup` 外，所有 `/api/*` 接口都需要有效的会话 Cookie；下发给小爱音箱的 `/api/stream/*` 地址会自动附加 24 小时有效的 HMAC 签名参数 `st`，携带有效签名令牌的流请求可免会话 Cookie（令牌绑定路径与查询参数）。POST / PUT 等修改类请求还必须携带 `X-CSRF-Token` 请求头，缺失或不匹配返回 403（`code: csrf_failed`）。`/api/devices*`、`/api/xiaomi/*`、`/api/voice/command` 以及指定音箱目标或当前音箱输出时的播放控制仅限局域网，远程请求返回 403（`code: lan_only`）；语音插件管理接口（`/api/voice/plugins*`）需要会话与 CSRF，但不受局域网限制；远程 `/api/bootstrap` 与 `/api/events` 不返回设备列表、设备事件和设备 ID。
+
 ## 开发与测试
 
 ```bash
@@ -438,7 +658,7 @@ make vet
 
 无需 Node 的快速构建：`make build-go` 使用仓库里已有的 `web/dist`；修改前端后执行 `make web` 或 `make build` 重新生成。
 
-当前测试覆盖配置读写与旧字段兼容、目录列表接口与系统目录屏蔽、修改音乐目录的迁移与不迁移（含嵌套目录 / 文件占用校验）、AI 自动选歌配置校验 / OpenAI 请求与响应解析 / AI 配置检测接口 / 语音自动下载选歌 / 失败回退 / 多主题智能推荐配置迁移与校验（含 `weekdays` / `interval` 定时模式校验与日期匹配、设置 API 读写）/ 主题独立目录与语音命令刷新 / 智能推荐缓存刷新、曲库扫描 / 时长解析 / 收藏、文件夹歌单信息列表 / 新建 / 改名 / 删除与歌曲移动 / 复制 / 删除（含空文件夹列表、重名处理、重命名同步、收藏同步）、主题改名同步重命名歌单目录、在线搜索解析与 Range 代理、在线下载与文件复用、搜索结果下载接口（默认目录 / 自定义目录 / 插件歌曲 / 目录越界校验）、单文件加入曲库、语音自然口令解析与播放回退顺序（`播放歌曲 / 播放音乐` 前缀变体、`播放 <名称>` 的本地歌曲→歌单→在线搜索、`播放 <歌手或歌单名> 的歌` 的本地歌单→本地歌手歌曲→在线搜索）、语音未命中自动搜索下载与候选回退（含 MusicFree 插件下载）、MusicFree 插件安装 / 更新 / 启用 / 变量 / 搜索 / 取链 / 下载 / 流代理与 JS 模块兼容层、播放器状态机（含模拟音箱与切歌 fade 分支）、小米登录解析与签名辅助、`securityStatus=16` 二次验证归类与日志脱敏、米家扫码初始化与轮询状态、切歌渐入渐出的音量序列 / 失败恢复、日志环形缓冲、HTTP API 与 SSE 等；`go test ./... -race` 全部通过。
+当前测试覆盖配置读写与旧字段兼容、访问账号初始化 / 登录 / 会话生命周期 / 账号修改与会话撤销、登录限流与 Secure Cookie、远程访问限制（网页功能可用但设备 API 返回 `lan_only`、远程 SSE 隐藏设备信息）与客户端 IP / 局域网判定、目录列表接口与系统目录屏蔽、修改音乐目录的迁移与不迁移（含嵌套目录 / 文件占用校验）、AI 自动选歌配置校验 / OpenAI 请求与响应解析 / AI 配置检测接口 / 语音自动下载选歌 / 失败回退 / 多主题智能推荐配置迁移与校验（含 `weekdays` / `interval` 定时模式校验与日期匹配、设置 API 读写）/ 主题独立目录与语音命令刷新 / 智能推荐缓存刷新、曲库扫描 / 时长解析 / 收藏、文件夹歌单信息列表 / 新建 / 改名 / 删除与歌曲移动 / 复制 / 删除（含空文件夹列表、重名处理、重命名同步、收藏同步）、主题改名同步重命名歌单目录、在线搜索解析与 Range 代理、在线下载与文件复用、搜索结果下载接口（默认目录 / 自定义目录 / 插件歌曲 / 目录越界校验）、单文件加入曲库、语音自然口令解析与播放回退顺序（`播放歌曲 / 播放音乐` 前缀变体、`播放 <名称>` 的本地歌曲→歌单→在线搜索、`播放 <歌手或歌单名> 的歌` 的本地歌单→本地歌手歌曲→在线搜索）、语音未命中自动搜索下载与候选回退（含 MusicFree 插件下载）、MusicFree 插件安装 / 更新 / 启用 / 变量 / 搜索 / 取链 / 下载 / 流代理与 JS 模块兼容层、语音插件脚本校验 / 保存 / 上传 / 启停 / 删除 / 匹配（精确、正则、前缀、数组）/ 执行上下文（exec、execShell、http、日志）/ 超时与错误返回 / 测试命令、播放器状态机（含模拟音箱与切歌 fade 分支）、小米登录解析与签名辅助、`securityStatus=16` 二次验证归类与日志脱敏、米家扫码初始化与轮询状态、切歌渐入渐出的音量序列 / 失败恢复、日志环形缓冲、HTTP API 与 SSE 等；`go test ./... -race` 全部通过。
 
 此外还使用无头 Firefox（WebDriver / geckodriver）做过端到端检查：首次打开的绑定引导（表单校验、账号 / 米家扫码 / Cookie 切换、跳过与横幅重开、密码登录 `securityStatus=16` 错误提示与扫码 / Cookie 回退、绑定成功结果页、模拟设备进入主界面）、真实米家二维码生成与图片加载、移动端二维码布局、日志下载接口、本地曲库播放与暂停 / 恢复 / 切歌、在线搜歌与真实在线音频播放、收藏、队列移除 / 清空确认、曲库筛选、输出菜单、设置保存与设备报错提示、桌面与移动端布局及水平溢出检查均通过。
 
@@ -450,10 +670,10 @@ MiniHomeMusic 在协议与控制思路上参考了 [xiaomusic](https://github.co
 
 ### MiniHomeMusic 的主要特点
 
-- **单文件部署与现代界面**：Go 标准库后端 + `go:embed` 内嵌 React 19 前端，运行时不依赖 Python、Node.js、ffmpeg 或 yt-dlp；响应式桌面 / 手机界面、SSE 多端实时同步、首次打开绑定引导（默认米家扫码，可暂不绑定）、分类设置页、语音帮助与首次语音引导、脱敏诊断日志下载。
+- **单文件部署与现代界面**：Go 标准库后端 + `go:embed` 内嵌 React 19 前端，运行时不依赖 Python、Node.js、ffmpeg 或 yt-dlp；响应式桌面 / 手机界面、SSE 多端实时同步、首次打开创建管理员账号（仅局域网）与登录会话 / CSRF / 登录限流保护、「系统设置 → 账号与安全」账号与会话管理、首次打开绑定引导（默认米家扫码，可暂不绑定）、分类设置页、语音帮助与首次语音引导、脱敏诊断日志下载。
 - **本地曲库与歌单管理**：递归扫描和标签 / 封面 / 歌词读取；“全部歌曲 / 我的收藏 / 最近添加”；一级目录文件夹歌单的新建 / 改名 / 删除（删除会同步处理歌曲文件）、歌单内歌曲移动 / 复制 / 删除；修改音乐目录时可选迁移原文件；目录选择器从根目录浏览并屏蔽系统目录。
 - **在线搜索与 MusicFree 插件**：内置网易云搜索、Range 播放代理与结果下载（可保存到已有或新建子目录）；MusicFree CommonJS 插件通过内置 goja VM 直接运行，不依赖 Node.js 子进程，支持官方插件列表刷新、URL 安装、本地上传、更新、启用 / 禁用、调整顺序、插件变量，并兼容 `axios`、`cheerio`、`crypto-js`、`dayjs`、`he`、`qs`、`big-integer`、`webdav` 等常用模块。
-- **小爱音箱与语音口令**：支持账号密码、Cookie 与米家扫码登录，设备发现、默认设备、推送 URL 播放、暂停 / 继续 / 停止、音量同步和 TTS；语音口令覆盖播放本地歌曲 / 歌手歌曲 / 歌单、在线搜索下载回退、播放控制、模式切换、收藏、AI 主题刷新，并可将在线歌曲自动下载到“自动下载”歌单；支持 `/api/voice/command` 模拟测试和语音帮助页。
+- **小爱音箱与语音口令**：支持账号密码、Cookie 与米家扫码登录，设备发现、默认设备、推送 URL 播放、暂停 / 继续 / 停止、音量同步和 TTS；语音口令覆盖播放本地歌曲 / 歌手歌曲 / 歌单、在线搜索下载回退、播放控制、模式切换、收藏、AI 主题刷新，并可将在线歌曲自动下载到“自动下载”歌单；支持 `/api/voice/command` 模拟测试和语音帮助页；支持在“系统设置 → 语音插件”中用 CommonJS 脚本扩展自定义语音指令（精确 / 正则 / 前缀匹配，可执行外部程序和访问 HTTP 接口），支持管理、启停与测试。
 - **播放体验**：统一播放队列、顺序 / 列表循环 / 单曲循环 / 随机模式、拖动进度、收藏与浏览器 / 音箱输出切换；切歌渐入渐出（浏览器本地渐变，小爱音箱淡出 / 淡入并恢复设备原音量）；可配置播放歌单的起始歌曲和播放方式；SSE 推送播放器、曲库与设备状态。
 - **AI 自动选歌与智能推荐**：兼容 OpenAI Chat Completions 的接口配置与“检测”；语音在线下载前由大模型从候选中选歌；支持多个 AI 推荐主题，每个主题独立配置个人喜好、下载目录、每次数量、语音唤醒命令、是否启用定时以及每天 / 每周指定星期 / 间隔 N 天计划，支持单主题与全部立即刷新、删除主题时选择保留或同时删除歌单，并在侧栏显示“AI / 定时”角标和专用管理入口。
 - **兼容 xiaomusic 常用数据**：继续识别 `.mi.token` 以及 `setting.json` 中的 `account`、`password`、`hostname`、`port`、`music_path`、旧字段 `mi_did` 等常用配置，方便从旧部署迁移。
@@ -470,7 +690,7 @@ MiniHomeMusic 在协议与控制思路上参考了 [xiaomusic](https://github.co
 - 本项目面向个人学习、技术交流与家庭音乐管理，请在遵守所在地区法律法规及第三方权益的前提下使用。
 - 本项目不提供、不托管、不分发任何音乐、音频、歌词、封面等受版权保护的内容，也不提供绕过付费、DRM 或其他版权保护措施的功能。在线搜索与播放仅调用公开可访问的第三方接口，相关内容的版权归原权利人所有；请遵守所在地区的法律法规及第三方服务条款，并自行承担使用风险。
 - 小米账号、小爱音箱、在线音源及 MusicFree 插件等第三方服务与脚本由第三方提供，本项目无法保证其持续可用、准确性或安全性；安装和使用第三方插件前请自行评估来源是否可信。
-- 本项目默认没有内置登录鉴权，请勿直接暴露到公网；因配置不当、账号泄露或网络暴露造成的损失由使用者自行承担。
+- 本项目已内置访问账号、会话与 CSRF 保护，但公网部署仍需配合 HTTPS 反向代理或 VPN；小爱音箱与设备控制接口按设计仅限局域网访问，请确保反向代理正确转发真实客户端 IP，避免远程请求被误判为局域网来源。因配置不当、账号泄露、网络暴露或反向代理配置错误造成的损失由使用者自行承担。
 - 本项目按“原样”提供，不附带任何明示或暗示的担保。作者及贡献者不对因使用或无法使用本项目而产生的任何直接或间接损失承担责任。
 
 ## 许可证

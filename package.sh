@@ -32,6 +32,16 @@ usage() {
   ./package.sh --all                            # 同上
   ./package.sh linux/arm64 windows/amd64        # 只打包指定平台
   ./package.sh host                             # 只打包当前平台
+
+打包完成后会自动：
+  1. 调用 opencode 归纳当前版本的更新内容；
+  2. 生成/更新仓库根目录的 updates.json 并复制到 dist/updates.json
+     （升级文件与 JSON 位于同一目录，JSON 记录每个版本的更新内容）；
+  3. 更新 VERSION，提交当前改动（提交信息为更新内容）并创建本地 tag v<版本>。
+
+环境变量:
+  PACKAGE_SKIP_GIT=1    跳过自动提交和本地 tag（仅用于本地验证）
+  PACKAGE_OPENCODE=0    跳过 opencode，回退到 Git 提交记录生成更新内容
 EOF
 }
 
@@ -46,6 +56,22 @@ find_go() {
   fi
   echo "未找到 go，请先安装 Go 1.24+ 或设置 GO 环境变量" >&2
   exit 1
+}
+
+find_node() {
+  if command -v "${NODE:-node}" >/dev/null 2>&1; then
+    command -v "${NODE:-node}"
+    return
+  fi
+  local candidate
+  for candidate in "$(dirname "$NPM_BIN")/node" "$HOME"/apps/nvm/versions/node/*/bin/node "$HOME"/.nvm/versions/node/*/bin/node; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  echo "未找到 node，请先安装 Node.js 20+ 或设置 NODE 环境变量" >&2
+  return 1
 }
 
 find_npm() {
@@ -107,6 +133,209 @@ PY
   exit 1
 }
 
+clean_release_notes() {
+  awk '
+    /^[[:space:]]*```/ { next }
+    {
+      lines[NR] = $0
+      if ($0 ~ /[^[:space:]]/) {
+        if (!first) first = NR
+        last = NR
+      }
+    }
+    END {
+      if (first) {
+        for (i = first; i <= last; i++) print lines[i]
+      }
+    }
+  ' | sed -e 's/[[:space:]]*$//'
+}
+
+generate_release_notes() {
+  local version="$1"
+  local output_file="$2"
+  local notes=""
+  local prompt=""
+  local opencode_bin=""
+  local last_tag=""
+  local fallback=""
+  if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    last_tag="$(git -C "$ROOT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+  fi
+  if [ "${PACKAGE_OPENCODE:-1}" != "0" ] && opencode_bin="$(command -v "${OPENCODE:-opencode}" 2>/dev/null)"; then
+    prompt="$(cat <<EOF
+请为 MiniHomeMusic v${version} 生成面向用户的发布更新内容。
+请检查当前仓库${last_tag:+自上次发布 ${last_tag} 以来}的代码提交和未提交改动，归纳本次版本的新增功能、改进和修复。
+要求：
+- 使用简体中文 Markdown，用简洁的条目列出主要变化。
+- 只输出更新内容正文，不要版本标题、日期、代码块围栏或额外解释。
+- 不要修改仓库中的任何文件。
+EOF
+)"
+    echo "==> 调用 opencode 生成 v${version} 的更新内容"
+    if notes="$(cd "$ROOT_DIR" && "$opencode_bin" run --auto --title "release-v${version}" "$prompt" 2>"$WORK_DIR/opencode.log")"; then
+      notes="$(printf '%s\n' "$notes" | clean_release_notes)"
+    else
+      if [ -s "$WORK_DIR/opencode.log" ]; then
+        warn "opencode 调用失败：$(tail -n 3 "$WORK_DIR/opencode.log" | tr '\n' ' ')"
+      else
+        warn "opencode 调用失败"
+      fi
+      notes=""
+    fi
+  elif [ "${PACKAGE_OPENCODE:-1}" = "0" ]; then
+    warn "已按 PACKAGE_OPENCODE=0 跳过 opencode，使用 Git 提交记录生成更新内容"
+  else
+    warn "未检测到 opencode，使用 Git 提交记录生成更新内容"
+  fi
+  if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
+    if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      if [ -n "$last_tag" ]; then
+        fallback="$(git -C "$ROOT_DIR" log --pretty=format:'- %s' "${last_tag}..HEAD" 2>/dev/null || true)"
+      fi
+      if [ -z "$fallback" ]; then
+        fallback="$(git -C "$ROOT_DIR" log --pretty=format:'- %s' -10 2>/dev/null || true)"
+      fi
+    fi
+    if [ -n "$fallback" ]; then
+      notes="$fallback"
+    else
+      notes="- 更新 MiniHomeMusic 到 v${version}"
+    fi
+  fi
+  printf '%s\n' "$notes" > "$output_file"
+}
+
+update_release_index() {
+  local version="$1"
+  local notes_file="$2"
+  local index_path="$ROOT_DIR/updates.json"
+  local script="$WORK_DIR/update_index.js"
+  cat > "$script" <<'JS'
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const [outPath, versionArg, notesPath, distDir, ...assetNames] = process.argv.slice(2);
+const version = String(versionArg || '').replace(/^v/i, '').trim();
+if (!version) {
+  console.error('missing version');
+  process.exit(1);
+}
+const notes = fs.readFileSync(notesPath, 'utf8').trim();
+let existing = null;
+for (const candidate of [outPath, path.join(distDir, 'updates.json')]) {
+  if (!candidate || !fs.existsSync(candidate)) continue;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+    if (parsed && Array.isArray(parsed.versions)) {
+      existing = parsed;
+      break;
+    }
+  } catch (err) {
+    // Ignore broken previous index and rebuild it.
+  }
+}
+function parseVersion(value) {
+  return String(value || '')
+    .trim()
+    .replace(/^v/i, '')
+    .split(/[-+]/)[0]
+    .split('.')
+    .map((part) => parseInt(part, 10) || 0);
+}
+function cmpVersion(a, b) {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const av = pa[i] || 0;
+    const bv = pb[i] || 0;
+    if (av !== bv) return bv - av;
+  }
+  return String(b).localeCompare(String(a));
+}
+function sha256File(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+const sums = new Map();
+const sumsPath = path.join(distDir, 'SHA256SUMS');
+if (fs.existsSync(sumsPath)) {
+  for (const line of fs.readFileSync(sumsPath, 'utf8').split(/\r?\n/)) {
+    const match = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
+    if (match) sums.set(path.basename(match[2].trim()), match[1].toLowerCase());
+  }
+}
+const assets = [];
+for (const rawName of assetNames) {
+  const name = path.basename(String(rawName || '').trim());
+  if (!name) continue;
+  const full = path.join(distDir, name);
+  if (!fs.existsSync(full)) {
+    console.error(`missing artifact: ${name}`);
+    process.exit(1);
+  }
+  const stat = fs.statSync(full);
+  assets.push({
+    name,
+    size: stat.size,
+    sha256: sums.get(name) || sha256File(full),
+  });
+}
+const versions = existing
+  ? existing.versions.filter((item) => item && String(item.version || '').replace(/^v/i, '') !== version)
+  : [];
+const now = new Date().toISOString();
+versions.push({
+  version,
+  tag_name: `v${version}`,
+  name: `v${version}`,
+  published_at: now,
+  notes,
+  assets,
+});
+versions.sort((a, b) => cmpVersion(a.version, b.version));
+const output = {
+  name: 'MiniHomeMusic',
+  latest_version: versions[0] ? String(versions[0].version) : version,
+  updated_at: now,
+  versions,
+};
+fs.writeFileSync(outPath, JSON.stringify(output, null, 2) + '\n');
+JS
+  "$NODE_BIN" "$script" "$index_path" "$version" "$notes_file" "$DIST_DIR" "${SHA_FILES[@]}"
+  cp "$index_path" "$DIST_DIR/updates.json"
+}
+
+finalize_git_release() {
+  local version="$1"
+  local notes_file="$2"
+  if [ "${PACKAGE_SKIP_GIT:-0}" = "1" ]; then
+    echo "==> 已跳过自动提交和本地 tag（PACKAGE_SKIP_GIT=1）"
+    return 0
+  fi
+  if ! command -v git >/dev/null 2>&1 || ! git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    warn "当前目录不是 Git 仓库，跳过自动提交和本地 tag"
+    return 0
+  fi
+  local tag="v${version}"
+  local notes
+  notes="$(cat "$notes_file")"
+  echo "==> 自动提交当前改动并创建本地 tag ${tag}"
+  git -C "$ROOT_DIR" add -A
+  if git -C "$ROOT_DIR" diff --cached --quiet; then
+    echo "没有待提交的改动"
+  else
+    git -C "$ROOT_DIR" commit --quiet --cleanup=verbatim -m "$notes"
+  fi
+  if git -C "$ROOT_DIR" rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+    git -C "$ROOT_DIR" tag -f -a "$tag" -m "$notes"
+  else
+    git -C "$ROOT_DIR" tag -a "$tag" -m "$notes"
+  fi
+  echo "  本地 tag：${tag}"
+}
+
 TARGET_INPUTS=()
 if [ $# -gt 0 ]; then
   for arg in "$@"; do
@@ -135,6 +364,7 @@ fi
 
 GO_BIN="$(find_go)"
 NPM_BIN="$(find_npm)"
+NODE_BIN="$(find_node)"
 HOST_GOOS="$(env -u GOOS -u GOARCH "$GO_BIN" env GOOS)"
 HOST_GOARCH="$(env -u GOOS -u GOARCH "$GO_BIN" env GOARCH)"
 
@@ -336,8 +566,14 @@ if [ -n "$HOST_LINK_TARGET" ]; then
   ln -sfn "$HOST_LINK_TARGET" "$DIST_DIR/minihomemusic"
 fi
 
+RELEASE_NOTES_FILE="$WORK_DIR/release_notes.txt"
+generate_release_notes "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
+update_release_index "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
+
 printf '%s\n' "$NEXT_VERSION" > "$VERSION_FILE.tmp"
 mv "$VERSION_FILE.tmp" "$VERSION_FILE"
+
+finalize_git_release "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 
 echo "打包完成："
 echo "  版本：${NEXT_VERSION}（下次打包将递增为最后一组数字 +1）"
@@ -349,4 +585,7 @@ if [ -n "$HOST_LINK_TARGET" ]; then
   echo "  最新链接：${DIST_DIR}/minihomemusic -> ${HOST_LINK_TARGET}"
 fi
 echo "  校验值：${DIST_DIR}/SHA256SUMS"
+echo "  更新索引：${DIST_DIR}/updates.json"
 echo "  版本文件：${VERSION_FILE}"
+echo "  更新内容："
+sed 's/^/    /' "$RELEASE_NOTES_FILE"

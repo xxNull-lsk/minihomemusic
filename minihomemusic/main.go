@@ -18,6 +18,7 @@ import (
 	"minihomemusic/internal/applog"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/server"
+	"minihomemusic/internal/updater"
 )
 
 var version = "dev"
@@ -46,13 +47,6 @@ func run() int {
 		return 0
 	}
 
-	cfg, err := config.Load(*configPath)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "加载配置失败:", err)
-		return 1
-	}
-	applyRuntimeOverrides(cfg, *musicPath, *listen, *portFlag, flags)
-
 	level := slog.LevelInfo
 	if strings.EqualFold(envFirst("MINIHOMEMUSIC_LOG_LEVEL", "MIMUSIC_LOG_LEVEL"), "debug") {
 		level = slog.LevelDebug
@@ -60,18 +54,35 @@ func run() int {
 	logRing := applog.NewRingWriter(os.Stdout, 512<<10)
 	logger := slog.New(slog.NewTextHandler(logRing, &slog.HandlerOptions{Level: level}))
 
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		logger.Error("加载配置失败", "err", err)
+		if tryRollbackPendingUpgrade(logger, "加载配置失败: "+err.Error()) {
+			return 1
+		}
+		fmt.Fprintln(os.Stderr, "加载配置失败:", err)
+		return 1
+	}
+	applyRuntimeOverrides(cfg, *musicPath, *listen, *portFlag, flags)
+
 	srv, err := server.New(cfg, version, logger)
 	if err != nil {
 		logger.Error("初始化服务失败", "err", err)
+		if tryRollbackPendingUpgrade(logger, "初始化服务失败: "+err.Error()) {
+			return 1
+		}
 		return 1
 	}
 	srv.SetLogSource(logRing.String)
 
 	c := cfg.Get()
 	addr := net.JoinHostPort(c.Bind, strconv.Itoa(c.Port))
-	listener, err := net.Listen("tcp", addr)
+	listener, err := listenWithRestartRetry(addr)
 	if err != nil {
 		logger.Error("监听端口失败", "addr", addr, "err", err)
+		if tryRollbackPendingUpgrade(logger, "监听端口失败: "+err.Error()) {
+			return 1
+		}
 		return 1
 	}
 	httpServer := &http.Server{
@@ -84,6 +95,7 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	srv.StartBackground(ctx)
+	confirmUpgradeStartup(logger)
 
 	shutdownDone := make(chan struct{})
 	go func() {
@@ -109,6 +121,58 @@ func run() int {
 	<-shutdownDone
 	logger.Info("MiniHomeMusic 已停止")
 	return 0
+}
+
+// tryRollbackPendingUpgrade restores the previous executable and config when a
+// freshly upgraded version fails during startup, then restarts the old binary.
+func tryRollbackPendingUpgrade(logger *slog.Logger, reason string) bool {
+	exePath, err := updater.CurrentExecutablePath()
+	if err != nil {
+		logger.Warn("无法定位当前程序，跳过升级回退", "err", err)
+		return false
+	}
+	restored, err := updater.RestorePendingUpgrade(exePath)
+	if err != nil {
+		logger.Error("自动回退旧版本失败", "reason", reason, "err", err)
+		return false
+	}
+	if !restored {
+		return false
+	}
+	logger.Warn("新版本启动失败，已恢复旧版本并重启", "reason", reason, "path", exePath)
+	if err := updater.DefaultRestart(exePath); err != nil {
+		logger.Error("重启旧版本失败", "err", err)
+		return false
+	}
+	return true
+}
+
+func confirmUpgradeStartup(logger *slog.Logger) {
+	exePath, err := updater.CurrentExecutablePath()
+	if err != nil {
+		logger.Warn("无法定位当前程序，跳过升级确认", "err", err)
+		return
+	}
+	if err := updater.ConfirmPendingUpgrade(exePath); err != nil {
+		logger.Warn("清理升级回退标记失败", "err", err)
+	}
+}
+
+// listenWithRestartRetry retries briefly when the process was restarted by the
+// web updater, giving the old process time to release the listening address.
+func listenWithRestartRetry(addr string) (net.Listener, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err == nil || os.Getenv("MINIHOMEMUSIC_RESTARTED") != "1" {
+		return listener, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		if listener, err = net.Listen("tcp", addr); err == nil {
+			return listener, nil
+		}
+	}
+	return nil, err
 }
 
 func applyRuntimeOverrides(cfg *config.Store, musicFlag, listenFlag string, portFlag int, flags *flag.FlagSet) {

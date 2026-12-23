@@ -20,6 +20,8 @@
 
 ## 2. 解压并一键安装
 
+> 已经安装过 MiniHomeMusic 时，也可以直接下载新版本发布包并重新运行其中的 `install.sh` 完成升级；脚本会保留现有配置、音乐、登录令牌、收藏、插件和启动参数，详见下文“覆盖升级已有安装”。
+
 ```bash
 tar -xzf minihomemusic-v<版本>-<平台>.tar.gz
 cd minihomemusic
@@ -41,7 +43,28 @@ sudo ./install.sh
 
 **<http://localhost:8090>**
 
-首次进入页面会显示绑定引导，推荐使用米家 App 扫码登录。需要从小爱音箱播放时，记得在「系统设置 → 播放与访问」中把「主机地址」设置为这台机器的局域网地址，例如 `http://192.168.1.10:8090`。
+首次打开页面会先进入初始化页面，需要在局域网内创建管理员账号（用户名 2-32 个字符，密码至少 8 位，并确认密码）；创建并登录后，若尚未绑定小米账号，会显示绑定引导，推荐使用米家 App 扫码登录，也可以暂不绑定先使用本地曲库与浏览器播放。首次初始化仅允许从局域网访问，远程 / 公网客户端无法创建账号，请先在局域网内打开页面完成设置。需要从小爱音箱播放时，记得在「系统设置 → 播放与访问」中把「主机地址」设置为这台机器的局域网地址，例如 `http://192.168.1.10:8090`。
+
+### 覆盖升级已有安装
+
+下载新版本发布包并解压后，在发布包目录重新运行同一安装脚本即可升级旧版本（建议使用与原来相同的用户 / `sudo` 权限）：
+
+```bash
+tar -xzf minihomemusic-v<新版本>-<平台>.tar.gz
+cd minihomemusic
+sudo ./install.sh
+```
+
+升级时会自动处理已有安装场景：
+
+- 未显式指定 `--prefix` 时，脚本会从现有 systemd / launchd 服务配置中识别原安装目录，避免旧版本装在自定义目录时被重复安装到默认目录。
+- 保留已有 `conf/` 目录（`setting.json`、`.mi.token`、`favorites.json`、`plugins/`、`voice_plugins/` 等）和音乐目录，不会覆盖访问账号、收藏与插件数据。
+- 未显式指定 `--music`、`--port`、`--listen` 时，沿用现有服务定义或后台进程中的启动参数；显式传入的选项优先。
+- 旧版本程序会备份为 `<安装目录>/minihomemusic.bak`，新程序先写入同目录临时文件再原子替换，避免中断留下损坏文件。
+- 新版本服务启动后会检查运行状态；如启动失败，自动恢复 `minihomemusic.bak` 并尝试重启旧版本服务，同时返回非零退出码。
+- 旧版本生成的 `setting.json` 在新程序首次启动时会自动补齐/迁移新字段，迁移后的文件仍保留原权限；原配置会先备份为 `conf/setting.json.bak`。
+
+> 如果当前旧版本还没有「系统设置 → 关于 → 检查更新」功能，需要用上述 `install.sh` 方式升级一次；升级到新版本后即可在网页中检查并一键升级后续版本。从未启用网页访问账号的更早版本升级后，首次打开页面需要在局域网内创建管理员账号。
 
 ### 不使用 sudo（安装到当前用户目录）
 
@@ -113,6 +136,7 @@ sudo ./install.sh --music /data/music --no-service
 ```text
 /opt/minihomemusic/
 ├── minihomemusic          主程序
+├── minihomemusic.bak      升级时保留的上一版本主程序（脚本升级与网页升级都会生成）
 ├── uninstall.sh           卸载脚本（install.sh 自动生成）
 ├── config.example.json    配置示例
 ├── README.md              项目说明
@@ -121,6 +145,7 @@ sudo ./install.sh --music /data/music --no-service
 ├── VERSION
 ├── conf/                  运行时数据（首次启动自动创建配置与令牌）
 │   ├── setting.json
+│   ├── setting.json.bak   升级/旧配置迁移前的配置备份
 │   ├── .mi.token
 │   ├── favorites.json
 │   └── plugins/
@@ -168,6 +193,17 @@ cat /opt/minihomemusic/minihomemusic.pid
 tail -f /opt/minihomemusic/minihomemusic.log
 kill "$(cat /opt/minihomemusic/minihomemusic.pid)"
 ```
+
+### 通过网页升级
+
+「系统设置 → 关于」支持检查更新并一键下载升级：程序会下载匹配当前系统与 CPU 架构的发布资源，校验 SHA-256 后替换当前可执行文件并自动重启服务。升级时请注意：
+
+- 运行服务的用户需要对可执行文件所在目录有写权限（例如可执行文件位于 `/opt/minihomemusic` 时，该目录需允许服务用户写入）；权限不足时升级会失败，可调整目录权限，或重新下载发布包执行 `install.sh` 覆盖更新。
+- 网页升级前会先备份当前程序为 `minihomemusic.bak`，并校验、备份当前配置为 `conf/setting.json.bak`；配置文件不是有效 JSON 时会取消升级。升级完成后备份会保留，可用于手动回退。
+- 新版本启动成功后会清理回退标记（`minihomemusic.upgrade.json`）；如果新版本启动失败，会自动恢复 `minihomemusic.bak` 与 `conf/setting.json.bak` 并重启旧版本，避免升级失败后服务不可用。
+- 配置文件兼容旧版本字段，并会保留当前版本不认识的额外字段，不会在升级或保存设置时丢失；旧版本字段首次启动时自动迁移并保留配置备份。
+- 升级完成后服务会自动重启，重启会清空内存中的网页登录会话，可能需要重新登录。
+- 默认从 GitHub Releases 检查更新，也可在设置中填写自建的 JSON 升级索引地址（如打包生成的 `updates.json`，升级文件与 JSON 放在同一目录，索引记录每个版本的更新内容）；下载遵循 `proxy` 设置。
 
 ## 5. 卸载
 
@@ -225,8 +261,11 @@ sudo /opt/minihomemusic/uninstall.sh --purge --yes
 **小爱音箱没有声音**
 确认页面右上角输出选择了小爱音箱，并在「系统设置 → 播放与访问 → 主机地址」填写这台机器的局域网地址（如 `http://192.168.1.10:8090`），同时确认音箱与服务器在同一局域网且防火墙已放行端口。
 
-**重装会覆盖我的配置和音乐吗？**
-不会。重复执行 `install.sh` 会更新程序和启动参数，已有 `conf/`、登录令牌、收藏、插件与音乐文件会保留。需要彻底清理时再使用卸载脚本。
+**重装或升级会覆盖我的配置和音乐吗？**
+不会。重复执行 `install.sh` 会更新程序并保留已有 `conf/`、登录令牌、访问账号配置、收藏、插件、音乐文件以及原有的音乐目录/端口/监听地址启动参数；旧程序备份为 `minihomemusic.bak`，新版本启动失败会自动恢复旧版本。旧版 `setting.json` 首次启动时自动迁移，并在 `conf/setting.json.bak` 保留原配置。需要彻底清理时再使用卸载脚本。
+
+**可以部署到公网吗？**
+可以。MiniHomeMusic 内置登录鉴权：首次需在局域网创建管理员账号，之后可通过 HTTPS 反向代理（Caddy / Nginx 等）或 VPN 从公网访问曲库、在线搜歌、下载、设置和浏览器播放。小爱音箱设备接口与音箱播放控制仍仅限局域网，远程调用会返回 403 `lan_only`。公网部署时请务必使用 HTTPS（不要直接暴露明文 HTTP），并让反向代理转发真实客户端 IP 与协议头（`X-Forwarded-For` 或 `X-Real-IP`、`X-Forwarded-Proto`）；反向代理与服务同机时可把 `bind` 设为 `127.0.0.1`，非回环代理地址可写入 `setting.json` 的 `trusted_proxies`。配置示例、账号与安全说明见 `README.md` 与 `minihomemusic/README.md`。
 
 **想手动卸载但找不到 uninstall.sh**
 正常情况下 `install.sh` 会在安装目录生成 `uninstall.sh`。如果已手动删除，可以按第 4 节的路径停止服务并删除对应文件；systemd 系统服务可执行 `sudo systemctl disable --now minihomemusic` 后删除 `/etc/systemd/system/minihomemusic.service`，macOS 可执行 `sudo launchctl unload -w /Library/LaunchDaemons/com.minihomemusic.plist` 后删除对应 plist。

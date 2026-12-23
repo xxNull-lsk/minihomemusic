@@ -1,0 +1,638 @@
+// Package voiceplugins implements native user-provided JavaScript voice
+// command plugins. Scripts run in isolated goja VMs and receive explicit
+// helpers for running external programs and calling HTTP APIs.
+package voiceplugins
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	MaxScriptBytes       = 256 << 10
+	defaultTimeout       = 30 * time.Second
+	maxTimeout           = 300 * time.Second
+	maxInputTimeout      = 300 * time.Second
+	maxOutputBytes       = 1 << 20
+	maxHTTPResponseBytes = 4 << 20
+)
+
+var (
+	ErrPluginNotFound = errors.New("语音插件不存在")
+	validPluginID     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+)
+
+// DeviceInfo is the safe device subset passed to voice plugin handlers.
+type DeviceInfo struct {
+	DID      string `json:"did"`
+	DeviceID string `json:"device_id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Hardware string `json:"hardware,omitempty"`
+}
+
+// CommandInfo describes one voice command exported by a plugin.
+type CommandInfo struct {
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
+	Match       string `json:"match,omitempty"`
+}
+
+// PluginInfo is the public metadata of an installed voice plugin.
+type PluginInfo struct {
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Version     string        `json:"version,omitempty"`
+	Author      string        `json:"author,omitempty"`
+	Description string        `json:"description,omitempty"`
+	FileName    string        `json:"file_name,omitempty"`
+	Enabled     bool          `json:"enabled"`
+	Commands    []CommandInfo `json:"commands"`
+	Script      string        `json:"script,omitempty"`
+	Error       string        `json:"error,omitempty"`
+	InstalledAt time.Time     `json:"installed_at"`
+	UpdatedAt   time.Time     `json:"updated_at"`
+}
+
+// ExecResult is the outcome of matching/executing a voice query.
+type ExecResult struct {
+	Matched    bool   `json:"matched"`
+	PluginID   string `json:"plugin_id,omitempty"`
+	PluginName string `json:"plugin_name,omitempty"`
+	CommandID  string `json:"command_id,omitempty"`
+	Result     string `json:"result,omitempty"`
+	Error      string `json:"error,omitempty"`
+	Hint       string `json:"hint,omitempty"`
+}
+
+// RunOptions controls plugin selection for Run.
+type RunOptions struct {
+	// OnlyPluginID restricts execution to one plugin (used by the test API).
+	OnlyPluginID string
+	// IncludeDisabled allows testing a disabled plugin when OnlyPluginID is set.
+	IncludeDisabled bool
+}
+
+type pluginRecord struct {
+	ID          string    `json:"id"`
+	FileName    string    `json:"file_name,omitempty"`
+	Enabled     bool      `json:"enabled"`
+	InstalledAt time.Time `json:"installed_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type indexFile struct {
+	Plugins []*pluginRecord `json:"plugins"`
+}
+
+// Manager owns installed voice plugin scripts, metadata and JS runtimes.
+type Manager struct {
+	dir       string
+	indexPath string
+	logger    *slog.Logger
+
+	mu       sync.RWMutex
+	records  []*pluginRecord
+	runtimes map[string]*pluginRuntime
+
+	clientMu sync.RWMutex
+	client   *http.Client
+
+	now func() time.Time
+}
+
+// New creates a voice plugin manager rooted at dir (usually <config>/voice_plugins).
+func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return nil, err
+	}
+	m := &Manager{
+		dir:       abs,
+		indexPath: filepath.Join(abs, "voice_plugins.json"),
+		logger:    logger,
+		records:   []*pluginRecord{},
+		runtimes:  make(map[string]*pluginRuntime),
+		now:       time.Now,
+	}
+	if err := m.SetProxy(proxy); err != nil {
+		return nil, err
+	}
+	if err := m.load(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// SetProxy configures the HTTP client used by ctx.http helpers.
+func (m *Manager) SetProxy(proxy string) error {
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		ForceAttemptHTTP2:     true,
+	}
+	proxy = strings.TrimSpace(proxy)
+	if proxy != "" {
+		u, err := url.Parse(proxy)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return fmt.Errorf("代理地址无效: %q", proxy)
+		}
+		transport.Proxy = http.ProxyURL(u)
+	}
+	m.clientMu.Lock()
+	m.client = &http.Client{Transport: transport}
+	m.clientMu.Unlock()
+	return nil
+}
+
+func (m *Manager) httpClient() *http.Client {
+	m.clientMu.RLock()
+	defer m.clientMu.RUnlock()
+	return m.client
+}
+
+func (m *Manager) scriptPath(id string) string {
+	return filepath.Join(m.dir, id+".js")
+}
+
+func (m *Manager) load() error {
+	raw, err := os.ReadFile(m.indexPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("读取语音插件索引失败: %w", err)
+	}
+	var idx indexFile
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return fmt.Errorf("解析语音插件索引失败: %w", err)
+	}
+	seen := make(map[string]struct{}, len(idx.Plugins))
+	for _, rec := range idx.Plugins {
+		if rec == nil {
+			continue
+		}
+		rec.ID = strings.TrimSpace(rec.ID)
+		if !validPluginID.MatchString(rec.ID) {
+			m.logger.Warn("忽略无效的语音插件记录", "id", rec.ID)
+			continue
+		}
+		if _, dup := seen[rec.ID]; dup {
+			continue
+		}
+		seen[rec.ID] = struct{}{}
+		if rec.FileName != "" {
+			rec.FileName = sanitizeFileName(rec.FileName, rec.ID+".js")
+		}
+		m.records = append(m.records, rec)
+		rt := m.loadRuntime(rec)
+		if rt.compileErr != nil {
+			m.logger.Warn("加载语音插件脚本失败",
+				"id", rec.ID, "name", rt.fallbackName, "error", rt.compileErr.Error())
+		}
+		m.runtimes[rec.ID] = rt
+	}
+	return nil
+}
+
+func (m *Manager) loadRuntime(rec *pluginRecord) *pluginRuntime {
+	script, err := os.ReadFile(m.scriptPath(rec.ID))
+	if err != nil {
+		return &pluginRuntime{
+			pluginID:     rec.ID,
+			fallbackName: fallbackPluginName(rec.FileName, rec.ID),
+			compileErr:   fmt.Errorf("读取语音插件脚本失败: %w", err),
+		}
+	}
+	fallback := fallbackPluginName(rec.FileName, rec.ID)
+	rt, compileErr := compilePluginRuntime(rec.ID, fallback, string(script), m.logger)
+	if compileErr != nil {
+		return rt
+	}
+	return rt
+}
+
+func fallbackPluginName(fileName, id string) string {
+	base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(fileName), `\`, "/"))
+	if base != "" && base != "." && base != "/" {
+		ext := filepath.Ext(base)
+		if name := strings.TrimSpace(strings.TrimSuffix(base, ext)); name != "" {
+			return name
+		}
+	}
+	return id
+}
+
+func sanitizeFileName(fileName, fallback string) string {
+	fileName = strings.TrimSpace(strings.ReplaceAll(fileName, `\`, "/"))
+	if fileName != "" {
+		fileName = filepath.Base(fileName)
+	}
+	var b strings.Builder
+	for _, r := range fileName {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == "/" {
+		return fallback
+	}
+	if len([]rune(out)) > 128 {
+		runes := []rune(out)
+		out = string(runes[:128])
+	}
+	return out
+}
+
+func generatePluginID() (string, error) {
+	buf := make([]byte, 4)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("生成语音插件 ID 失败: %w", err)
+	}
+	return "vp-" + hex.EncodeToString(buf), nil
+}
+
+func (m *Manager) infoLocked(rec *pluginRecord, rt *pluginRuntime) PluginInfo {
+	info := PluginInfo{
+		ID:          rec.ID,
+		Name:        fallbackPluginName(rec.FileName, rec.ID),
+		FileName:    rec.FileName,
+		Enabled:     rec.Enabled,
+		Commands:    []CommandInfo{},
+		InstalledAt: rec.InstalledAt,
+		UpdatedAt:   rec.UpdatedAt,
+	}
+	if rt != nil {
+		info.Script = rt.script
+		if rt.fallbackName != "" {
+			info.Name = rt.fallbackName
+		}
+		if rt.compileErr != nil {
+			info.Error = rt.compileErr.Error()
+		} else {
+			if rt.meta.Name != "" {
+				info.Name = rt.meta.Name
+			}
+			info.Version = rt.meta.Version
+			info.Author = rt.meta.Author
+			info.Description = rt.meta.Description
+			info.Commands = append(info.Commands, rt.meta.Commands...)
+		}
+	}
+	return info
+}
+
+// List returns all installed voice plugins in installation order.
+func (m *Manager) List() []PluginInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]PluginInfo, 0, len(m.records))
+	for _, rec := range m.records {
+		out = append(out, m.infoLocked(rec, m.runtimes[rec.ID]))
+	}
+	return out
+}
+
+// Get returns one plugin's metadata.
+func (m *Manager) Get(id string) (PluginInfo, bool) {
+	id = strings.TrimSpace(id)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, rec := range m.records {
+		if rec.ID == id {
+			return m.infoLocked(rec, m.runtimes[rec.ID]), true
+		}
+	}
+	return PluginInfo{}, false
+}
+
+// Save creates a new voice plugin or updates an existing one. The script is
+// compiled in an isolated VM before anything is persisted.
+func (m *Manager) Save(id, fileName, script string, enabled *bool) (PluginInfo, error) {
+	if len(script) > MaxScriptBytes {
+		return PluginInfo{}, fmt.Errorf("语音插件脚本过大（最多 %d KB）", MaxScriptBytes/1024)
+	}
+	if strings.TrimSpace(script) == "" {
+		return PluginInfo{}, errors.New("语音插件脚本不能为空")
+	}
+	id = strings.TrimSpace(id)
+	if id != "" && !validPluginID.MatchString(id) {
+		return PluginInfo{}, errors.New("语音插件 ID 无效")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	existingIndex := -1
+	for i, rec := range m.records {
+		if rec.ID == id {
+			existingIndex = i
+			break
+		}
+	}
+	if id == "" {
+		for {
+			generated, err := generatePluginID()
+			if err != nil {
+				return PluginInfo{}, err
+			}
+			exists := false
+			for _, rec := range m.records {
+				if rec.ID == generated {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				id = generated
+				break
+			}
+		}
+	}
+
+	var previous *pluginRecord
+	var previousRuntime *pluginRuntime
+	var previousScript string
+	if existingIndex >= 0 {
+		copied := *m.records[existingIndex]
+		previous = &copied
+		previousRuntime = m.runtimes[id]
+		if previousRuntime != nil {
+			previousScript = previousRuntime.script
+		}
+	}
+
+	nextFileName := sanitizeFileName(fileName, "")
+	if nextFileName == "" {
+		if previous != nil && previous.FileName != "" {
+			nextFileName = previous.FileName
+		} else {
+			nextFileName = id + ".js"
+		}
+	}
+	fallback := fallbackPluginName(nextFileName, id)
+	rt, compileErr := compilePluginRuntime(id, fallback, script, m.logger)
+	if compileErr != nil {
+		return PluginInfo{}, compileErr
+	}
+
+	now := m.now()
+	record := &pluginRecord{
+		ID:          id,
+		FileName:    nextFileName,
+		Enabled:     true,
+		InstalledAt: now,
+		UpdatedAt:   now,
+	}
+	if previous != nil {
+		record.Enabled = previous.Enabled
+		record.InstalledAt = previous.InstalledAt
+	}
+	if enabled != nil {
+		record.Enabled = *enabled
+	}
+
+	if err := writeFileAtomic(m.scriptPath(id), []byte(script), 0o600); err != nil {
+		return PluginInfo{}, err
+	}
+	if existingIndex >= 0 {
+		m.records[existingIndex] = record
+	} else {
+		m.records = append(m.records, record)
+	}
+	m.runtimes[id] = rt
+	if err := m.saveIndexLocked(); err != nil {
+		// Roll back in-memory state and script file on index failure.
+		if existingIndex >= 0 && previous != nil {
+			m.records[existingIndex] = previous
+			m.runtimes[id] = previousRuntime
+			if previousScript != "" {
+				_ = writeFileAtomic(m.scriptPath(id), []byte(previousScript), 0o600)
+			}
+		} else {
+			m.records = m.records[:len(m.records)-1]
+			delete(m.runtimes, id)
+			_ = os.Remove(m.scriptPath(id))
+		}
+		return PluginInfo{}, err
+	}
+	return m.infoLocked(record, rt), nil
+}
+
+// Toggle enables or disables a voice plugin.
+func (m *Manager) Toggle(id string, enabled bool) (PluginInfo, error) {
+	id = strings.TrimSpace(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.records {
+		if rec.ID != id {
+			continue
+		}
+		oldEnabled := rec.Enabled
+		oldUpdated := rec.UpdatedAt
+		rec.Enabled = enabled
+		rec.UpdatedAt = m.now()
+		if err := m.saveIndexLocked(); err != nil {
+			rec.Enabled = oldEnabled
+			rec.UpdatedAt = oldUpdated
+			return PluginInfo{}, err
+		}
+		return m.infoLocked(rec, m.runtimes[rec.ID]), nil
+	}
+	return PluginInfo{}, ErrPluginNotFound
+}
+
+// Remove deletes a voice plugin and its script file.
+func (m *Manager) Remove(id string) error {
+	id = strings.TrimSpace(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, rec := range m.records {
+		if rec.ID != id {
+			continue
+		}
+		oldRecords := append([]*pluginRecord(nil), m.records...)
+		oldRuntime := m.runtimes[id]
+		m.records = append(m.records[:i], m.records[i+1:]...)
+		delete(m.runtimes, id)
+		if err := m.saveIndexLocked(); err != nil {
+			m.records = oldRecords
+			m.runtimes[id] = oldRuntime
+			return err
+		}
+		if err := os.Remove(m.scriptPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.logger.Warn("删除语音插件脚本文件失败", "id", id, "error", err.Error())
+		}
+		return nil
+	}
+	return ErrPluginNotFound
+}
+
+func (m *Manager) saveIndexLocked() error {
+	if m.records == nil {
+		m.records = []*pluginRecord{}
+	}
+	data, err := json.MarshalIndent(indexFile{Plugins: m.records}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("编码语音插件索引失败: %w", err)
+	}
+	data = append(data, '\n')
+	if err := writeFileAtomic(m.indexPath, data, 0o600); err != nil {
+		return fmt.Errorf("保存语音插件索引失败: %w", err)
+	}
+	return nil
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("创建语音插件目录失败: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".voice-plugin-*.tmp")
+	if err != nil {
+		return fmt.Errorf("创建临时文件失败: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}()
+	if err := tmp.Chmod(mode); err != nil {
+		return fmt.Errorf("设置文件权限失败: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("写入语音插件文件失败: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("同步语音插件文件失败: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("关闭语音插件文件失败: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("替换语音插件文件失败: %w", err)
+	}
+	return nil
+}
+
+// Run matches normalized voice query against enabled voice plugins in
+// installation order and executes the first matching command.
+func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, opts RunOptions) (ExecResult, error) {
+	normalized := NormalizeQuery(rawQuery)
+	if normalized == "" {
+		return ExecResult{}, nil
+	}
+
+	m.mu.RLock()
+	candidates := make([]*pluginRuntime, 0, len(m.records))
+	onlyID := strings.TrimSpace(opts.OnlyPluginID)
+	if onlyID != "" {
+		rt, ok := m.runtimes[onlyID]
+		if !ok {
+			m.mu.RUnlock()
+			return ExecResult{}, ErrPluginNotFound
+		}
+		enabled := false
+		for _, rec := range m.records {
+			if rec.ID == onlyID {
+				enabled = rec.Enabled
+				break
+			}
+		}
+		if !enabled && !opts.IncludeDisabled {
+			m.mu.RUnlock()
+			return ExecResult{}, nil
+		}
+		candidates = append(candidates, rt)
+	} else {
+		for _, rec := range m.records {
+			if !rec.Enabled {
+				continue
+			}
+			if rt := m.runtimes[rec.ID]; rt != nil {
+				candidates = append(candidates, rt)
+			}
+		}
+	}
+	m.mu.RUnlock()
+
+	for _, rt := range candidates {
+		if rt == nil || rt.compileErr != nil || len(rt.commands) == 0 {
+			continue
+		}
+		rt.mu.Lock()
+		for i := range rt.commands {
+			cmd := &rt.commands[i]
+			matched, arg, matchArgs := matchCommand(cmd, normalized)
+			if !matched {
+				continue
+			}
+			timeout := rt.meta.Timeout
+			if timeout <= 0 {
+				timeout = defaultTimeout
+			}
+			execCtx, cancel := context.WithTimeout(ctx, timeout)
+			result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)
+			cancel()
+			rt.mu.Unlock()
+			res := ExecResult{
+				Matched:    true,
+				PluginID:   rt.pluginID,
+				PluginName: rt.meta.Name,
+				CommandID:  cmd.ID,
+				Result:     result,
+			}
+			if err != nil {
+				res.Result = ""
+				res.Error = fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error())
+			}
+			return res, nil
+		}
+		rt.mu.Unlock()
+	}
+	return ExecResult{}, nil
+}
+
+func matchCommand(cmd *compiledCommand, normalized string) (bool, string, []string) {
+	for _, exact := range cmd.exact {
+		if normalized == exact {
+			return true, "", nil
+		}
+	}
+	for _, prefix := range cmd.prefixes {
+		if strings.HasPrefix(normalized, prefix) {
+			return true, strings.TrimSpace(strings.TrimPrefix(normalized, prefix)), nil
+		}
+	}
+	for _, re := range cmd.regexps {
+		if matches := re.FindStringSubmatch(normalized); matches != nil {
+			return true, "", matches
+		}
+	}
+	return false, "", nil
+}

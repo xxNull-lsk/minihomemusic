@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/model"
@@ -435,4 +436,132 @@ func TestMultipleRecommendThemesAndVoiceCommands(t *testing.T) {
 		t.Fatalf("schedule time unexpectedly sent to model")
 	}
 	_ = result
+}
+
+func TestAIRecommendThemeTimestamps(t *testing.T) {
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		content := `{"songs":[{"title":"晴天","artist":"周杰伦","reason":"热门"}]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": content}}},
+		})
+	}))
+	defer llm.Close()
+	fake := &recommendOnlineFake{t: t, results: map[string][]model.Track{
+		"晴天": {onlineCandidate("1", "晴天", "周杰伦")},
+	}}
+	env := newTestEnv(t)
+	env.srv.setOnline(fake)
+
+	themePayload := func(extra map[string]any) map[string]any {
+		payload := map[string]any{
+			"id":                "hot",
+			"name":              "热门歌曲",
+			"directory":         "智能推荐/热门歌曲",
+			"schedule_time":     "08:00",
+			"schedule_mode":     "daily",
+			"voice_command":     "刷新热门歌曲",
+			"count":             1,
+			"schedule_enabled":  false,
+		}
+		for key, value := range extra {
+			payload[key] = value
+		}
+		return payload
+	}
+	decodeThemes := func(resp apiResponse) []config.AIRecommendTheme {
+		t.Helper()
+		body := decodeBody[struct {
+			Settings struct {
+				AIRecommendThemes []config.AIRecommendTheme `json:"ai_recommend_themes"`
+			} `json:"settings"`
+		}](t, resp)
+		return body.Settings.AIRecommendThemes
+	}
+
+	// Creating a theme records server-side creation time and ignores client
+	// supplied timestamps.
+	createResp := env.request(http.MethodPut, "/api/settings", map[string]any{
+		"ai_api_url": llm.URL + "/v1",
+		"ai_model":   "test-model",
+		"ai_recommend_themes": []map[string]any{themePayload(map[string]any{
+			"created_at":        "2000-01-01T00:00:00Z",
+			"last_refreshed_at": "2000-01-01T00:00:00Z",
+		})},
+	})
+	env.expectStatus(createResp, http.StatusOK)
+	created := decodeThemes(createResp)[0]
+	createdTime, err := time.Parse(time.RFC3339, created.CreatedAt)
+	if err != nil || created.CreatedAt == "2000-01-01T00:00:00Z" {
+		t.Fatalf("created_at = %q, err=%v", created.CreatedAt, err)
+	}
+	if created.LastRefreshedAt != "" {
+		t.Fatalf("new theme last_refreshed_at = %q, want empty", created.LastRefreshedAt)
+	}
+
+	// Editing a theme keeps its creation time and cleared last-refresh time.
+	editResp := env.request(http.MethodPut, "/api/settings", map[string]any{
+		"ai_api_url": llm.URL + "/v1",
+		"ai_model":   "test-model",
+		"ai_recommend_themes": []map[string]any{themePayload(map[string]any{
+			"keywords":          "周杰伦",
+			"created_at":        "2001-01-01T00:00:00Z",
+			"last_refreshed_at": "2001-01-01T00:00:00Z",
+		})},
+	})
+	env.expectStatus(editResp, http.StatusOK)
+	edited := decodeThemes(editResp)[0]
+	if edited.CreatedAt != created.CreatedAt || edited.LastRefreshedAt != "" || edited.Keywords != "周杰伦" {
+		t.Fatalf("edited theme timestamps = %+v, want created_at %q last_refreshed_at empty", edited, created.CreatedAt)
+	}
+
+	// A successful refresh records last_refreshed_at and exposes it via
+	// /api/settings.
+	refreshResp := env.request(http.MethodPost, "/api/recommend/refresh", map[string]any{"theme_id": "hot"})
+	env.expectStatus(refreshResp, http.StatusOK)
+	refreshed := env.store.Get().AIRecommendThemes[0]
+	refreshedTime, err := time.Parse(time.RFC3339, refreshed.LastRefreshedAt)
+	if err != nil || refreshedTime.Before(createdTime) {
+		t.Fatalf("last_refreshed_at = %q (created %q): %v", refreshed.LastRefreshedAt, refreshed.CreatedAt, err)
+	}
+	settingsResp := env.request(http.MethodGet, "/api/settings", nil)
+	env.expectStatus(settingsResp, http.StatusOK)
+	fromSettings := decodeThemes(settingsResp)[0]
+	if fromSettings.CreatedAt != created.CreatedAt || fromSettings.LastRefreshedAt != refreshed.LastRefreshedAt {
+		t.Fatalf("settings theme timestamps = %+v, want created %q refreshed %q",
+			fromSettings, created.CreatedAt, refreshed.LastRefreshedAt)
+	}
+
+	// A later edit preserves last_refreshed_at and creating a second theme
+	// records a separate creation time with no refresh time.
+	addResp := env.request(http.MethodPut, "/api/settings", map[string]any{
+		"ai_api_url": llm.URL + "/v1",
+		"ai_model":   "test-model",
+		"ai_recommend_themes": []map[string]any{
+			themePayload(map[string]any{
+				"keywords":          "周杰伦",
+				"last_refreshed_at": "2002-01-01T00:00:00Z",
+			}),
+			map[string]any{
+				"id":               "light",
+				"name":             "轻音乐",
+				"directory":        "智能推荐/轻音乐",
+				"schedule_time":    "09:00",
+				"schedule_mode":    "daily",
+				"voice_command":    "刷新轻音乐",
+				"count":            2,
+				"schedule_enabled": false,
+			},
+		},
+	})
+	env.expectStatus(addResp, http.StatusOK)
+	themes := decodeThemes(addResp)
+	if len(themes) != 2 {
+		t.Fatalf("themes = %+v", themes)
+	}
+	if themes[0].CreatedAt != created.CreatedAt || themes[0].LastRefreshedAt != refreshed.LastRefreshedAt {
+		t.Fatalf("existing theme timestamps changed after edit: %+v", themes[0])
+	}
+	if _, err := time.Parse(time.RFC3339, themes[1].CreatedAt); err != nil || themes[1].LastRefreshedAt != "" {
+		t.Fatalf("new second theme timestamps = %+v, err=%v", themes[1], err)
+	}
 }

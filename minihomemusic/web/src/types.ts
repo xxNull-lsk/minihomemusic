@@ -27,6 +27,29 @@ export interface Playlist {
   count: number
 }
 
+export interface AuthStatus {
+  configured: boolean
+  authenticated: boolean
+  username: string
+  lan: boolean
+  csrf_token: string
+  expires_at?: string
+}
+
+export interface AuthSessionInfo {
+  id: string
+  current: boolean
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+  ip: string
+  user_agent: string
+}
+
+export interface AuthSessionsResponse {
+  sessions: AuthSessionInfo[]
+}
+
 export interface Device {
   did: string
   device_id: string
@@ -60,6 +83,52 @@ export interface PlayerState {
 
 export type ThemeScheduleMode = 'daily' | 'weekdays' | 'interval'
 
+export interface UpdateAsset {
+  name: string
+  url: string
+  size?: number
+  sha256?: string
+}
+
+export interface UpdateRelease {
+  version: string
+  tag_name?: string
+  name?: string
+  notes?: string
+  page_url?: string
+  published_at?: string
+  assets?: UpdateAsset[]
+}
+
+export interface UpdateCheckResponse {
+  current_version: string
+  latest_version: string
+  update_available: boolean
+  release: UpdateRelease
+}
+
+export type UpdateState = 'idle' | 'checking' | 'downloading' | 'installing' | 'restarting' | 'done' | 'error'
+
+export interface UpdateStatusResponse {
+  state: UpdateState
+  current_version: string
+  latest_version?: string
+  update_available?: boolean
+  release?: UpdateRelease
+  downloaded?: number
+  total?: number
+  percent?: number
+  message?: string
+  error?: string
+  updated_at?: string
+}
+
+export interface HealthResponse {
+  status: string
+  version: string
+  uptime_seconds?: number
+}
+
 export interface AIRecommendTheme {
   id: string
   name: string
@@ -73,6 +142,8 @@ export interface AIRecommendTheme {
   voice_command: string
   count: number
   schedule_enabled: boolean
+  created_at?: string
+  last_refreshed_at?: string
 }
 
 export interface Settings {
@@ -96,6 +167,7 @@ export interface Settings {
   ai_api_key_set: boolean
   ai_model: string
   ai_recommend_themes: AIRecommendTheme[]
+  upgrade_url: string
 }
 
 export interface SystemInfo {
@@ -143,6 +215,7 @@ export interface SettingsEnvelope {
 export interface Bootstrap {
   version: string
   bound: boolean
+  access?: { lan: boolean }
   settings: Settings
   system: SystemInfo
   devices: DevicesPayload
@@ -220,6 +293,48 @@ export interface PluginStoreResponse {
   plugins: PluginStoreItem[]
 }
 
+export interface VoicePluginCommandInfo {
+  id: string
+  description?: string
+  match?: string
+}
+
+export interface VoicePluginInfo {
+  id: string
+  name: string
+  version?: string
+  author?: string
+  description?: string
+  file_name?: string
+  enabled: boolean
+  commands: VoicePluginCommandInfo[]
+  script?: string
+  error?: string
+  installed_at: string
+  updated_at: string
+}
+
+export interface VoicePluginsResponse {
+  plugins: VoicePluginInfo[]
+}
+
+export interface VoicePluginSavePayload {
+  id?: string
+  file_name?: string
+  script: string
+  enabled?: boolean
+}
+
+export interface VoicePluginTestResponse {
+  matched: boolean
+  plugin_id?: string
+  plugin_name?: string
+  command_id?: string
+  result?: string
+  error?: string
+  hint?: string
+}
+
 export interface DownloadResponse {
   ok: boolean
   directory: string
@@ -286,6 +401,7 @@ export interface SettingsPatch {
   ai_api_key?: string
   ai_model?: string
   ai_recommend_themes?: AIRecommendTheme[]
+  upgrade_url?: string
 }
 
 export type View = 'library' | 'search' | 'queue' | 'help' | 'settings'

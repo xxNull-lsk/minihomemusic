@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ChangeEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
 import { api } from '../api'
 import type {
   AIRecommendTheme,
+  AuthSessionInfo,
+  AuthStatus,
   DevicesPayload,
+  HealthResponse,
   LibraryEvent,
   LocalFolderInfo,
   PluginInfo,
@@ -13,6 +16,11 @@ import type {
   SettingsPatch,
   SystemInfo,
   ThemeScheduleMode,
+  UpdateCheckResponse,
+  UpdateState,
+  UpdateStatusResponse,
+  VoicePluginInfo,
+  VoicePluginTestResponse,
 } from '../types'
 import {
   IconCheck,
@@ -26,6 +34,8 @@ import {
   IconRefresh,
   IconSearch,
   IconSettings,
+  IconShield,
+  IconSparkles,
   IconSpeaker,
   IconTrash,
 } from '../icons'
@@ -33,7 +43,16 @@ import { cx, formatBytes, formatDateTime, formatTotalDuration, isAIThemeFolderNa
 import { QRLoginPanel } from './QRLogin'
 import { DirectoryPicker } from './DirectoryPicker'
 
-export type SettingsCategoryId = 'account' | 'playback' | 'library' | 'plugins' | 'ai' | 'network' | 'about'
+export type SettingsCategoryId =
+  | 'account'
+  | 'security'
+  | 'playback'
+  | 'library'
+  | 'plugins'
+  | 'voice'
+  | 'ai'
+  | 'network'
+  | 'about'
 
 export interface ThemeActionRequest {
   type: 'create' | 'delete'
@@ -43,9 +62,11 @@ export interface ThemeActionRequest {
 
 const settingsCategories = [
   { id: 'account' as const, label: '账号与音箱', icon: IconSpeaker },
+  { id: 'security' as const, label: '账号与安全', icon: IconShield },
   { id: 'playback' as const, label: '播放与访问', icon: IconHeadphones },
   { id: 'library' as const, label: '本地曲库', icon: IconLibrary },
   { id: 'plugins' as const, label: '下载插件', icon: IconDownload },
+  { id: 'voice' as const, label: '语音插件', icon: IconSparkles },
   { id: 'ai' as const, label: 'AI 推荐', icon: IconNote },
   { id: 'network' as const, label: '在线与网络', icon: IconSearch },
   { id: 'about' as const, label: '关于', icon: IconSettings },
@@ -57,6 +78,7 @@ interface SettingsViewProps {
   devices: DevicesPayload
   library: LibraryEvent
   plugins: PluginInfo[]
+  auth: AuthStatus
   category: SettingsCategoryId
   onCategoryChange: (category: SettingsCategoryId) => void
   themeActionRequest?: ThemeActionRequest | null
@@ -65,6 +87,9 @@ interface SettingsViewProps {
   onDevicesRefreshed: (payload: DevicesPayload) => void
   onPluginsRefresh: () => Promise<void>
   onRefreshLibrary: () => void
+  onLogout: () => void
+  onAuthUpdated: (status: AuthStatus) => void
+  onSettingsReload: () => Promise<void>
   onToast: (kind: 'success' | 'error' | 'info', text: string) => void
 }
 
@@ -87,6 +112,7 @@ interface SettingsForm {
   aiApiKey: string
   aiModel: string
   aiRecommendThemes: AIRecommendTheme[]
+  upgradeUrl: string
 }
 
 function formFromSettings(settings: Settings): SettingsForm {
@@ -109,6 +135,7 @@ function formFromSettings(settings: Settings): SettingsForm {
     aiApiKey: '',
     aiModel: settings.ai_model || '',
     aiRecommendThemes: (settings.ai_recommend_themes || []).map((theme) => ({ ...theme })),
+    upgradeUrl: settings.upgrade_url || '',
   }
 }
 
@@ -149,12 +176,127 @@ function formatThemeSchedule(theme: AIRecommendTheme): string {
   return `每天 ${times}`
 }
 
+function truncateUserAgent(value: string): string {
+  const text = (value || '').trim()
+  if (!text) return '未知设备'
+  return text.length > 72 ? `${text.slice(0, 72)}…` : text
+}
+
+function formatSessionExpiry(value?: string): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return formatDateTime(value)
+}
+
+const VOICE_PLUGIN_EXAMPLE = String.raw`module.exports = {
+  name: "我的语音插件",
+  version: "1.0.0",
+  author: "allan",
+  description: "用 JS 扩展语音指令",
+  timeout_ms: 30000,
+  commands: [
+    {
+      id: "greet",
+      description: "打个招呼",
+      match: "打个招呼",
+      handler(ctx) {
+        return "你好，语音插件已执行";
+      }
+    },
+    {
+      id: "calc",
+      description: "计算两个数字之和",
+      match: /^计算 (\d+) 加 (\d+)$/,
+      handler(ctx, match) {
+        return String(Number(match[1]) + Number(match[2]));
+      }
+    },
+    {
+      id: "time",
+      description: "调用外部程序获取时间",
+      match: "查看系统时间",
+      handler(ctx) {
+        const res = ctx.exec("date", ["+%Y-%m-%d %H:%M:%S"]);
+        return res.stdout.trim();
+      }
+    },
+    {
+      id: "weather",
+      description: "调用网络接口（前缀匹配，ctx.arg 为前缀后的参数）",
+      prefix: "查询天气",
+      handler(ctx) {
+        const res = ctx.http.get("https://api.example.com/weather?city=" + encodeURIComponent(ctx.arg.trim()));
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = JSON.parse(res.body);
+        return data.summary || res.body;
+      }
+    }
+  ]
+};`
+
+interface VoiceTestResultDisplay {
+  kind: 'success' | 'error' | 'info'
+  text: string
+}
+
+const DEFAULT_UPGRADE_URL = 'https://github.com/xxNull-lsk/minihomemusic/releases'
+
+type UpgradePhase =
+  | 'preparing'
+  | 'checking'
+  | 'downloading'
+  | 'installing'
+  | 'restarting'
+  | 'done'
+  | 'error'
+
+interface UpgradeProgress {
+  phase: UpgradePhase
+  downloaded?: number
+  total?: number
+  percent?: number
+  message?: string
+  error?: string
+}
+
+function normalizeVersion(version?: string): string {
+  return (version || '').trim().replace(/^v+/i, '')
+}
+
+function upgradePhaseFromState(state: UpdateState): UpgradePhase {
+  switch (state) {
+    case 'checking':
+      return 'checking'
+    case 'downloading':
+      return 'downloading'
+    case 'installing':
+      return 'installing'
+    case 'restarting':
+      return 'restarting'
+    case 'done':
+      return 'done'
+    case 'error':
+      return 'error'
+    case 'idle':
+    default:
+      return 'preparing'
+  }
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms)
+  })
+}
+
 export function SettingsView({
   settings,
   system,
   devices,
   library,
   plugins,
+  auth,
   category,
   onCategoryChange,
   themeActionRequest,
@@ -163,6 +305,9 @@ export function SettingsView({
   onDevicesRefreshed,
   onPluginsRefresh,
   onRefreshLibrary,
+  onLogout,
+  onAuthUpdated,
+  onSettingsReload,
   onToast,
 }: SettingsViewProps) {
   const [form, setForm] = useState<SettingsForm>(() => formFromSettings(settings))
@@ -179,6 +324,21 @@ export function SettingsView({
   const [storeItems, setStoreItems] = useState<PluginStoreItem[]>([])
   const [storeLoaded, setStoreLoaded] = useState(false)
   const [variableDrafts, setVariableDrafts] = useState<Record<string, Record<string, string>>>({})
+  const [voicePlugins, setVoicePlugins] = useState<VoicePluginInfo[]>([])
+  const [voicePluginsLoading, setVoicePluginsLoading] = useState(false)
+  const [voicePluginError, setVoicePluginError] = useState('')
+  const [voicePluginBusy, setVoicePluginBusy] = useState('')
+  const [voiceEditorMode, setVoiceEditorMode] = useState<'create' | 'edit' | null>(null)
+  const [voiceEditorTarget, setVoiceEditorTarget] = useState<VoicePluginInfo | null>(null)
+  const [voiceScript, setVoiceScript] = useState('')
+  const [voiceFileName, setVoiceFileName] = useState('')
+  const [voiceEditorFileLabel, setVoiceEditorFileLabel] = useState('')
+  const [voiceEditorError, setVoiceEditorError] = useState('')
+  const [voiceEditorBusy, setVoiceEditorBusy] = useState(false)
+  const [voiceTestQuery, setVoiceTestQuery] = useState('')
+  const [voiceTestScope, setVoiceTestScope] = useState('')
+  const [voiceTestBusy, setVoiceTestBusy] = useState(false)
+  const [voiceTestResult, setVoiceTestResult] = useState<VoiceTestResultDisplay | null>(null)
   const [recommendBusy, setRecommendBusy] = useState('')
   const [aiTesting, setAiTesting] = useState(false)
   const [aiTestResult, setAiTestResult] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -198,6 +358,29 @@ export function SettingsView({
   const [folderNameInput, setFolderNameInput] = useState('')
   const [folderBusy, setFolderBusy] = useState(false)
   const [folderError, setFolderError] = useState('')
+  const [accountForm, setAccountForm] = useState(() => ({
+    currentPassword: '',
+    username: auth.username || '',
+    newPassword: '',
+    confirmPassword: '',
+  }))
+  const [accountUpdating, setAccountUpdating] = useState(false)
+  const [accountError, setAccountError] = useState('')
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([])
+  const [sessionsLoading, setSessionsLoading] = useState(false)
+  const [sessionsError, setSessionsError] = useState('')
+  const [sessionBusy, setSessionBusy] = useState('')
+  const [confirmLogoutAll, setConfirmLogoutAll] = useState(false)
+  const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResponse | null>(null)
+  const [updateCheckError, setUpdateCheckError] = useState('')
+  const [upgrade, setUpgrade] = useState<UpgradeProgress | null>(null)
+  const [updateManualRefresh, setUpdateManualRefresh] = useState(false)
+  const updateCheckLock = useRef(false)
+  const upgradeRunRef = useRef(0)
+  const upgradeActiveRef = useRef(false)
+  const mountedRef = useRef(true)
+  const lanAllowed = auth.lan
 
   const aiManagedFolderCount = useMemo(
     () => libraryFolders.filter((folder) => isAIThemeFolderName(folder.name, settings.ai_recommend_themes)).length,
@@ -274,6 +457,161 @@ export function SettingsView({
     void loadLibraryFolders()
   }, [loadLibraryFolders, library.status.last_scan, library.status.tracks])
 
+  useEffect(() => {
+    const nextUsername = auth.username || ''
+    setAccountForm((prev) => (prev.username === nextUsername ? prev : { ...prev, username: nextUsername }))
+  }, [auth.username])
+
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true)
+    setSessionsError('')
+    try {
+      const response = await api.authSessions()
+      setSessions(response.sessions || [])
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '读取登录会话失败'
+      setSessionsError(message)
+      onToast('error', message)
+    } finally {
+      setSessionsLoading(false)
+    }
+    // 会话列表只需按当前分类加载，避免因回调引用变化重复请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (category === 'security') void loadSessions()
+  }, [category, loadSessions])
+
+  useEffect(() => {
+    if (category === 'ai') void onSettingsReload()
+  }, [category, onSettingsReload])
+
+  const loadVoicePlugins = useCallback(async (announce = false) => {
+    setVoicePluginsLoading(true)
+    setVoicePluginError('')
+    try {
+      const response = await api.listVoicePlugins()
+      const list = response.plugins || []
+      setVoicePlugins(list)
+      setVoiceTestScope((prev) =>
+        prev && !list.some((plugin) => plugin.id === prev) ? '' : prev,
+      )
+      if (announce) onToast('success', '语音插件列表已刷新')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '读取语音插件失败'
+      setVoicePluginError(message)
+      onToast('error', message)
+    } finally {
+      setVoicePluginsLoading(false)
+    }
+    // 列表刷新沿用当前回调，避免因父级回调变化重复请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (category === 'voice') void loadVoicePlugins()
+  }, [category, loadVoicePlugins])
+
+  const updateAccountField = (key: keyof typeof accountForm, value: string) => {
+    setAccountForm((prev) => ({ ...prev, [key]: value }))
+    setAccountError('')
+  }
+
+  const submitAccountUpdate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (accountUpdating) return
+    const currentPassword = accountForm.currentPassword
+    if (!currentPassword) {
+      setAccountError('请输入当前密码')
+      return
+    }
+    const trimmedUsername = accountForm.username.trim()
+    const usernameChanged = trimmedUsername !== (auth.username || '')
+    const newPassword = accountForm.newPassword
+    if (usernameChanged && (trimmedUsername.length < 2 || trimmedUsername.length > 32)) {
+      setAccountError('用户名长度需为 2-32 个字符')
+      return
+    }
+    if (newPassword || accountForm.confirmPassword) {
+      if (newPassword.length < 8) {
+        setAccountError('新密码至少需要 8 个字符')
+        return
+      }
+      if (newPassword !== accountForm.confirmPassword) {
+        setAccountError('两次输入的新密码不一致')
+        return
+      }
+    }
+    if (!usernameChanged && !newPassword) {
+      setAccountError('请至少修改用户名或密码')
+      return
+    }
+    setAccountUpdating(true)
+    setAccountError('')
+    try {
+      const status = await api.updateAccount({
+        current_password: currentPassword,
+        ...(usernameChanged ? { username: trimmedUsername } : {}),
+        ...(newPassword ? { new_password: newPassword } : {}),
+      })
+      onAuthUpdated(status)
+      setAccountForm({
+        currentPassword: '',
+        username: status.username || '',
+        newPassword: '',
+        confirmPassword: '',
+      })
+      onToast('success', '账号安全信息已更新，其他设备需重新登录')
+      void loadSessions()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '更新账号信息失败'
+      setAccountError(message)
+      onToast('error', message)
+    } finally {
+      setAccountUpdating(false)
+    }
+  }
+
+  const handleRevokeSession = async (session: AuthSessionInfo) => {
+    if (session.current) {
+      onLogout()
+      return
+    }
+    if (sessionBusy) return
+    setSessionBusy(session.id)
+    setSessionsError('')
+    try {
+      await api.revokeSession(session.id)
+      onToast('success', '已退出该设备的登录会话')
+      await loadSessions()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '退出该设备失败'
+      setSessionsError(message)
+      onToast('error', message)
+    } finally {
+      setSessionBusy('')
+    }
+  }
+
+  const handleLogoutAll = async () => {
+    if (sessionBusy) return
+    setSessionBusy('all')
+    setSessionsError('')
+    try {
+      await api.logoutAll()
+      setConfirmLogoutAll(false)
+      onToast('success', '已退出全部设备登录')
+      onLogout()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '退出全部设备失败'
+      setSessionsError(message)
+      onToast('error', message)
+    } finally {
+      setSessionBusy('')
+    }
+  }
+
   const update = <K extends keyof SettingsForm>(key: K, value: SettingsForm[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }))
     setDirty(true)
@@ -290,6 +628,10 @@ export function SettingsView({
   )
 
   const refreshDevices = async (announce: boolean) => {
+    if (!auth.lan) {
+      if (announce) onToast('info', '设备连接仅支持局域网使用')
+      return
+    }
     setRefreshing(true)
     setDeviceError('')
     try {
@@ -354,6 +696,7 @@ export function SettingsView({
       ai_select_enabled: form.aiSelectEnabled,
       ai_api_url: form.aiApiUrl.trim(),
       ai_model: form.aiModel.trim(),
+      upgrade_url: form.upgradeUrl.trim(),
       ai_recommend_themes: themesToSave.map((theme) => ({
         ...theme,
         name: theme.name.trim(),
@@ -424,6 +767,200 @@ export function SettingsView({
     }
   }
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      upgradeRunRef.current += 1
+      upgradeActiveRef.current = false
+    }
+  }, [])
+
+  const handleCheckUpdate = async (manual: boolean) => {
+    if (updateCheckLock.current || upgradeActiveRef.current) return
+    updateCheckLock.current = true
+    if (mountedRef.current) {
+      setUpdateChecking(true)
+      setUpdateCheckError('')
+    }
+    try {
+      if (dirty) {
+        // 自动检查不替代用户保存设置；手动点击“检查更新”时先保存当前修改。
+        if (!manual) {
+          if (mountedRef.current) setUpdateChecking(false)
+          updateCheckLock.current = false
+          return
+        }
+        const saved = await save({ silent: true })
+        if (!saved) {
+          if (mountedRef.current) setUpdateCheckError('设置保存失败，请修正后再检查更新')
+          return
+        }
+      }
+      if (manual && mountedRef.current) setUpdateCheckResult(null)
+      const result = await api.checkUpdate()
+      if (!mountedRef.current) return
+      setUpdateCheckResult(result)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '检查更新失败'
+      if (!mountedRef.current) return
+      setUpdateCheckError(message)
+      if (manual) onToast('error', message)
+    } finally {
+      updateCheckLock.current = false
+      if (mountedRef.current) setUpdateChecking(false)
+    }
+  }
+
+  const waitForRestart = async (runId: number, initialVersion: string) => {
+    const startedAt = Date.now()
+    let oldVersionSince: number | null = null
+    let hintShown = false
+    while (upgradeRunRef.current === runId && mountedRef.current) {
+      let health: HealthResponse | null = null
+      try {
+        health = await api.health()
+      } catch {
+        health = null
+      }
+      if (upgradeRunRef.current !== runId || !mountedRef.current) return
+      if (health) {
+        const serverVersion = (health.version || '').trim()
+        if (
+          serverVersion &&
+          normalizeVersion(serverVersion) !== normalizeVersion(initialVersion)
+        ) {
+          const nextVersion = normalizeVersion(serverVersion)
+          setUpgrade({
+            phase: 'done',
+            message: `已升级到 v${nextVersion}，正在重新加载页面…`,
+          })
+          onToast('success', `已升级到 v${nextVersion}`)
+          await wait(1500)
+          if (upgradeRunRef.current !== runId) return
+          upgradeActiveRef.current = false
+          window.location.reload()
+          return
+        }
+        if (oldVersionSince === null) oldVersionSince = Date.now()
+        if (!hintShown && Date.now() - oldVersionSince >= 5000) {
+          hintShown = true
+          setUpdateManualRefresh(true)
+          setUpgrade((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  phase: 'restarting',
+                  message:
+                    '服务已恢复响应，但版本尚未切换（可能已自动回退到旧版本）；可刷新页面确认或查看日志。',
+                }
+              : prev,
+          )
+        }
+      }
+      if (Date.now() - startedAt > 90000) {
+        setUpgrade((prev) => ({
+          ...(prev || { phase: 'restarting' }),
+          phase: 'error',
+          error: '等待服务重启超时，请确认程序已启动后刷新页面。',
+          message: undefined,
+        }))
+        upgradeActiveRef.current = false
+        onToast('error', '等待服务重启超时')
+        return
+      }
+      await wait(1000)
+    }
+  }
+
+  const startUpgrade = async () => {
+    if (upgradeActiveRef.current || updateCheckLock.current) return
+    upgradeActiveRef.current = true
+    const runId = ++upgradeRunRef.current
+    const initialVersion = system.version || updateCheckResult?.current_version || ''
+    setUpdateCheckError('')
+    setUpdateManualRefresh(false)
+    setUpgrade({ phase: 'preparing', message: '正在启动升级…' })
+    let current: UpdateStatusResponse
+    try {
+      current = await api.applyUpdate()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '启动升级失败'
+      if (upgradeRunRef.current !== runId) return
+      setUpgrade({ phase: 'error', error: message })
+      upgradeActiveRef.current = false
+      onToast('error', message)
+      return
+    }
+    if (upgradeRunRef.current !== runId) return
+    while (upgradeRunRef.current === runId && mountedRef.current) {
+      const status = current
+      setUpgrade({
+        phase: upgradePhaseFromState(status.state),
+        downloaded: status.downloaded,
+        total: status.total,
+        percent: status.percent,
+        message: status.message,
+        error: status.error,
+      })
+      if (status.state === 'idle') {
+        const message = '升级失败，服务仍运行原版本或已自动回退；请刷新页面确认当前版本并查看日志。'
+        setUpgrade({ phase: 'error', error: message })
+        upgradeActiveRef.current = false
+        onToast('error', message)
+        return
+      }
+      if (status.state === 'error') {
+        const message = status.error || status.message || '升级失败，请稍后重试'
+        setUpgrade({ phase: 'error', error: message })
+        upgradeActiveRef.current = false
+        onToast('error', message)
+        return
+      }
+      if (status.state === 'done') {
+        const message = status.message || '升级完成，正在重新加载页面…'
+        setUpgrade({ phase: 'done', message })
+        onToast('success', '升级完成，正在重新加载页面')
+        await wait(1500)
+        if (upgradeRunRef.current !== runId) return
+        upgradeActiveRef.current = false
+        window.location.reload()
+        return
+      }
+      if (status.state === 'restarting') {
+        setUpgrade((prev) => ({
+          ...(prev || { phase: 'restarting' }),
+          phase: 'restarting',
+          message: status.message || prev?.message || '正在重启服务…',
+          error: undefined,
+        }))
+        await waitForRestart(runId, initialVersion)
+        return
+      }
+      await wait(800)
+      if (upgradeRunRef.current !== runId || !mountedRef.current) return
+      try {
+        current = await api.updateStatus()
+      } catch {
+        if (upgradeRunRef.current !== runId || !mountedRef.current) return
+        setUpgrade((prev) => ({
+          ...(prev || { phase: 'restarting' }),
+          phase: 'restarting',
+          message: '连接服务中断，等待服务重启…',
+          error: undefined,
+        }))
+        await waitForRestart(runId, initialVersion)
+        return
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (category !== 'about') return
+    void handleCheckUpdate(false)
+    // 每次进入“关于”分类自动检查一次更新，避免表单变化触发重复请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [category])
 
   const runPluginAction = async (key: string, action: () => Promise<void>) => {
     if (pluginBusy) return
@@ -551,7 +1088,177 @@ export function SettingsView({
     })
   }
 
+  const runVoicePluginAction = async (key: string, action: () => Promise<void>) => {
+    if (voicePluginBusy) return
+    setVoicePluginBusy(key)
+    setVoicePluginError('')
+    try {
+      await action()
+      await loadVoicePlugins()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '语音插件操作失败'
+      setVoicePluginError(message)
+      onToast('error', message)
+    } finally {
+      setVoicePluginBusy('')
+    }
+  }
+
+  const handleToggleVoicePlugin = (plugin: VoicePluginInfo, enabled: boolean) => {
+    void runVoicePluginAction(`toggle:${plugin.id}`, async () => {
+      await api.toggleVoicePlugin(plugin.id, enabled)
+      onToast('success', `语音插件「${plugin.name}」已${enabled ? '启用' : '停用'}`)
+    })
+  }
+
+  const handleRemoveVoicePlugin = (plugin: VoicePluginInfo) => {
+    if (!window.confirm(`确定删除语音插件「${plugin.name}」吗？`)) return
+    void runVoicePluginAction(`remove:${plugin.id}`, async () => {
+      await api.removeVoicePlugin(plugin.id)
+      if (voiceEditorTarget?.id === plugin.id) {
+        setVoiceEditorMode(null)
+        setVoiceEditorTarget(null)
+        setVoiceEditorError('')
+      }
+      onToast('success', `语音插件「${plugin.name}」已删除`)
+    })
+  }
+
+  const handleUploadVoicePlugin = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    void runVoicePluginAction(`upload:${file.name}`, async () => {
+      const result = await api.uploadVoicePlugin(file)
+      onToast('success', `语音插件「${result.plugin?.name || file.name}」已上传`)
+    })
+  }
+
+  const openCreateVoicePlugin = () => {
+    setVoiceEditorMode('create')
+    setVoiceEditorTarget(null)
+    setVoiceScript('')
+    setVoiceFileName('')
+    setVoiceEditorFileLabel('')
+    setVoiceEditorError('')
+  }
+
+  const openEditVoicePlugin = (plugin: VoicePluginInfo) => {
+    setVoiceEditorMode('edit')
+    setVoiceEditorTarget(plugin)
+    setVoiceScript(plugin.script || '')
+    setVoiceFileName(plugin.file_name || '')
+    setVoiceEditorFileLabel(plugin.file_name || '')
+    setVoiceEditorError('')
+  }
+
+  const closeVoicePluginDialog = () => {
+    if (voiceEditorBusy) return
+    setVoiceEditorMode(null)
+    setVoiceEditorTarget(null)
+    setVoiceEditorError('')
+    setVoiceEditorFileLabel('')
+  }
+
+  const handleVoiceEditorFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    try {
+      const text = await file.text()
+      setVoiceScript(text)
+      setVoiceEditorFileLabel(file.name)
+      setVoiceFileName((prev) =>
+        voiceEditorMode === 'create' || !prev.trim() ? file.name : prev,
+      )
+      setVoiceEditorError('')
+    } catch {
+      setVoiceEditorError('读取脚本文件失败，请确认文件为文本格式')
+    }
+  }
+
+  const fillVoiceExample = () => {
+    setVoiceScript(VOICE_PLUGIN_EXAMPLE)
+    setVoiceEditorError('')
+  }
+
+  const saveVoicePluginDialog = async () => {
+    if (!voiceEditorMode || voiceEditorBusy) return
+    if (!voiceScript.trim()) {
+      setVoiceEditorError('请填写或上传语音插件脚本')
+      return
+    }
+    const wasEdit = voiceEditorMode === 'edit'
+    const target = voiceEditorTarget
+    setVoiceEditorBusy(true)
+    setVoiceEditorError('')
+    try {
+      const result = await api.saveVoicePlugin({
+        ...(wasEdit && target ? { id: target.id } : {}),
+        file_name: voiceFileName.trim() || undefined,
+        script: voiceScript,
+        ...(wasEdit && target ? { enabled: target.enabled } : {}),
+      })
+      const name = result.plugin?.name || target?.name || '语音插件'
+      setVoiceEditorMode(null)
+      setVoiceEditorTarget(null)
+      setVoiceEditorError('')
+      setVoiceEditorFileLabel('')
+      onToast('success', wasEdit ? `语音插件「${name}」已保存` : `语音插件「${name}」已创建`)
+      await loadVoicePlugins()
+    } catch (err) {
+      setVoiceEditorError(err instanceof Error ? err.message : '保存语音插件失败')
+    } finally {
+      setVoiceEditorBusy(false)
+    }
+  }
+
+  const handleTestVoicePlugin = async () => {
+    if (voiceTestBusy) return
+    const query = voiceTestQuery.trim()
+    if (!query) {
+      setVoiceTestResult({ kind: 'error', text: '请输入要测试的语音口令' })
+      return
+    }
+    setVoiceTestBusy(true)
+    setVoiceTestResult(null)
+    try {
+      const result: VoicePluginTestResponse = await api.testVoicePlugin(
+        query,
+        voiceTestScope || undefined,
+      )
+      if (result.error) {
+        setVoiceTestResult({ kind: 'error', text: `执行失败：${result.error}` })
+      } else if (!result.matched) {
+        setVoiceTestResult({
+          kind: 'info',
+          text: result.hint || '没有匹配的已启用语音插件',
+        })
+      } else {
+        const pluginName = result.plugin_name || result.plugin_id || '语音插件'
+        const command = result.command_id ? `（指令 ${result.command_id}）` : ''
+        const output =
+          result.result !== undefined && result.result !== ''
+            ? `返回：${result.result}`
+            : '已执行（无返回内容）'
+        const hint = result.hint ? ` · ${result.hint}` : ''
+        setVoiceTestResult({
+          kind: 'success',
+          text: `插件「${pluginName}」${command} ${output}${hint}`,
+        })
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '测试语音指令失败'
+      setVoiceTestResult({ kind: 'error', text: message })
+    } finally {
+      setVoiceTestBusy(false)
+    }
+  }
+
   const enabledPluginCount = plugins.filter((plugin) => plugin.enabled).length
+  const enabledVoicePluginCount = voicePlugins.filter((plugin) => plugin.enabled).length
 
   const handleTestAI = async () => {
     if (aiTesting) return
@@ -828,6 +1535,7 @@ export function SettingsView({
         if (!saved) return
       }
       const result = await api.refreshSmartRecommendations(themeId)
+      await onSettingsReload()
       onToast(result.failed > 0 ? 'info' : 'success', result.message || '智能推荐已刷新')
     } catch (err) {
       const message = err instanceof Error ? err.message : '刷新智能推荐失败'
@@ -871,6 +1579,68 @@ export function SettingsView({
     })
   }
 
+  const upgradeRunning = Boolean(upgrade) && upgrade?.phase !== 'done' && upgrade?.phase !== 'error'
+  const updatePercent = (() => {
+    if (!upgrade) return 0
+    if (typeof upgrade.percent === 'number' && Number.isFinite(upgrade.percent)) {
+      return Math.max(0, Math.min(100, Math.round(upgrade.percent)))
+    }
+    if (
+      typeof upgrade.downloaded === 'number' &&
+      typeof upgrade.total === 'number' &&
+      upgrade.total > 0
+    ) {
+      return Math.max(0, Math.min(100, Math.round((upgrade.downloaded / upgrade.total) * 100)))
+    }
+    return 0
+  })()
+  const updateDownloadText =
+    upgrade &&
+    typeof upgrade.downloaded === 'number' &&
+    typeof upgrade.total === 'number' &&
+    upgrade.total > 0
+      ? `${formatBytes(upgrade.downloaded)} / ${formatBytes(upgrade.total)}`
+      : ''
+  let updateStatusText = ''
+  if (upgrade) {
+    switch (upgrade.phase) {
+      case 'preparing':
+        updateStatusText = upgrade.message || '正在准备升级…'
+        break
+      case 'checking':
+        updateStatusText = upgrade.message || '正在检查更新…'
+        break
+      case 'downloading':
+        updateStatusText = upgrade.message || '正在下载新版本…'
+        break
+      case 'installing':
+        updateStatusText = upgrade.message || '正在安装新版本…'
+        break
+      case 'restarting':
+        updateStatusText = upgrade.message || '正在重启服务…'
+        break
+      case 'done':
+        updateStatusText = upgrade.message || '升级完成，正在重新加载页面…'
+        break
+      case 'error':
+        updateStatusText = upgrade.message || '升级失败，请稍后重试'
+        break
+    }
+  }
+  const updateAvailableVersion = updateCheckResult
+    ? normalizeVersion(updateCheckResult.latest_version || updateCheckResult.release?.version)
+    : ''
+  const updateLatestVersion = updateCheckResult
+    ? normalizeVersion(
+        updateCheckResult.latest_version ||
+          updateCheckResult.current_version ||
+          updateCheckResult.release?.version,
+      )
+    : ''
+  const showUpdateProgressBar =
+    upgrade?.phase === 'downloading' &&
+    (updatePercent > 0 || Boolean(updateDownloadText))
+
   return (
     <div className="page settings-page">
       <div className="settings-toolbar">
@@ -910,6 +1680,13 @@ export function SettingsView({
           </nav>
         </aside>
         <div className="settings-content">
+          {!auth.lan ? (
+            <div className="banner banner-warning lan-notice" role="status">
+              <span>
+                当前为公网访问：小爱音箱设备发现、扫码登录、语音与音箱播放控制仅支持局域网使用；本地曲库、在线搜歌与浏览器播放仍可正常使用。
+              </span>
+            </div>
+          ) : null}
       <section className="settings-section" hidden={settingsCategory !== 'account'}>
         <div className="section-heading">
           <div>
@@ -920,6 +1697,13 @@ export function SettingsView({
             {devices.devices.length > 0 ? `${devices.devices.length} 台设备` : '未连接设备'}
           </span>
         </div>
+        {!auth.lan ? (
+          <div className="banner banner-warning lan-notice lan-notice-inline" role="status">
+            <span>
+              当前为公网访问：小爱音箱设备发现、扫码登录、语音与音箱播放控制仅支持局域网使用；本地曲库、在线搜歌与浏览器播放仍可正常使用。
+            </span>
+          </div>
+        ) : null}
         <div className="form-grid">
           <label className="field">
             <span>小米账号</span>
@@ -957,7 +1741,13 @@ export function SettingsView({
               <span>推荐优先使用扫码登录，无需输入密码，也能避免新设备安全验证。</span>
             </div>
           </div>
-          <button type="button" className="btn btn-outline" onClick={() => setQrLoginOpen(true)}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => setQrLoginOpen(true)}
+            disabled={!auth.lan}
+            title={!auth.lan ? '扫码登录仅支持局域网使用' : undefined}
+          >
             <IconQrCode size={16} />
             扫码登录
           </button>
@@ -987,7 +1777,8 @@ export function SettingsView({
             <select
               value={form.deviceDid}
               onChange={(event) => update('deviceDid', event.target.value)}
-              disabled={devices.devices.length === 0}
+              disabled={devices.devices.length === 0 || !auth.lan}
+              title={!auth.lan ? '音箱设备控制仅支持局域网使用' : undefined}
             >
               <option value="">
                 {devices.devices.length === 0 ? '暂无设备，先保存并刷新' : '自动选择第一台设备'}
@@ -1004,7 +1795,8 @@ export function SettingsView({
               type="button"
               className="btn btn-outline"
               onClick={handleRefreshClick}
-              disabled={saving || refreshing}
+              disabled={saving || refreshing || !auth.lan}
+              title={!auth.lan ? '设备发现仅支持局域网使用' : undefined}
             >
               <IconRefresh size={16} className={refreshing ? 'spin' : undefined} />
               {refreshing ? '连接中…' : dirty ? '保存并连接设备' : '刷新设备'}
@@ -1013,8 +1805,14 @@ export function SettingsView({
               type="button"
               className="btn btn-ghost"
               onClick={() => void handleTTS()}
-              disabled={ttsBusy || !selectedDevice}
-              title={selectedDevice ? '让音箱说一句话测试连接' : '连接设备后可用'}
+              disabled={ttsBusy || !selectedDevice || !auth.lan}
+              title={
+                !auth.lan
+                  ? '语音测试仅支持局域网使用'
+                  : selectedDevice
+                    ? '让音箱说一句话测试连接'
+                    : '连接设备后可用'
+              }
             >
               <IconSpeaker size={16} />
               {ttsBusy ? '发送中…' : '语音测试'}
@@ -1039,6 +1837,208 @@ export function SettingsView({
         <p className="field-hint">
           小米账号密码仅保存在本机的配置文件中。频繁登录可能触发小米风控，建议连接成功后不要反复刷新设备。
         </p>
+      </section>
+
+      <section className="settings-section" hidden={settingsCategory !== 'security'}>
+        <div className="section-heading">
+          <div>
+            <h2>账号与安全</h2>
+            <p>
+              MiniHomeMusic 提供独立的网页访问账号，所有页面与接口都需要登录后使用。登录状态通过会话 Cookie 与 CSRF token
+              保护，退出登录或修改密码后，其他设备上的会话将立即失效。
+            </p>
+          </div>
+          <span className={cx('state-pill', auth.authenticated && 'is-ok')}>
+            {auth.authenticated ? '已登录' : '未登录'}
+          </span>
+        </div>
+        <div className="security-intro-card">
+          <span className="security-intro-icon" aria-hidden="true">
+            <IconShield size={20} />
+          </span>
+          <div className="security-intro-copy">
+            <strong>当前网页访问状态</strong>
+            <p>
+              {auth.lan
+                ? '当前通过局域网访问，可使用小爱音箱的全部功能，包括设备发现、扫码登录、语音控制与音箱播放。'
+                : '当前通过公网访问，仅支持本地曲库、在线搜歌、浏览器播放与常规设置；小爱音箱相关控制需在局域网内使用。'}
+            </p>
+          </div>
+        </div>
+        <div className="security-meta-grid">
+          <div className="security-meta-item">
+            <span>当前用户名</span>
+            <strong>{auth.username || '未设置'}</strong>
+          </div>
+          <div className="security-meta-item">
+            <span>访问方式</span>
+            <strong>{auth.lan ? '局域网访问' : '公网访问'}</strong>
+          </div>
+          <div className="security-meta-item">
+            <span>会话到期</span>
+            <strong>{formatSessionExpiry(auth.expires_at)}</strong>
+          </div>
+        </div>
+        <form className="security-block" onSubmit={submitAccountUpdate} noValidate>
+          <div className="security-block-head">
+            <div>
+              <strong>修改账号与密码</strong>
+              <span>修改后当前设备保持登录，其他设备上的登录会话需要重新登录。</span>
+            </div>
+          </div>
+          <div className="form-grid">
+            <label className="field">
+              <span>当前密码</span>
+              <input
+                type="password"
+                value={accountForm.currentPassword}
+                onChange={(event) => updateAccountField('currentPassword', event.target.value)}
+                placeholder="请输入当前登录密码"
+                autoComplete="current-password"
+                disabled={accountUpdating}
+              />
+            </label>
+            <label className="field">
+              <span>新用户名</span>
+              <input
+                type="text"
+                value={accountForm.username}
+                onChange={(event) => updateAccountField('username', event.target.value)}
+                placeholder="2-32 个字符"
+                autoComplete="username"
+                spellCheck={false}
+                disabled={accountUpdating}
+              />
+            </label>
+            <label className="field">
+              <span>新密码</span>
+              <input
+                type="password"
+                value={accountForm.newPassword}
+                onChange={(event) => updateAccountField('newPassword', event.target.value)}
+                placeholder="留空表示不修改，至少 8 位"
+                autoComplete="new-password"
+                disabled={accountUpdating}
+              />
+            </label>
+            <label className="field">
+              <span>确认新密码</span>
+              <input
+                type="password"
+                value={accountForm.confirmPassword}
+                onChange={(event) => updateAccountField('confirmPassword', event.target.value)}
+                placeholder="再次输入新密码"
+                autoComplete="new-password"
+                disabled={accountUpdating}
+              />
+            </label>
+          </div>
+          {accountError ? (
+            <p className="field-error" role="alert">
+              {accountError}
+            </p>
+          ) : null}
+          <div className="security-block-actions">
+            <button type="submit" className="btn btn-primary" disabled={accountUpdating}>
+              {accountUpdating ? '保存中…' : '更新账号与密码'}
+            </button>
+            <span className="field-hint">用户名长度 2-32 个字符；新密码至少 8 位，需与确认密码一致；至少修改一项。</span>
+          </div>
+        </form>
+        <div className="security-block">
+          <div className="security-block-head">
+            <div>
+              <strong>登录会话</strong>
+              <span>以下为当前有效的网页登录会话；可单独退出某台设备，或退出所有设备。</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => void loadSessions()}
+              disabled={sessionsLoading}
+            >
+              <IconRefresh size={15} className={sessionsLoading ? 'spin' : undefined} />
+              {sessionsLoading ? '刷新中…' : '刷新会话'}
+            </button>
+          </div>
+          {sessionsLoading && sessions.length === 0 ? (
+            <p className="field-hint">正在读取登录会话…</p>
+          ) : sessionsError ? (
+            <p className="field-error" role="alert">
+              {sessionsError}
+            </p>
+          ) : sessions.length === 0 ? (
+            <p className="field-hint">暂无登录会话。</p>
+          ) : (
+            <div className="session-list">
+              {sessions.map((session) => (
+                <div className={cx('session-row', session.current && 'is-current')} key={session.id}>
+                  <div className="session-main">
+                    <div className="session-title">
+                      <strong>{session.ip || '未知 IP'}</strong>
+                      {session.current ? <span className="session-badge">当前设备</span> : null}
+                    </div>
+                    <span className="session-agent" title={session.user_agent || undefined}>
+                      {truncateUserAgent(session.user_agent)}
+                    </span>
+                    <span className="session-meta">
+                      登录于 {formatDateTime(session.created_at)} · 最近活动 {formatDateTime(session.last_seen_at)} ·
+                      到期 {formatDateTime(session.expires_at)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost session-revoke"
+                    onClick={() => void handleRevokeSession(session)}
+                    disabled={Boolean(sessionBusy)}
+                  >
+                    {sessionBusy === session.id ? '退出中…' : session.current ? '退出登录' : '退出该设备'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="security-danger-row">
+            <div>
+              <strong>退出登录</strong>
+              <span>退出当前浏览器登录，或让所有设备上的 MiniHomeMusic 登录会话立即失效。</span>
+            </div>
+            <div className="security-danger-actions">
+              <button type="button" className="btn btn-outline" onClick={onLogout} disabled={Boolean(sessionBusy)}>
+                退出当前登录
+              </button>
+              {confirmLogoutAll ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => void handleLogoutAll()}
+                    disabled={Boolean(sessionBusy)}
+                  >
+                    {sessionBusy === 'all' ? '退出中…' : '确认退出全部设备'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setConfirmLogoutAll(false)}
+                    disabled={Boolean(sessionBusy)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost"
+                  onClick={() => setConfirmLogoutAll(true)}
+                  disabled={Boolean(sessionBusy)}
+                >
+                  退出全部设备
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
       <section className="settings-section" hidden={settingsCategory !== 'playback'}>
@@ -1470,6 +2470,202 @@ export function SettingsView({
         {pluginError ? <p className="field-error">{pluginError}</p> : null}
       </section>
 
+      <section className="settings-section" hidden={settingsCategory !== 'voice'}>
+        <div className="section-heading">
+          <div>
+            <h2>语音插件</h2>
+            <p>
+              通过 JS 脚本扩展语音指令：可执行 JS 逻辑、调用外部程序（ctx.exec / ctx.execShell）或请求网络接口（ctx.http）。启用后，小爱语音识别到匹配口令时会按顺序执行对应脚本；内置指令和 AI 推荐主题的语音命令优先级更高。脚本在服务端以当前用户权限运行，请只安装可信脚本。
+            </p>
+          </div>
+          <span className={cx('state-pill', enabledVoicePluginCount > 0 && 'is-ok')}>
+            {voicePlugins.length > 0
+              ? `${enabledVoicePluginCount}/${voicePlugins.length} 个已启用`
+              : '未安装插件'}
+          </span>
+        </div>
+        <div className="plugin-store-head">
+          <span>已安装语音插件</span>
+          <div className="voice-plugin-toolbar">
+            <button type="button" className="btn btn-primary" onClick={openCreateVoicePlugin}>
+              <IconPlus size={15} />
+              新增语音插件
+            </button>
+            <label className={cx('btn btn-outline plugin-upload-btn', Boolean(voicePluginBusy) && 'is-disabled')}>
+              {voicePluginBusy.startsWith('upload:') ? '上传中…' : '上传插件文件'}
+              <input
+                type="file"
+                accept=".js,.cjs,application/javascript,text/javascript"
+                onChange={handleUploadVoicePlugin}
+                disabled={Boolean(voicePluginBusy)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => void loadVoicePlugins(true)}
+              disabled={voicePluginsLoading}
+            >
+              <IconRefresh size={16} className={voicePluginsLoading ? 'spin' : undefined} />
+              {voicePluginsLoading ? '刷新中…' : '刷新'}
+            </button>
+          </div>
+        </div>
+        {voicePluginsLoading && voicePlugins.length === 0 ? (
+          <p className="field-hint">正在读取语音插件…</p>
+        ) : voicePlugins.length === 0 ? (
+          <p className="field-hint">
+            还没有语音插件，点击“新增语音插件”编写脚本，或上传本地 .js / .cjs 插件文件。
+          </p>
+        ) : (
+          <div className="plugin-installed-list">
+            {voicePlugins.map((plugin) => {
+              return (
+                <div
+                  className={cx('plugin-card voice-plugin-card', !plugin.enabled && 'is-disabled')}
+                  key={plugin.id}
+                >
+                  <div className="plugin-card-head">
+                    <div className="plugin-row-main">
+                      <strong>
+                        {plugin.name || plugin.id}
+                        {plugin.version ? <em>v{plugin.version}</em> : null}
+                        <span
+                          className={cx(
+                            'theme-status-pill',
+                            plugin.error ? 'is-error' : plugin.enabled && 'is-on',
+                          )}
+                        >
+                          {plugin.error ? '加载失败' : plugin.enabled ? '已启用' : '已停用'}
+                        </span>
+                      </strong>
+                      <span>
+                        ID：{plugin.id}
+                        {plugin.author ? ` · 作者：${plugin.author}` : ''}
+                        {plugin.file_name ? ` · 文件：${plugin.file_name}` : ''}
+                      </span>
+                      {plugin.description ? <span>{plugin.description}</span> : null}
+                      <span title={plugin.updated_at || undefined}>
+                        更新于 {plugin.updated_at ? formatDateTime(plugin.updated_at) : '未知'}
+                        {plugin.installed_at ? ` · 安装于 ${formatDateTime(plugin.installed_at)}` : ''}
+                      </span>
+                    </div>
+                    <div className="plugin-actions">
+                      <label className="plugin-toggle">
+                        <input
+                          type="checkbox"
+                          checked={plugin.enabled}
+                          onChange={(event) => handleToggleVoicePlugin(plugin, event.target.checked)}
+                          disabled={Boolean(voicePluginBusy)}
+                        />
+                        启用
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => openEditVoicePlugin(plugin)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost voice-plugin-remove"
+                        onClick={() => handleRemoveVoicePlugin(plugin)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        {voicePluginBusy === `remove:${plugin.id}` ? '删除中…' : '删除'}
+                      </button>
+                    </div>
+                  </div>
+                  {plugin.error ? <p className="field-error">{plugin.error}</p> : null}
+                  {plugin.commands && plugin.commands.length > 0 ? (
+                    <ul className="voice-plugin-commands">
+                      {plugin.commands.map((command, index) => (
+                        <li className="voice-plugin-command" key={`${plugin.id}-${command.id}-${index}`}>
+                          <code>{command.id}</code>
+                          {command.description ? <span>{command.description}</span> : null}
+                          {command.match ? <em>{command.match}</em> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {voicePluginError ? <p className="field-error">{voicePluginError}</p> : null}
+        <div className="voice-plugin-tester">
+          <div className="voice-plugin-tester-head">
+            <strong>测试语音指令</strong>
+            <span>输入模拟口令，查看匹配到的语音插件及返回结果；不会控制音箱播放。</span>
+          </div>
+          <form
+            className="voice-plugin-test-row"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void handleTestVoicePlugin()
+            }}
+          >
+            <label className="field voice-plugin-test-query">
+              <span>模拟语音口令</span>
+              <input
+                type="text"
+                value={voiceTestQuery}
+                onChange={(event) => {
+                  setVoiceTestQuery(event.target.value)
+                  setVoiceTestResult(null)
+                }}
+                placeholder="例如：打个招呼"
+                spellCheck={false}
+              />
+            </label>
+            <label className="field voice-plugin-test-scope">
+              <span>测试范围</span>
+              <select
+                value={voiceTestScope}
+                onChange={(event) => setVoiceTestScope(event.target.value)}
+              >
+                <option value="">全部已启用插件</option>
+                {voicePlugins.map((plugin) => (
+                  <option key={plugin.id} value={plugin.id}>
+                    {plugin.name || plugin.id}
+                    {plugin.enabled ? '' : '（已停用）'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={voiceTestBusy || !voiceTestQuery.trim()}
+            >
+              {voiceTestBusy ? '测试中…' : '测试语音指令'}
+            </button>
+          </form>
+          {voiceTestResult ? (
+            <p
+              className={cx(
+                'voice-plugin-test-result',
+                voiceTestResult.kind === 'success'
+                  ? 'is-ok'
+                  : voiceTestResult.kind === 'error'
+                    ? 'is-error'
+                    : 'is-info',
+              )}
+              role="status"
+            >
+              {voiceTestResult.text}
+            </p>
+          ) : (
+            <p className="field-hint voice-plugin-test-hint">
+              选择“全部已启用插件”时按顺序匹配所有已启用插件；也可指定单个插件测试其脚本。
+            </p>
+          )}
+        </div>
+      </section>
+
       <section className="settings-section" hidden={settingsCategory !== 'ai'}>
         <div className="section-heading">
           <div>
@@ -1583,6 +2779,12 @@ export function SettingsView({
                     <div className="recommend-theme-meta">
                       <span>下载目录：{theme.directory || '未设置'}</span>
                       <span>定时计划：{formatThemeSchedule(theme)}</span>
+                      <span title={theme.created_at || undefined}>
+                        创建时间：{theme.created_at ? formatDateTime(theme.created_at) : '未记录'}
+                      </span>
+                      <span title={theme.last_refreshed_at || undefined}>
+                        最后刷新时间：{theme.last_refreshed_at ? formatDateTime(theme.last_refreshed_at) : '尚未刷新'}
+                      </span>
                       <span>每次 {theme.count} 首</span>
                       <span>语音命令：{theme.voice_command || '未设置'}</span>
                       {theme.keywords ? <span>个人喜好：{theme.keywords}</span> : null}
@@ -1670,10 +2872,24 @@ export function SettingsView({
             <p>Go 后端与前端资源打包在同一个可执行文件中，复制文件即可完成部署。</p>
           </div>
         </div>
+        <label className="field upgrade-url-field">
+          <span>升级服务器</span>
+          <input
+            type="url"
+            value={form.upgradeUrl}
+            onChange={(event) => update('upgradeUrl', event.target.value)}
+            placeholder={DEFAULT_UPGRADE_URL}
+            spellCheck={false}
+          />
+          <small>
+            默认使用 {DEFAULT_UPGRADE_URL}。支持 GitHub Releases 地址或自定义 JSON 升级索引地址
+            （升级文件与 JSON 放在同一目录）；检查与下载更新会遵循“在线与网络”中的代理设置，保存后生效。
+          </small>
+        </label>
         <dl className="about-grid">
           <div>
             <dt>版本</dt>
-            <dd>v{system.version}</dd>
+            <dd>v{normalizeVersion(system.version)}</dd>
           </div>
           <div>
             <dt>监听地址</dt>
@@ -1692,6 +2908,144 @@ export function SettingsView({
           <IconCheck size={15} />
           无需 Python、Node.js 或 Docker 即可运行；前端已内嵌在二进制中。
         </p>
+        <div className="update-panel">
+          <div className="update-panel-head">
+            <div>
+              <strong>检查更新与一键升级</strong>
+              <span>升级会下载并替换当前可执行文件后自动重启，重启后可能需要重新登录。</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => void handleCheckUpdate(true)}
+              disabled={updateChecking || upgradeRunning}
+            >
+              <IconRefresh size={15} className={updateChecking ? 'spin' : undefined} />
+              {updateChecking ? '检查中…' : '检查更新'}
+            </button>
+          </div>
+          {updateCheckError ? (
+            <p className="field-error" role="alert">
+              {updateCheckError}
+            </p>
+          ) : null}
+          {updateCheckResult ? (
+            updateCheckResult.update_available ? (
+              <div className="update-release">
+                <div className="update-release-head">
+                  <div>
+                    <strong>发现新版本 v{updateAvailableVersion}</strong>
+                    {updateCheckResult.release?.published_at ? (
+                      <span>发布于 {formatDateTime(updateCheckResult.release.published_at)}</span>
+                    ) : null}
+                  </div>
+                  {updateCheckResult.release?.page_url ? (
+                    <a
+                      className="update-release-link"
+                      href={updateCheckResult.release.page_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      查看发布页
+                    </a>
+                  ) : null}
+                </div>
+                {updateCheckResult.release?.notes ? (
+                  <div className="update-notes">{updateCheckResult.release.notes}</div>
+                ) : null}
+                <div className="update-release-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void startUpgrade()}
+                    disabled={updateChecking || upgradeRunning}
+                  >
+                    {upgradeRunning ? '升级中…' : '立即升级'}
+                  </button>
+                  <span className="update-hint">
+                    升级会替换当前程序并自动重启；运行服务的用户需要对程序所在目录有写入权限，重启后可能需要重新登录。
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="update-latest">
+                当前已是最新版本 v{updateLatestVersion || normalizeVersion(system.version)}
+              </p>
+            )
+          ) : null}
+          {upgrade ? (
+            <div className={cx('update-progress', `is-${upgrade.phase}`)} role="status">
+              <div className="update-progress-head">
+                <strong>
+                  {upgrade.phase === 'done'
+                    ? '升级完成'
+                    : upgrade.phase === 'error'
+                      ? '升级失败'
+                      : upgrade.phase === 'restarting'
+                        ? '正在重启服务'
+                        : '升级进行中'}
+                </strong>
+                {upgrade.phase === 'downloading' ? (
+                  <span>
+                    {updatePercent}%{updateDownloadText ? ` · ${updateDownloadText}` : ''}
+                  </span>
+                ) : null}
+              </div>
+              <p className="update-progress-text">{updateStatusText}</p>
+              {showUpdateProgressBar ? (
+                <div className="update-bar" aria-hidden="true">
+                  <span style={{ width: `${updatePercent}%` }} />
+                </div>
+              ) : null}
+              {upgrade.error ? (
+                <p className="field-error" role="alert">
+                  {upgrade.error}
+                </p>
+              ) : null}
+              {upgrade.phase === 'error' ? (
+                <div className="update-progress-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void startUpgrade()}
+                    disabled={updateChecking || upgradeRunning}
+                  >
+                    重试升级
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => window.location.reload()}
+                  >
+                    刷新页面
+                  </button>
+                </div>
+              ) : null}
+              {upgrade.phase === 'done' ? (
+                <div className="update-progress-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => window.location.reload()}
+                  >
+                    立即刷新页面
+                  </button>
+                </div>
+              ) : null}
+              {upgrade.phase === 'restarting' && updateManualRefresh ? (
+                <div className="update-progress-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => window.location.reload()}
+                  >
+                    手动刷新页面
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         <div className="about-actions">
           <a className="btn btn-outline" href="/api/logs?download=1">
             下载诊断日志
@@ -1704,6 +3058,133 @@ export function SettingsView({
       </section>
         </div>
       </div>
+
+      {voiceEditorMode ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            closeVoicePluginDialog()
+          }}
+        >
+          <div
+            className="modal-card voice-plugin-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="voice-plugin-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="voice-plugin-dialog-title">
+              {voiceEditorMode === 'create' ? '新增语音插件' : '编辑语音插件'}
+            </h3>
+            <p>
+              插件脚本在服务端运行，可匹配语音口令并返回文本结果；保存成功后立即生效。启用状态与插件 ID 沿用当前插件设置。
+            </p>
+            <div className="voice-plugin-editor">
+              <div className="voice-plugin-editor-toolbar">
+                <label
+                  className={cx(
+                    'btn btn-outline plugin-upload-btn',
+                    voiceEditorBusy && 'is-disabled',
+                  )}
+                >
+                  {voiceEditorFileLabel ? `已选择：${voiceEditorFileLabel}` : '从文件读取脚本'}
+                  <input
+                    type="file"
+                    accept=".js,.cjs,application/javascript,text/javascript"
+                    onChange={(event) => void handleVoiceEditorFile(event)}
+                    disabled={voiceEditorBusy}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={fillVoiceExample}
+                  disabled={voiceEditorBusy}
+                >
+                  填入示例
+                </button>
+              </div>
+              <label className="field">
+                <span>脚本文件名（可选）</span>
+                <input
+                  type="text"
+                  value={voiceFileName}
+                  onChange={(event) => {
+                    setVoiceFileName(event.target.value)
+                    setVoiceEditorError('')
+                  }}
+                  placeholder="例如：my-voice-plugin.js"
+                  spellCheck={false}
+                  disabled={voiceEditorBusy}
+                />
+                <small>
+                  {voiceEditorMode === 'edit'
+                    ? '文件名仅用于列表展示与默认插件名称；留空保留原值，脚本文件按插件 ID 保存。'
+                    : '文件名仅用于列表展示与默认插件名称；留空由服务端自动生成。'}
+                </small>
+              </label>
+              <label className="field">
+                <span>插件脚本（CommonJS）</span>
+                <textarea
+                  rows={18}
+                  value={voiceScript}
+                  onChange={(event) => {
+                    setVoiceScript(event.target.value)
+                    setVoiceEditorError('')
+                  }}
+                  placeholder="module.exports = { name: '我的语音插件', commands: [...] }"
+                  spellCheck={false}
+                  disabled={voiceEditorBusy}
+                />
+                <small>
+                  支持 commands 中的 match（字符串全匹配或正则）与 prefix（前缀匹配，参数通过 ctx.arg
+                  获取）；handler 返回的文本会作为语音插件执行结果。
+                </small>
+              </label>
+              <details className="advanced-details voice-plugin-help">
+                <summary>脚本接口说明</summary>
+                <div className="voice-plugin-help-body">
+                  handler 内可用字段与方法：<code>ctx.rawQuery</code>、<code>ctx.query</code>、
+                  <code>ctx.arg</code>、<code>ctx.device</code>（did / device_id / name / hardware）、
+                  <code>ctx.plugin</code>（id / name）、<code>ctx.exec(program, args?, options?)</code>、
+                  <code>ctx.execShell(command, options?)</code>、
+                  <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
+                  <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
+                  脚本支持 timeout_ms 配置执行超时时间。
+                </div>
+              </details>
+              {voiceEditorError ? (
+                <p className="field-error" role="alert">
+                  {voiceEditorError}
+                </p>
+              ) : null}
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={closeVoicePluginDialog}
+                  disabled={voiceEditorBusy}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void saveVoicePluginDialog()}
+                  disabled={voiceEditorBusy}
+                >
+                  {voiceEditorBusy
+                    ? '保存中…'
+                    : voiceEditorMode === 'create'
+                      ? '保存插件'
+                      : '保存修改'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {themeDialogMode && themeDraft ? (
         <div

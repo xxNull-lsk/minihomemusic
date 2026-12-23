@@ -1,5 +1,7 @@
 import type {
   AITestResponse,
+  AuthSessionsResponse,
+  AuthStatus,
   Bootstrap,
   DevicesPayload,
   DirectoryListResponse,
@@ -10,6 +12,7 @@ import type {
   PlayMode,
   DownloadDirsResponse,
   DownloadResponse,
+  HealthResponse,
   PluginInfo,
   PluginsResponse,
   PluginStoreResponse,
@@ -21,16 +24,41 @@ import type {
   SmartRecommendResponse,
   Track,
   TracksResponse,
+  UpdateCheckResponse,
+  UpdateStatusResponse,
+  VoicePluginInfo,
+  VoicePluginsResponse,
+  VoicePluginSavePayload,
+  VoicePluginTestResponse,
 } from './types'
 
 export class ApiError extends Error {
   status: number
+  code?: string
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
+}
+
+let csrfToken = ''
+
+export function getCsrfToken(): string {
+  return csrfToken
+}
+
+export function setCsrfToken(token: string): void {
+  csrfToken = token || ''
+}
+
+function syncAuthCsrf(path: string, data: unknown): void {
+  if (!path.startsWith('/api/auth/')) return
+  if (!data || typeof data !== 'object' || !('csrf_token' in data)) return
+  const token = (data as { csrf_token?: unknown }).csrf_token
+  if (typeof token === 'string') csrfToken = token
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -38,9 +66,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (options.body && typeof options.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
+  const method = (options.method || 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && csrfToken) {
+    if (!headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrfToken)
+  }
   let response: Response
   try {
-    response = await fetch(path, { ...options, headers })
+    response = await fetch(path, { ...options, headers, credentials: 'same-origin' })
   } catch {
     throw new ApiError('无法连接 MiniHomeMusic 服务，请确认程序仍在运行', 0)
   }
@@ -53,15 +85,26 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       data = text
     }
   }
+  syncAuthCsrf(path, data)
   if (!response.ok) {
     let message = `请求失败 (${response.status})`
+    let code: string | undefined
     if (data && typeof data === 'object' && 'error' in data) {
       const value = (data as { error?: unknown }).error
       if (typeof value === 'string' && value.trim()) message = value
     } else if (typeof data === 'string' && data.trim()) {
       message = data.trim().slice(0, 240)
     }
-    throw new ApiError(message, response.status)
+    if (data && typeof data === 'object' && 'code' in data) {
+      const value = (data as { code?: unknown }).code
+      if (typeof value === 'string') code = value
+    }
+    if (response.status === 401 && !path.startsWith('/api/auth/')) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('mhm:unauthorized'))
+      }
+    }
+    throw new ApiError(message, response.status, code)
   }
   return data as T
 }
@@ -70,6 +113,12 @@ const jsonBody = (value: unknown): RequestInit => ({
   method: 'POST',
   body: JSON.stringify(value),
 })
+
+export interface AccountUpdatePayload {
+  current_password: string
+  username?: string
+  new_password?: string
+}
 
 export interface PlayPayload {
   track?: Track
@@ -80,7 +129,36 @@ export interface PlayPayload {
 }
 
 export const api = {
+  authStatus: () => request<AuthStatus>('/api/auth/status'),
+  login: (username: string, password: string) =>
+    request<AuthStatus>('/api/auth/login', jsonBody({ username, password })),
+  setup: (username: string, password: string) =>
+    request<AuthStatus>('/api/auth/setup', jsonBody({ username, password })),
+  logout: async () => {
+    const result = await request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' })
+    csrfToken = ''
+    return result
+  },
+  logoutAll: async () => {
+    const result = await request<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' })
+    csrfToken = ''
+    return result
+  },
+  authSessions: () => request<AuthSessionsResponse>('/api/auth/sessions'),
+  revokeSession: (id: string) =>
+    request<{ ok: boolean }>('/api/auth/sessions/revoke', jsonBody({ id })),
+  updateAccount: (payload: AccountUpdatePayload) =>
+    request<AuthStatus>('/api/auth/account', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   bootstrap: () => request<Bootstrap>('/api/bootstrap'),
+  health: () => request<HealthResponse>('/api/health'),
+  checkUpdate: () => request<UpdateCheckResponse>('/api/system/update/check'),
+  applyUpdate: () =>
+    request<UpdateStatusResponse>('/api/system/update/apply', { method: 'POST' }),
+  updateStatus: () => request<UpdateStatusResponse>('/api/system/update/status'),
+  settings: () => request<SettingsEnvelope>('/api/settings'),
   listDirectories: (path?: string) =>
     request<DirectoryListResponse>(
       `/api/system/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`,
@@ -175,6 +253,26 @@ export const api = {
     request<{ ok: boolean }>('/api/plugins/remove', jsonBody({ id })),
   savePluginVariables: (id: string, variables: Record<string, string>) =>
     request<{ plugin: PluginInfo }>('/api/plugins/variables', jsonBody({ id, variables })),
+  listVoicePlugins: () => request<VoicePluginsResponse>('/api/voice/plugins'),
+  saveVoicePlugin: (payload: VoicePluginSavePayload) =>
+    request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/save', jsonBody(payload)),
+  uploadVoicePlugin: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/upload', {
+      method: 'POST',
+      body: form,
+    })
+  },
+  toggleVoicePlugin: (id: string, enabled: boolean) =>
+    request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/toggle', jsonBody({ id, enabled })),
+  removeVoicePlugin: (id: string) =>
+    request<{ ok: boolean }>('/api/voice/plugins/remove', jsonBody({ id })),
+  testVoicePlugin: (query: string, id?: string) =>
+    request<VoicePluginTestResponse>(
+      '/api/voice/plugins/test',
+      jsonBody(id ? { query, id } : { query }),
+    ),
 
   play: (payload: PlayPayload) => request<PlayerState>('/api/player/play', jsonBody(payload)),
   pause: () => request<PlayerState>('/api/player/pause', { method: 'POST' }),

@@ -69,7 +69,9 @@ func TestVoiceAutoDownloadUsesMusicFreePlugin(t *testing.T) {
 	if !state.Playing || state.Target != "speaker" || state.Track == nil || state.Track.PlaylistName != "自动下载" {
 		t.Fatalf("player state = %+v", state)
 	}
-	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-1" || call.URL != cfg.Hostname+state.Track.StreamURL {
+	if call, ok := speaker.last("PlayURL"); !ok || call.DID != "did-1" {
 		t.Fatalf("PlayURL call = %+v, %v", call, ok)
+	} else {
+		assertSpeakerStreamURL(t, env.srv, call.URL, cfg.Hostname, state.Track.StreamURL)
 	}
 }

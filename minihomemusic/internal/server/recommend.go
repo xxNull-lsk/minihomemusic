@@ -320,6 +320,22 @@ func requireAIConfig(cfg config.Config) error {
 	return nil
 }
 
+// recordThemeRefreshed persists the last successful refresh time for a theme.
+func (s *Server) recordThemeRefreshed(themeID string) {
+	nowText := time.Now().Format(time.RFC3339)
+	if _, err := s.cfg.Update(func(c *config.Config) error {
+		for i := range c.AIRecommendThemes {
+			if c.AIRecommendThemes[i].ID == themeID {
+				c.AIRecommendThemes[i].LastRefreshedAt = nowText
+				break
+			}
+		}
+		return nil
+	}); err != nil {
+		s.logger.Warn("记录 AI 推荐主题最后刷新时间失败", "theme_id", themeID, "error", err.Error())
+	}
+}
+
 func (s *Server) refreshSmartRecommendationThemeLocked(ctx context.Context, cfg config.Config, theme config.AIRecommendTheme, trigger string) (SmartRecommendResult, error) {
 	lib := s.getLibrary()
 	if lib == nil {
@@ -413,6 +429,7 @@ func (s *Server) refreshSmartRecommendationThemeLocked(ctx context.Context, cfg 
 	if result.Added == 0 && result.Skipped == 0 && result.Failed > 0 {
 		return result, fmt.Errorf("智能推荐下载失败: %s", result.Errors[0])
 	}
+	s.recordThemeRefreshed(theme.ID)
 	return result, nil
 }
 

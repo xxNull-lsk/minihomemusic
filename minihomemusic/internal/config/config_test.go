@@ -54,6 +54,9 @@ func TestLoadCreatesAndNormalisesDefault(t *testing.T) {
 	if cfg.PluginListURL != DefaultPluginListURL {
 		t.Fatalf("PluginListURL = %q", cfg.PluginListURL)
 	}
+	if cfg.UpgradeURL != DefaultUpgradeURL {
+		t.Fatalf("UpgradeURL = %q, want %q", cfg.UpgradeURL, DefaultUpgradeURL)
+	}
 	wantExcludes := []string{"tmp", "cache", "@eaDir", ".git"}
 	if !reflect.DeepEqual([]string(cfg.ExcludeDirs), wantExcludes) {
 		t.Fatalf("ExcludeDirs = %v, want %v", cfg.ExcludeDirs, wantExcludes)
@@ -137,6 +140,103 @@ func TestLoadLegacyImport(t *testing.T) {
 	if cfg.LegacyMiDID != "" {
 		t.Fatalf("LegacyMiDID should not be populated: %q", cfg.LegacyMiDID)
 	}
+	// Old configs are migrated on first load and the original file is kept as
+	// setting.json.bak.
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read config backup: %v", err)
+	}
+	if string(backup) != legacy {
+		t.Fatalf("config backup content mismatch")
+	}
+	migrated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migratedFields map[string]any
+	if err := json.Unmarshal(migrated, &migratedFields); err != nil {
+		t.Fatalf("migrated config is not JSON: %v", err)
+	}
+	if migratedFields["upgrade_url"] != DefaultUpgradeURL {
+		t.Fatalf("migrated upgrade_url = %v", migratedFields["upgrade_url"])
+	}
+	if migratedFields["device_did"] != "did-primary" {
+		t.Fatalf("migrated device_did = %v", migratedFields["device_did"])
+	}
+	if _, exists := migratedFields["mi_did"]; exists {
+		t.Fatalf("legacy mi_did was not removed after migration: %s", migrated)
+	}
+	info, err := os.Stat(path + ".bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("config backup permissions = %o, want 600", info.Mode().Perm())
+	}
+}
+
+func TestLoadCurrentConfigDoesNotRewriteOrBackup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conf", "setting.json")
+	if _, err := Load(path); err != nil {
+		t.Fatalf("first Load: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatalf("second Load: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("current config was rewritten on load")
+	}
+	if _, err := os.Stat(path + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("current config unexpectedly created backup: %v", err)
+	}
+}
+
+func TestLoadOldVersionWithoutUpgradeURLMigrates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setting.json")
+	old := `{
+		"port": 8091,
+		"music_path": "/music",
+		"playlist_start_mode": "first",
+		"playlist_play_mode": "repeat_all",
+		"web_username": "admin",
+		"web_password_hash": "hash"
+	}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load old version: %v", err)
+	}
+	cfg := store.Get()
+	if cfg.UpgradeURL != DefaultUpgradeURL || cfg.Port != 8091 || cfg.MusicPath != "/music" {
+		t.Fatalf("unexpected migrated config: %+v", cfg)
+	}
+	if cfg.WebUsername != "admin" || cfg.WebPasswordHash != "hash" {
+		t.Fatalf("web credentials were not preserved: %+v", cfg)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["upgrade_url"] != DefaultUpgradeURL || fields["port"].(float64) != 8091 {
+		t.Fatalf("migrated fields = %v", fields)
+	}
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("missing migration backup: %v", err)
+	}
 }
 
 func TestLoadExplicitDeviceDIDWinsAndArrayExcludes(t *testing.T) {
@@ -219,6 +319,7 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 		c.MusicPath = filepath.Join(dir, "music")
 		c.Hostname = "https://music.example.com/"
 		c.Proxy = "http://127.0.0.1:7890"
+		c.UpgradeURL = "  https://updates.example.com/latest.json  "
 		c.ExcludeDirs = CSVList{" tmp ", "tmp", "private"}
 		c.OnlineSource = "netease"
 		return nil
@@ -226,7 +327,8 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if updated.Account != "alice" || updated.Port != 9001 || updated.Hostname != "https://music.example.com" {
+	if updated.Account != "alice" || updated.Port != 9001 || updated.Hostname != "https://music.example.com" ||
+		updated.UpgradeURL != "https://updates.example.com/latest.json" {
 		t.Fatalf("unexpected normalized update: %+v", updated)
 	}
 	if !reflect.DeepEqual([]string(updated.ExcludeDirs), []string{"tmp", "private"}) {
@@ -240,7 +342,8 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 	got := reloaded.Get()
 	if got.Account != "alice" || got.Password != "pw" || got.Bind != "127.0.0.1" ||
 		got.Port != 9001 || got.MusicPath != filepath.Join(dir, "music") ||
-		got.Hostname != "https://music.example.com" || got.Proxy != "http://127.0.0.1:7890" {
+		got.Hostname != "https://music.example.com" || got.Proxy != "http://127.0.0.1:7890" ||
+		got.UpgradeURL != "https://updates.example.com/latest.json" {
 		t.Fatalf("reloaded config mismatch: %+v", got)
 	}
 
@@ -277,6 +380,27 @@ func TestUpdatePersistsValidatesAndRollsBack(t *testing.T) {
 	}
 	if store.Get().Proxy != "http://127.0.0.1:7890" {
 		t.Fatalf("proxy changed after failed validation: %q", store.Get().Proxy)
+	}
+	_, err = store.Update(func(c *Config) error {
+		c.UpgradeURL = "updates.example.com/latest.json"
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected validation error for upgrade URL without scheme")
+	}
+	if store.Get().UpgradeURL != "https://updates.example.com/latest.json" {
+		t.Fatalf("upgrade URL changed after failed validation: %q", store.Get().UpgradeURL)
+	}
+	// Clearing the custom URL falls back to the default upgrade server.
+	cleared, err := store.Update(func(c *Config) error {
+		c.UpgradeURL = "   "
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("clear upgrade URL: %v", err)
+	}
+	if cleared.UpgradeURL != DefaultUpgradeURL {
+		t.Fatalf("cleared UpgradeURL = %q, want default", cleared.UpgradeURL)
 	}
 }
 
@@ -714,5 +838,131 @@ func TestPlaylistPlaybackSettingsDefaultsAndValidation(t *testing.T) {
 		return nil
 	}); err == nil || !strings.Contains(err.Error(), "播放歌单播放方式无效") {
 		t.Fatalf("invalid play mode error = %v", err)
+	}
+}
+
+func TestAIRecommendThemeTimestampsMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conf", "setting.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{
+  "ai_api_url": "https://api.example.com/v1",
+  "ai_model": "model",
+  "ai_recommend_themes": [
+    {
+      "id": "old-theme",
+      "name": "旧主题",
+      "directory": "旧主题",
+      "schedule_time": "08:00",
+      "schedule_mode": "daily",
+      "voice_command": "刷新旧主题",
+      "count": 2,
+      "schedule_enabled": false
+    }
+  ]
+}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load legacy themes: %v", err)
+	}
+	theme := store.Get().AIRecommendThemes[0]
+	if _, err := time.Parse(time.RFC3339, theme.CreatedAt); err != nil {
+		t.Fatalf("legacy theme created_at = %q: %v", theme.CreatedAt, err)
+	}
+	if theme.LastRefreshedAt != "" {
+		t.Fatalf("legacy theme last_refreshed_at = %q, want empty", theme.LastRefreshedAt)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"created_at": "`+theme.CreatedAt+`"`) {
+		t.Fatalf("migrated created_at was not persisted:\n%s", raw)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("reload themes: %v", err)
+	}
+	if got := reloaded.Get().AIRecommendThemes[0].CreatedAt; got != theme.CreatedAt {
+		t.Fatalf("created_at changed across reload: got %q want %q", got, theme.CreatedAt)
+	}
+}
+
+func TestLoadPreservesUnknownFieldsAcrossMigrationAndUpdates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conf", "setting.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{
+		"port": 8092,
+		"mi_did": "old-did",
+		"future_feature": {"enabled": true, "level": 3},
+		"custom_list": ["a", "b"]
+	}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if store.Get().DeviceDID != "old-did" || store.Get().UpgradeURL != DefaultUpgradeURL {
+		t.Fatalf("migration failed: %+v", store.Get())
+	}
+	readFields := func() map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatalf("config is not JSON: %v\n%s", err, raw)
+		}
+		return fields
+	}
+	fields := readFields()
+	future, ok := fields["future_feature"].(map[string]any)
+	if !ok || future["enabled"] != true || future["level"].(float64) != 3 {
+		t.Fatalf("future_feature not preserved: %#v", fields["future_feature"])
+	}
+	if _, ok := fields["custom_list"].([]any); !ok {
+		t.Fatalf("custom_list not preserved: %#v", fields["custom_list"])
+	}
+	if _, exists := fields["mi_did"]; exists {
+		t.Fatalf("mi_did should be migrated away")
+	}
+
+	if _, err := store.Update(func(c *Config) error {
+		c.Port = 8093
+		return nil
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	fields = readFields()
+	if fields["port"].(float64) != 8093 {
+		t.Fatalf("port update not saved: %v", fields["port"])
+	}
+	if _, ok := fields["future_feature"]; !ok {
+		t.Fatalf("future_feature lost after Update")
+	}
+	// Another load must not trigger migration or rewrite the preserved fields.
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("config rewritten on reload:\n%s\n---\n%s", before, after)
 	}
 }
