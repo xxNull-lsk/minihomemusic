@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,6 +33,8 @@ const (
 	defaultRestartDelay = 800 * time.Millisecond
 	upgradeRunTimeout   = 30 * time.Minute
 	progressInterval    = 150 * time.Millisecond
+	downloadAttempts    = 3
+	downloadRetryDelay  = 300 * time.Millisecond
 )
 
 // Status describes the current upgrade job state.
@@ -77,6 +80,7 @@ type Manager struct {
 	status         Status
 	busy           bool
 	lastProgress   time.Time
+	lastLogPercent int
 }
 
 // NewManager creates an upgrade manager.
@@ -134,6 +138,50 @@ func nowText() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
+// safeLogURL removes credentials, query strings and fragments so signed
+// download links or tokens are never written to application logs.
+func safeLogURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		if i := strings.IndexAny(trimmed, "?#"); i >= 0 {
+			return trimmed[:i]
+		}
+		return trimmed
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func downloadInfoLogArgs(info DownloadInfo) []any {
+	return []any{
+		"status_code", info.StatusCode,
+		"http_content_length", info.ContentLength,
+		"content_type", info.ContentType,
+		"content_encoding", info.ContentEncoding,
+		"etag", info.ETag,
+		"last_modified", info.LastModified,
+		"response_url", safeLogURL(info.FinalURL),
+		"downloaded", info.Size,
+	}
+}
+
 // SetClient replaces the updater client used for future checks/downloads.
 func (m *Manager) SetClient(client *Client) {
 	if m == nil || client == nil {
@@ -167,17 +215,41 @@ func (m *Manager) Check(ctx context.Context, sourceURL string) (CheckResult, err
 	m.mu.Lock()
 	client := m.client
 	m.mu.Unlock()
-	return client.Check(ctx, sourceURL, m.currentVersion)
+	source := safeLogURL(sourceURL)
+	m.logger.Info("检查更新",
+		"source", source,
+		"current_version", m.currentVersion,
+		"platform", m.goos+"/"+m.goarch,
+	)
+	result, err := client.Check(ctx, sourceURL, m.currentVersion)
+	if err != nil {
+		m.logger.Warn("检查更新失败",
+			"source", source,
+			"current_version", m.currentVersion,
+			"err", err.Error(),
+		)
+		return result, err
+	}
+	m.logger.Info("检查更新结果",
+		"source", source,
+		"current_version", result.CurrentVersion,
+		"latest_version", result.LatestVersion,
+		"update_available", result.UpdateAvailable,
+		"assets", len(result.Release.Assets),
+	)
+	return result, nil
 }
 
 // Start begins an asynchronous upgrade from sourceURL.
 func (m *Manager) Start(sourceURL string) error {
 	if err := ValidateSourceURL(sourceURL); err != nil {
+		m.logger.Warn("启动升级失败：升级源地址无效", "source", safeLogURL(sourceURL), "err", err.Error())
 		return err
 	}
 	m.mu.Lock()
 	if m.busy {
 		m.mu.Unlock()
+		m.logger.Warn("启动升级失败：已有升级任务正在进行", "source", safeLogURL(sourceURL))
 		return ErrBusy
 	}
 	m.busy = true
@@ -188,7 +260,14 @@ func (m *Manager) Start(sourceURL string) error {
 		UpdatedAt:      nowText(),
 	}
 	m.lastProgress = time.Time{}
+	m.lastLogPercent = 0
 	m.mu.Unlock()
+	m.logger.Info("开始升级任务",
+		"current_version", m.currentVersion,
+		"source", safeLogURL(sourceURL),
+		"platform", m.goos+"/"+m.goarch,
+		"config_path", m.configPath,
+	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), upgradeRunTimeout)
 	go func() {
@@ -208,6 +287,11 @@ func (m *Manager) setStatus(mutate func(*Status)) {
 }
 
 func (m *Manager) fail(err error) {
+	m.failStage("升级", err)
+}
+
+func (m *Manager) failStage(stage string, err error) {
+	m.logger.Error("升级失败", "stage", stage, "err", err.Error())
 	m.mu.Lock()
 	m.busy = false
 	m.status.State = StateError
@@ -217,38 +301,41 @@ func (m *Manager) fail(err error) {
 	m.mu.Unlock()
 }
 
+func (m *Manager) markDownloadAttempt(asset Asset, attempt int) {
+	m.mu.Lock()
+	m.lastProgress = time.Time{}
+	m.lastLogPercent = 0
+	m.status.State = StateDownloading
+	m.status.Downloaded = 0
+	if asset.Size > 0 {
+		m.status.Total = asset.Size
+	} else {
+		m.status.Total = 0
+	}
+	m.status.Percent = 0
+	if attempt > 1 {
+		m.status.Message = fmt.Sprintf("正在重新下载新版本（第 %d/%d 次）…", attempt, downloadAttempts)
+	} else {
+		m.status.Message = "正在下载新版本…"
+	}
+	m.status.UpdatedAt = nowText()
+	m.mu.Unlock()
+}
+
 func (m *Manager) run(ctx context.Context, sourceURL string) {
 	m.mu.Lock()
 	client := m.client
 	m.mu.Unlock()
 
-	result, err := client.Check(ctx, sourceURL, m.currentVersion)
+	result, err := m.Check(ctx, sourceURL)
 	if err != nil {
-		m.fail(err)
+		m.failStage("检查更新", fmt.Errorf("检查更新失败: %w", err))
 		return
 	}
 	if !result.UpdateAvailable {
-		m.fail(errors.New("当前已是最新版本，无需升级"))
+		m.failStage("检查更新", errors.New("当前已是最新版本，无需升级"))
 		return
 	}
-	asset, err := SelectAsset(result.Release.Assets, m.goos, m.goarch)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	rawExePath, err := m.exePath()
-	if err != nil {
-		m.fail(fmt.Errorf("无法定位当前程序文件: %w", err))
-		return
-	}
-	exePath, err := resolveExecutablePath(rawExePath)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	exeDir := filepath.Dir(exePath)
-	backupPath := exePath + ".bak"
-
 	m.setStatus(func(status *Status) {
 		status.State = StateChecking
 		status.LatestVersion = result.LatestVersion
@@ -256,44 +343,180 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		releaseCopy := result.Release
 		releaseCopy.Assets = append([]Asset(nil), result.Release.Assets...)
 		status.Release = &releaseCopy
-		status.Message = "正在备份当前版本…"
+		status.Message = "正在准备升级…"
 		status.Downloaded = 0
 		status.Total = 0
 		status.Percent = 0
 		status.Error = ""
 	})
-	if err := backupCurrentExecutable(exePath, backupPath); err != nil {
-		m.fail(fmt.Errorf("备份当前版本失败，已取消升级: %w", err))
+
+	asset, err := SelectAsset(result.Release.Assets, m.goos, m.goarch)
+	if err != nil {
+		m.failStage("选择升级包", err)
 		return
 	}
-	m.logger.Info("已备份当前版本", "backup", backupPath, "version", m.currentVersion)
+	m.logger.Info("已选择升级包",
+		"asset", asset.Name,
+		"size", asset.Size,
+		"sha256", asset.SHA256,
+		"url", safeLogURL(asset.URL),
+		"platform", m.goos+"/"+m.goarch,
+	)
 
+	expected, err := m.expectedChecksum(ctx, client, asset, result.Release.Assets)
+	if err != nil {
+		m.failStage("获取校验信息", err)
+		return
+	}
+	if expected != "" {
+		m.logger.Info("已获取升级包校验信息",
+			"asset", asset.Name,
+			"expected_size", asset.Size,
+			"expected_sha256", expected,
+		)
+	} else {
+		m.logger.Warn("升级源未提供升级包校验值，无法校验下载内容完整性",
+			"asset", asset.Name,
+			"source", safeLogURL(sourceURL),
+		)
+	}
+
+	rawExePath, err := m.exePath()
+	if err != nil {
+		m.failStage("定位当前程序", fmt.Errorf("无法定位当前程序文件: %w", err))
+		return
+	}
+	exePath, err := resolveExecutablePath(rawExePath)
+	if err != nil {
+		m.failStage("定位当前程序", err)
+		return
+	}
+	exeDir := filepath.Dir(exePath)
+	backupPath := exePath + ".bak"
+	m.logger.Info("已确定升级目标",
+		"path", exePath,
+		"backup", backupPath,
+		"dir", exeDir,
+	)
 	m.setStatus(func(status *Status) {
-		status.State = StateDownloading
-		status.Message = "正在下载新版本…"
+		status.State = StateChecking
+		status.Message = "正在备份当前版本…"
 	})
+	m.logger.Info("正在备份当前程序", "path", exePath, "backup", backupPath)
+	if err := backupCurrentExecutable(exePath, backupPath); err != nil {
+		m.failStage("备份当前程序", fmt.Errorf("备份当前版本失败，已取消升级: %w", err))
+		return
+	}
+	m.logger.Info("已备份当前程序", "backup", backupPath, "version", m.currentVersion)
 
 	tempDir, err := os.MkdirTemp("", "minihomemusic-update-*")
 	if err != nil {
-		m.fail(fmt.Errorf("创建升级临时目录失败: %w", err))
+		m.failStage("创建升级临时目录", fmt.Errorf("创建升级临时目录失败: %w", err))
 		return
 	}
 	defer os.RemoveAll(tempDir)
 	archivePath := filepath.Join(tempDir, "package")
+	m.logger.Info("已创建升级临时目录", "path", tempDir)
 
-	digest, _, err := client.Download(ctx, asset, archivePath, m.reportProgress)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	expected, err := m.expectedChecksum(ctx, client, asset, result.Release.Assets)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	if expected != "" && !strings.EqualFold(expected, digest) {
-		m.fail(fmt.Errorf("升级包校验失败：期望 %s，实际 %s", expected, digest))
-		return
+	var (
+		digest  string
+		written int64
+	)
+	for attempt := 1; attempt <= downloadAttempts; attempt++ {
+		if attempt > 1 {
+			m.logger.Warn("准备重新下载升级包",
+				"attempt", attempt,
+				"max_attempts", downloadAttempts,
+				"asset", asset.Name,
+			)
+			if err := sleepWithContext(ctx, downloadRetryDelay); err != nil {
+				m.failStage("下载升级包", fmt.Errorf("升级已超时或取消: %w", err))
+				return
+			}
+		}
+		m.markDownloadAttempt(asset, attempt)
+		m.logger.Info("开始下载升级包",
+			"attempt", attempt,
+			"max_attempts", downloadAttempts,
+			"asset", asset.Name,
+			"url", safeLogURL(asset.URL),
+			"expected_size", asset.Size,
+			"expected_sha256", expected,
+		)
+		started := time.Now()
+		var info DownloadInfo
+		var downloadErr error
+		info, downloadErr = client.DownloadWithInfo(ctx, asset, archivePath, m.reportProgress)
+		digest, written = info.Digest, info.Size
+		elapsed := time.Since(started).Round(time.Millisecond)
+		if downloadErr != nil {
+			args := []any{
+				"attempt", attempt,
+				"max_attempts", downloadAttempts,
+				"asset", asset.Name,
+				"url", safeLogURL(asset.URL),
+				"expected_size", asset.Size,
+				"elapsed", elapsed.String(),
+				"err", downloadErr.Error(),
+			}
+			args = append(args, downloadInfoLogArgs(info)...)
+			m.logger.Error("升级包下载失败", args...)
+			if ctx.Err() != nil || attempt == downloadAttempts {
+				m.failStage("下载升级包", fmt.Errorf("升级包下载失败（第 %d/%d 次，已下载 %d 字节）: %w", attempt, downloadAttempts, written, downloadErr))
+				return
+			}
+			continue
+		}
+		completeArgs := append([]any{
+			"attempt", attempt,
+			"asset", asset.Name,
+			"expected_size", asset.Size,
+			"elapsed", elapsed.String(),
+			"actual_sha256", digest,
+		}, downloadInfoLogArgs(info)...)
+		m.logger.Info("升级包下载完成", completeArgs...)
+		if asset.Size > 0 && written != asset.Size {
+			sizeErr := fmt.Errorf("升级包大小校验失败：期望 %d 字节，实际 %d 字节", asset.Size, written)
+			args := []any{
+				"attempt", attempt,
+				"asset", asset.Name,
+				"url", safeLogURL(asset.URL),
+				"expected_size", asset.Size,
+				"actual_size", written,
+			}
+			args = append(args, downloadInfoLogArgs(info)...)
+			m.logger.Error("升级包大小校验失败", args...)
+			if attempt == downloadAttempts {
+				m.failStage("校验升级包大小", sizeErr)
+				return
+			}
+			continue
+		}
+		if expected != "" && !strings.EqualFold(expected, digest) {
+			checksumErr := fmt.Errorf("升级包校验失败：期望 %s，实际 %s（已下载 %d 字节）", expected, digest, written)
+			args := []any{
+				"attempt", attempt,
+				"max_attempts", downloadAttempts,
+				"asset", asset.Name,
+				"url", safeLogURL(asset.URL),
+				"expected_sha256", expected,
+				"actual_sha256", digest,
+				"expected_size", asset.Size,
+			}
+			args = append(args, downloadInfoLogArgs(info)...)
+			m.logger.Error("升级包 SHA-256 校验失败", args...)
+			if attempt == downloadAttempts {
+				m.failStage("校验升级包", checksumErr)
+				return
+			}
+			continue
+		}
+		m.logger.Info("升级包完整性校验通过",
+			"asset", asset.Name,
+			"size", written,
+			"sha256", digest,
+		)
+		break
 	}
 
 	m.setStatus(func(status *Status) {
@@ -301,34 +524,46 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		status.Percent = 100
 		status.Message = "正在安装新版本…"
 	})
+	m.logger.Info("开始安装升级包", "asset", asset.Name, "target", exePath)
 
 	exeTempFile, err := os.CreateTemp(exeDir, ".minihomemusic-update-*")
 	if err != nil {
-		m.fail(fmt.Errorf("无法在程序目录创建升级临时文件（请确认运行服务的用户对 %s 有写入权限）: %w", exeDir, err))
+		m.failStage("创建升级临时文件", fmt.Errorf("无法在程序目录创建升级临时文件（请确认运行服务的用户对 %s 有写入权限）: %w", exeDir, err))
 		return
 	}
 	exeTempPath := exeTempFile.Name()
 	_ = exeTempFile.Close()
 	defer os.Remove(exeTempPath)
-
+	m.logger.Info("正在解压升级包", "asset", asset.Name, "temp", exeTempPath)
 	if err := ExtractExecutable(archivePath, asset.Name, exeTempPath, m.goos); err != nil {
-		m.fail(err)
+		m.failStage("解压升级包", err)
 		return
 	}
+	if info, statErr := os.Stat(exeTempPath); statErr == nil {
+		m.logger.Info("升级包解压完成", "path", exeTempPath, "size", info.Size())
+	}
+	m.logger.Info("正在校验新版本程序文件", "path", exeTempPath)
 	if err := VerifyExecutable(exeTempPath, m.goos); err != nil {
-		m.fail(err)
+		m.failStage("校验新版本程序文件", err)
 		return
 	}
+	m.logger.Info("新版本程序文件校验通过", "path", exeTempPath)
 	copyPermissionsForReplacement(exePath, exeTempPath)
+
+	configPath := strings.TrimSpace(m.configPath)
+	if configPath != "" {
+		m.logger.Info("正在备份配置文件", "path", configPath)
+	}
 	if err := m.backupConfigBeforeUpgrade(); err != nil {
-		m.fail(err)
+		m.failStage("备份配置文件", err)
 		return
 	}
-	configPath := strings.TrimSpace(m.configPath)
 	configBackupPath := ""
 	if configPath != "" {
 		configBackupPath = configPath + ".bak"
+		m.logger.Info("配置文件备份完成", "backup", configBackupPath)
 	}
+	m.logger.Info("正在写入升级回退标记", "from", m.currentVersion, "to", result.LatestVersion)
 	if err := WritePendingUpgrade(PendingUpgrade{
 		ExePath:          exePath,
 		BackupPath:       backupPath,
@@ -337,15 +572,28 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		FromVersion:      m.currentVersion,
 		ToVersion:        result.LatestVersion,
 	}); err != nil {
-		m.fail(fmt.Errorf("写入升级回退信息失败，已取消升级: %w", err))
+		m.failStage("写入升级回退信息", fmt.Errorf("写入升级回退信息失败，已取消升级: %w", err))
 		return
 	}
+	m.logger.Info("正在替换程序文件", "path", exePath, "backup", backupPath)
 	if err := replaceExecutable(exePath, exeTempPath); err != nil {
+		m.logger.Error("替换程序文件失败，正在恢复旧版本", "err", err.Error(), "backup", backupPath)
 		_ = ConfirmPendingUpgrade(exePath)
-		_ = restoreExecutableFromBackup(exePath, backupPath)
-		m.fail(err)
+		restoreErr := restoreExecutableFromBackup(exePath, backupPath)
+		if restoreErr != nil {
+			m.logger.Error("恢复旧版本失败", "err", restoreErr.Error(), "backup", backupPath)
+			m.failStage("替换程序文件", fmt.Errorf("替换程序文件失败：%v；恢复旧版本失败：%v，请手动处理备份 %s", err, restoreErr, backupPath))
+			return
+		}
+		m.logger.Warn("替换程序文件失败，已恢复旧版本", "err", err.Error(), "backup", backupPath)
+		m.failStage("替换程序文件", err)
 		return
 	}
+	m.logger.Info("程序文件替换完成",
+		"path", exePath,
+		"from", m.currentVersion,
+		"to", result.LatestVersion,
+	)
 
 	m.setStatus(func(status *Status) {
 		status.State = StateRestarting
@@ -364,32 +612,38 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			m.logger.Warn("等待重启超时，正在恢复旧版本", "err", ctx.Err().Error(), "backup", backupPath)
 			_ = ConfirmPendingUpgrade(exePath)
-			_ = restoreExecutableFromBackup(exePath, backupPath)
-			m.fail(errors.New("升级超时，已恢复旧版本，请手动重启服务"))
+			restoreErr := restoreExecutableFromBackup(exePath, backupPath)
+			if restoreErr != nil {
+				m.logger.Error("升级超时后恢复旧版本失败", "err", restoreErr.Error(), "backup", backupPath)
+				m.failStage("等待重启", fmt.Errorf("升级超时，恢复旧版本失败：%v，请手动处理备份 %s", restoreErr, backupPath))
+				return
+			}
+			m.failStage("等待重启", errors.New("升级超时，已恢复旧版本，请手动重启服务"))
 			return
 		case <-timer.C:
 		}
 	}
+	m.logger.Info("正在请求重启服务", "path", exePath)
 	if err := m.restart(exePath); err != nil {
+		m.logger.Error("重启新版本失败，开始恢复旧版本", "err", err.Error(), "backup", backupPath)
 		_ = ConfirmPendingUpgrade(exePath)
 		rollbackErr := restoreExecutableFromBackup(exePath, backupPath)
 		if rollbackErr != nil {
-			m.fail(fmt.Errorf("新版本已安装，但自动重启失败：%v；恢复旧版本失败：%v，请手动处理备份 %s", err, rollbackErr, backupPath))
+			m.logger.Error("重启失败后恢复旧版本失败", "err", rollbackErr.Error(), "backup", backupPath)
+			m.failStage("重启新版本", fmt.Errorf("新版本已安装，但自动重启失败：%v；恢复旧版本失败：%v，请手动处理备份 %s", err, rollbackErr, backupPath))
 			return
 		}
 		message := fmt.Sprintf("升级失败，自动重启新版本失败：%v；已恢复旧版本并准备重启", err)
-		m.logger.Warn("新版本重启失败，已回退旧版本", "err", err, "backup", backupPath)
+		m.logger.Warn("新版本重启失败，已回退旧版本", "err", err.Error(), "backup", backupPath)
 		if restartErr := m.restart(exePath); restartErr != nil {
 			message += fmt.Sprintf("，但重启旧版本失败：%v，请手动重启服务", restartErr)
+			m.logger.Error("重启旧版本失败", "err", restartErr.Error(), "path", exePath)
+		} else {
+			m.logger.Info("已请求重启旧版本", "path", exePath)
 		}
-		m.mu.Lock()
-		m.busy = false
-		m.status.State = StateError
-		m.status.Error = message
-		m.status.Message = message
-		m.status.UpdatedAt = nowText()
-		m.mu.Unlock()
+		m.failStage("重启新版本", errors.New(message))
 		return
 	}
 	m.mu.Lock()
@@ -398,6 +652,12 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 	m.status.Message = "升级完成"
 	m.status.UpdatedAt = nowText()
 	m.mu.Unlock()
+	m.logger.Info("升级完成，重启请求已发送",
+		"from", m.currentVersion,
+		"to", result.LatestVersion,
+		"asset", asset.Name,
+		"path", exePath,
+	)
 }
 
 // backupConfigBeforeUpgrade validates the current setting.json and keeps a
@@ -448,12 +708,13 @@ func (m *Manager) backupConfigBeforeUpgrade() error {
 }
 
 func (m *Manager) reportProgress(downloaded, total int64) {
+	now := time.Now()
+	logPercent := -1
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.status.State != StateDownloading {
+		m.mu.Unlock()
 		return
 	}
-	now := time.Now()
 	if !m.lastProgress.IsZero() && now.Sub(m.lastProgress) < progressInterval {
 		// Always report the final byte and known-total percentage changes so the
 		// UI does not stall on small packages.
@@ -463,6 +724,7 @@ func (m *Manager) reportProgress(downloaded, total int64) {
 				percent = int(downloaded * 100 / total)
 			}
 			if percent == m.status.Percent {
+				m.mu.Unlock()
 				return
 			}
 		}
@@ -476,8 +738,22 @@ func (m *Manager) reportProgress(downloaded, total int64) {
 			percent = 100
 		}
 		m.status.Percent = percent
+		if percent >= m.lastLogPercent+10 || downloaded >= total {
+			if percent > m.lastLogPercent {
+				m.lastLogPercent = percent
+				logPercent = percent
+			}
+		}
 	}
 	m.status.UpdatedAt = nowText()
+	m.mu.Unlock()
+	if logPercent >= 0 {
+		m.logger.Info("升级包下载进度",
+			"downloaded", downloaded,
+			"total", total,
+			"percent", logPercent,
+		)
+	}
 }
 
 func (m *Manager) expectedChecksum(ctx context.Context, client *Client, asset Asset, assets []Asset) (string, error) {
@@ -486,20 +762,35 @@ func (m *Manager) expectedChecksum(ctx context.Context, client *Client, asset As
 		if err := ValidateSHA256(expected); err != nil {
 			return "", fmt.Errorf("升级包 %s 的校验值无效: %w", asset.Name, err)
 		}
+		m.logger.Info("使用升级包内置 SHA-256 校验值", "asset", asset.Name, "sha256", expected)
 		return expected, nil
 	}
 	checksumAsset, ok := findChecksumAsset(assets)
 	if !ok {
 		return "", nil
 	}
+	m.logger.Info("正在下载校验文件",
+		"asset", checksumAsset.Name,
+		"url", safeLogURL(checksumAsset.URL),
+	)
 	checksums, err := client.DownloadChecksums(ctx, checksumAsset)
 	if err != nil {
 		return "", fmt.Errorf("获取升级包校验文件失败: %w", err)
 	}
 	expected, ok := checksums[strings.ToLower(filepath.Base(asset.Name))]
 	if !ok {
+		m.logger.Error("校验文件中未找到升级包条目",
+			"asset", asset.Name,
+			"checksum_asset", checksumAsset.Name,
+			"entries", len(checksums),
+		)
 		return "", fmt.Errorf("校验文件中未找到 %s", filepath.Base(asset.Name))
 	}
+	m.logger.Info("已从校验文件读取升级包 SHA-256",
+		"asset", asset.Name,
+		"checksum_asset", checksumAsset.Name,
+		"sha256", expected,
+	)
 	return expected, nil
 }
 

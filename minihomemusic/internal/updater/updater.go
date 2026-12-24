@@ -774,31 +774,68 @@ func ValidateSHA256(value string) error {
 	return nil
 }
 
+// DownloadInfo describes the HTTP response and digest of a downloaded asset.
+type DownloadInfo struct {
+	Digest          string
+	Size            int64
+	StatusCode      int
+	ContentLength   int64
+	ContentType     string
+	ContentEncoding string
+	ETag            string
+	LastModified    string
+	FinalURL        string
+}
+
 // Download streams asset to destPath and returns its SHA-256 digest and size.
 func (c *Client) Download(ctx context.Context, asset Asset, destPath string, progress func(downloaded, total int64)) (string, int64, error) {
+	info, err := c.DownloadWithInfo(ctx, asset, destPath, progress)
+	return info.Digest, info.Size, err
+}
+
+// DownloadWithInfo streams asset to destPath and returns digest plus HTTP
+// response metadata used for upgrade diagnostics and logs.
+func (c *Client) DownloadWithInfo(ctx context.Context, asset Asset, destPath string, progress func(downloaded, total int64)) (DownloadInfo, error) {
+	var info DownloadInfo
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(asset.URL), nil)
 	if err != nil {
-		return "", 0, fmt.Errorf("构造升级包下载请求失败: %w", err)
+		return info, fmt.Errorf("构造升级包下载请求失败: %w", err)
 	}
 	req.Header.Set("User-Agent", c.UserAgent)
+	// Binary archives must be hashed byte-for-byte as stored on the server.
+	// Disable transparent decompression and discourage stale proxy caches.
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("下载升级包失败: %w", err)
+		return info, fmt.Errorf("下载升级包失败: %w", err)
 	}
 	defer resp.Body.Close()
+	info.StatusCode = resp.StatusCode
+	info.ContentLength = resp.ContentLength
+	info.ContentType = strings.TrimSpace(resp.Header.Get("Content-Type"))
+	info.ContentEncoding = strings.TrimSpace(resp.Header.Get("Content-Encoding"))
+	info.ETag = strings.TrimSpace(resp.Header.Get("ETag"))
+	info.LastModified = strings.TrimSpace(resp.Header.Get("Last-Modified"))
+	if resp.Request != nil && resp.Request.URL != nil {
+		info.FinalURL = resp.Request.URL.String()
+	}
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, fmt.Errorf("下载升级包失败: 服务器返回状态 %d", resp.StatusCode)
+		return info, fmt.Errorf("下载升级包失败: 服务器返回状态 %d", resp.StatusCode)
+	}
+	if info.ContentEncoding != "" && !strings.EqualFold(info.ContentEncoding, "identity") {
+		return info, fmt.Errorf("下载升级包失败: 服务器返回了不支持的传输编码 %q", info.ContentEncoding)
 	}
 	total := resp.ContentLength
 	if total <= 0 && asset.Size > 0 {
 		total = asset.Size
 	}
 	if total > MaxDownloadBytes {
-		return "", 0, fmt.Errorf("升级包过大（%d 字节）", total)
+		return info, fmt.Errorf("升级包过大（%d 字节）", total)
 	}
 	file, err := os.OpenFile(destPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return "", 0, fmt.Errorf("创建临时升级文件失败: %w", err)
+		return info, fmt.Errorf("创建临时升级文件失败: %w", err)
 	}
 	hasher := sha256.New()
 	buf := make([]byte, 64*1024)
@@ -809,11 +846,13 @@ func (c *Client) Download(ctx context.Context, asset Asset, destPath string, pro
 			written += int64(n)
 			if written > MaxDownloadBytes {
 				file.Close()
-				return "", 0, errors.New("升级包超过大小限制")
+				info.Size = written
+				return info, errors.New("升级包超过大小限制")
 			}
 			if _, writeErr := file.Write(buf[:n]); writeErr != nil {
 				file.Close()
-				return "", 0, fmt.Errorf("写入升级包失败: %w", writeErr)
+				info.Size = written
+				return info, fmt.Errorf("写入升级包失败: %w", writeErr)
 			}
 			_, _ = hasher.Write(buf[:n])
 			if progress != nil {
@@ -825,17 +864,20 @@ func (c *Client) Download(ctx context.Context, asset Asset, destPath string, pro
 				break
 			}
 			file.Close()
-			return "", 0, fmt.Errorf("下载升级包失败: %w", readErr)
+			info.Size = written
+			return info, fmt.Errorf("下载升级包中断（已下载 %d 字节）: %w", written, readErr)
 		}
 	}
+	info.Digest = hex.EncodeToString(hasher.Sum(nil))
+	info.Size = written
 	if err := file.Sync(); err != nil {
 		file.Close()
-		return "", 0, fmt.Errorf("写入升级包失败: %w", err)
+		return info, fmt.Errorf("写入升级包失败: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return "", 0, fmt.Errorf("保存升级包失败: %w", err)
+		return info, fmt.Errorf("保存升级包失败: %w", err)
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), written, nil
+	return info, nil
 }
 
 // DownloadChecksums fetches a small checksum listing and maps base file names

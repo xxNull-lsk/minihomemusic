@@ -1,49 +1,49 @@
 {
   "name": "MiniHomeMusic",
   "latest_version": "1.0.33",
-  "updated_at": "2026-12-24T14:38:21.064Z",
+  "updated_at": "2026-12-24T15:26:07.763Z",
   "versions": [
     {
       "version": "1.0.33",
       "tag_name": "v1.0.33",
       "name": "v1.0.33",
-      "published_at": "2026-12-24T14:38:21.064Z",
-      "notes": "**新增功能**\n- 发布包内置 Home Assistant 语音插件，填写 Home Assistant 地址和长期访问令牌后，可通过“打开客厅灯”“把主卧空调调到 26 度”“查询客厅灯状态”“家里有哪些设备”等口令控制智能家居。\n- 语音插件可声明 `userVariables` 配置项；保存脚本后，插件详情会新增「插件配置」标签页并生成对应输入框，脚本可用 `ctx.config` 读取配置值。\n- 语音插件支持 `configActions` 配置操作和 `matchQuery` 动态匹配：在 Home Assistant 插件中，可在详情页刷新设备列表、保存设备别名，并让插件按当前配置和口令判断是否命中指令。\n- 插件详情页新增「语音指令」标签页，优先展示“可以说”的示例口令，并将指令标识和匹配规则折叠显示；详情页也能展示插件提供的分组帮助说明。\n- 「系统设置 → 关于」新增历史版本更新记录，可读取安装包里的 `update.md`，查看历次版本的更新内容。\n\n**改进与优化**\n- 语音插件匹配或执行失败时，会返回具体错误提示；匹配和配置操作还增加了超时与取消处理。\n- 升级检查支持解析版本索引和发布清单并选择最新版本，在版本索引包含当前版本条目时显示当前版本对应的更新说明。\n- 小爱音箱使用的音频流令牌不再作为浏览器登录凭证；浏览器播放、播放器控制和事件接口统一要求登录会话与 CSRF 校验，令牌无效或过期时返回明确的未授权响应。\n- 发布包新增 `update.md` 历史更新记录和 Home Assistant 示例插件，安装后可直接在应用内查看更新记录，并从安装目录获取示例插件。\n\n**许可协议**\n- 项目许可证变更为 MIT + NO CLAUDE License（MITNC-1.0），在 MIT 风格条款基础上排除了 Anthropic 及其关联方等指定主体，并明确该协议属于源代码可用许可，并非 OSI 开源许可。",
+      "published_at": "2026-12-24T15:26:07.763Z",
+      "notes": "**新增功能**\n- 发布包内置 Home Assistant 语音插件；填写 Home Assistant 地址和长期访问令牌后，可通过“打开客厅灯”“把主卧空调调到 26 度”“查询客厅灯状态”“家里有哪些设备”等口令控制设备、调节亮度并查询状态。\n- 语音插件支持用 `userVariables` 声明配置项；保存脚本后，插件详情会新增「插件配置」标签页并生成对应输入框，填写值可通过 `ctx.config` 读取。\n- 插件详情新增「语音指令」标签页，优先显示“可以说”的示例口令，折叠显示指令标识和匹配规则；详情页也能显示分组帮助说明。\n- 「系统设置 → 关于」新增历史版本更新记录，可查看安装包内 `update.md` 记录的历次版本更新内容。\n\n**改进与优化**\n- Home Assistant 插件详情页可刷新设备列表并保存设备别名，插件会按当前配置和口令动态判断命中的指令；语音插件同时新增 `configActions` 配置操作。\n- 升级流程新增下载大小与 SHA-256 完整性校验，下载中断、内容损坏或校验不匹配时自动重试（最多 3 次），并禁止错误的传输编码影响校验。\n- 升级过程新增详细日志：记录升级源、版本、平台、所选升级包、备份、每次下载尝试与进度、HTTP 响应信息、校验结果、解压、文件替换、重启及回退等阶段；升级失败时会记录失败阶段和具体原因。\n- 音频流鉴权边界调整：小爱音箱签名令牌仅用于音箱拉流，不再能替代网页登录状态访问播放器接口。\n- 安装包附带 Home Assistant 语音插件和历史更新记录文件，安装后可直接使用并查看版本说明。\n- 许可协议更新为 MIT + NO CLAUDE License（MITNC-1.0），对特定主体和使用场景增加限制。",
       "assets": [
         {
           "name": "minihomemusic-v1.0.33-linux-amd64.tar.gz",
-          "size": 7097473,
-          "sha256": "8238f616a49f95ea59511ee81c733d7905b1233d0aeb72fc5127d5f819162a2e"
+          "size": 7111102,
+          "sha256": "f9202d1b89368198bd3bc735a29b0881350268d9a5fd32edad6a9e984843532a"
         },
         {
           "name": "minihomemusic-v1.0.33-linux-arm64.tar.gz",
-          "size": 6399001,
-          "sha256": "e591a72fd9684354272fe0f3d9af76c17177e1c860bcff1bac7c058b02a7a96d"
+          "size": 6413813,
+          "sha256": "e51997523ef2a27cb6952f50d72768db5ece01fdd8a986a40996e23d7f209215"
         },
         {
           "name": "minihomemusic-v1.0.33-linux-arm.tar.gz",
-          "size": 6755797,
-          "sha256": "f8ef4eb36e781a5e4888fb69d282dde17dbbe2ca299aee17cc8a0524569b9c16"
+          "size": 6771373,
+          "sha256": "613c678db2a1c26b88a7e58debcbc7618a02cf7ad624a0fa17d8a3ac3f5e569f"
         },
         {
           "name": "minihomemusic-v1.0.33-darwin-amd64.tar.gz",
-          "size": 7189756,
-          "sha256": "3ee2e6fdd5e0a2460a89e1b2a9885928ec49b96cbc8a8bb03abeb84f27ab9994"
+          "size": 7207554,
+          "sha256": "5dea23a81911fcbf779ed7a1594834cc88483afd1f6164b77aad2ee79d857396"
         },
         {
           "name": "minihomemusic-v1.0.33-darwin-arm64.tar.gz",
-          "size": 6632084,
-          "sha256": "df7dfa4da720a67e6f8275661cdc7514c47afbba05101ba139303643e429d1a4"
+          "size": 6647057,
+          "sha256": "27137d2b50f6e4717608ec79c96995e4eb530231037634c112ecb1a87228fb53"
         },
         {
           "name": "minihomemusic-v1.0.33-windows-amd64.zip",
-          "size": 7219914,
-          "sha256": "c6c04d91ded3042dc2112d8c2524e9e7a9e5bffa56163efae192ccb66d6f3f43"
+          "size": 7232324,
+          "sha256": "7387da7e6507e8a131c9b6b11e02ecc346ed234c04d17c1fbfaa54f274ced883"
         },
         {
           "name": "minihomemusic-v1.0.33-windows-arm64.zip",
-          "size": 6444858,
-          "sha256": "e6e7103f06189ce8a2f55de6c7024289c0294c08b523380cf102d39e8c01b8f8"
+          "size": 6457578,
+          "sha256": "a04baa9a91a7680d14e03a028c08014d0ab260a63f42246d9293b757d78a9c35"
         }
       ]
     },
