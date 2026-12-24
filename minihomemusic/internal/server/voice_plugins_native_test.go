@@ -223,6 +223,9 @@ func TestNativeVoicePluginVariablesAPI(t *testing.T) {
     { key: "greeting", name: "问候语", hint: "测试提示", type: "text" },
     { key: "token", name: "令牌", type: "password" }
   ],
+  configActions: {
+    list_devices(ctx) { return [{ entity_id: "light.demo", name: ctx.config.greeting, controllable: true }]; }
+  },
   commands: [
     { id: "read", match: "读取配置", handler(ctx) { return ctx.config.greeting + ":" + ctx.config.token + ":" + ctx.variables.token; } }
   ]
@@ -239,6 +242,9 @@ func TestNativeVoicePluginVariablesAPI(t *testing.T) {
 	}
 	if len(saved.VariableValues) != 0 {
 		t.Fatalf("initial variable values = %+v", saved.VariableValues)
+	}
+	if len(saved.ConfigActions) != 1 || saved.ConfigActions[0] != "list_devices" {
+		t.Fatalf("voice plugin config actions = %+v", saved.ConfigActions)
 	}
 
 	varsResp := env.request(http.MethodPost, "/api/voice/plugins/variables", map[string]any{
@@ -269,6 +275,23 @@ func TestNativeVoicePluginVariablesAPI(t *testing.T) {
 	if got := decodeBody[voiceplugins.ExecResult](t, testResp); !got.Matched || got.Error != "" || got.Result != "你好:secret-token:secret-token" {
 		t.Fatalf("configured plugin test result = %+v", got)
 	}
+
+	actionResp := env.request(http.MethodPost, "/api/voice/plugins/action", map[string]any{
+		"id": saved.ID, "action": "list_devices",
+	})
+	env.expectStatus(actionResp, http.StatusOK)
+	actionBody := decodeBody[struct {
+		Result []map[string]any `json:"result"`
+	}](t, actionResp)
+	if len(actionBody.Result) != 1 || actionBody.Result[0]["entity_id"] != "light.demo" || actionBody.Result[0]["name"] != "你好" {
+		t.Fatalf("action result = %+v", actionBody.Result)
+	}
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/action", map[string]any{
+		"id": saved.ID, "action": "missing",
+	}), http.StatusBadRequest)
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/action", map[string]any{
+		"id": "missing", "action": "list_devices",
+	}), http.StatusNotFound)
 
 	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/variables", map[string]any{
 		"id": "missing", "variables": map[string]string{"a": "b"},

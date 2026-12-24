@@ -317,6 +317,7 @@ export interface VoicePluginInfo {
   commands: VoicePluginCommandInfo[]
   variables?: VoicePluginVariable[]
   variable_values?: Record<string, string>
+  config_actions?: string[]
   script?: string
   error?: string
   installed_at: string
@@ -342,6 +343,14 @@ export interface VoicePluginTestResponse {
   result?: string
   error?: string
   hint?: string
+}
+
+export interface VoicePluginDevice {
+  entity_id: string
+  name: string
+  domain?: string
+  state?: string
+  controllable?: boolean
 }
 
 export interface DownloadResponse {

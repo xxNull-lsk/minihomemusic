@@ -32,8 +32,9 @@ const (
 )
 
 var (
-	ErrPluginNotFound = errors.New("语音插件不存在")
-	validPluginID     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	ErrPluginNotFound       = errors.New("语音插件不存在")
+	ErrConfigActionNotFound = errors.New("语音插件不支持该配置操作")
+	validPluginID           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
 // DeviceInfo is the safe device subset passed to voice plugin handlers.
@@ -72,6 +73,7 @@ type PluginInfo struct {
 	Commands       []CommandInfo     `json:"commands"`
 	Variables      []UserVariable    `json:"variables,omitempty"`
 	VariableValues map[string]string `json:"variable_values,omitempty"`
+	ConfigActions  []string          `json:"config_actions,omitempty"`
 	Script         string            `json:"script,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	InstalledAt    time.Time         `json:"installed_at"`
@@ -320,6 +322,9 @@ func (m *Manager) infoLocked(rec *pluginRecord, rt *pluginRuntime) PluginInfo {
 			if len(rt.meta.Variables) > 0 {
 				info.Variables = append([]UserVariable(nil), rt.meta.Variables...)
 			}
+			if len(rt.meta.ConfigActions) > 0 {
+				info.ConfigActions = append([]string(nil), rt.meta.ConfigActions...)
+			}
 		}
 	}
 	if len(rec.VariableValues) > 0 {
@@ -520,6 +525,45 @@ func (m *Manager) SetVariables(id string, values map[string]string) (PluginInfo,
 		return m.infoLocked(rec, m.runtimes[rec.ID]), nil
 	}
 	return PluginInfo{}, ErrPluginNotFound
+}
+
+// RunConfigAction invokes a plugin-declared configActions function (for
+// example list_devices) with the plugin's saved configuration available
+// through ctx.config. Disabled plugins are allowed so they can be configured
+// before enabling.
+func (m *Manager) RunConfigAction(ctx context.Context, id, action string, params map[string]any) (any, error) {
+	id = strings.TrimSpace(id)
+	action = strings.TrimSpace(action)
+	if action == "" {
+		return nil, ErrConfigActionNotFound
+	}
+	m.mu.RLock()
+	var rt *pluginRuntime
+	for _, rec := range m.records {
+		if rec.ID == id {
+			rt = m.runtimes[rec.ID]
+			break
+		}
+	}
+	m.mu.RUnlock()
+	if rt == nil {
+		return nil, ErrPluginNotFound
+	}
+	if rt.compileErr != nil {
+		return nil, fmt.Errorf("语音插件加载失败: %w", rt.compileErr)
+	}
+	if rt.vm == nil {
+		return nil, errors.New("语音插件运行环境不可用")
+	}
+	timeout := rt.meta.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return executeConfigAction(m, rt, action, runCtx, params)
 }
 
 func (m *Manager) variablesFor(id string) map[string]string {

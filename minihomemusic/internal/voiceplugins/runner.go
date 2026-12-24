@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,13 +28,14 @@ const (
 )
 
 type pluginMeta struct {
-	Name        string
-	Version     string
-	Author      string
-	Description string
-	Timeout     time.Duration
-	Variables   []UserVariable
-	Commands    []CommandInfo
+	Name          string
+	Version       string
+	Author        string
+	Description   string
+	Timeout       time.Duration
+	Variables     []UserVariable
+	ConfigActions []string
+	Commands      []CommandInfo
 }
 
 type compiledCommand struct {
@@ -52,18 +54,20 @@ type pluginRuntime struct {
 	script       string
 	compileErr   error
 
-	vm       *goja.Runtime
-	def      *goja.Object
-	meta     pluginMeta
-	commands []compiledCommand
-	mu       sync.Mutex
+	vm            *goja.Runtime
+	def           *goja.Object
+	meta          pluginMeta
+	commands      []compiledCommand
+	configActions map[string]goja.Callable
+	mu            sync.Mutex
 }
 
 type compiledScript struct {
-	vm       *goja.Runtime
-	def      *goja.Object
-	meta     pluginMeta
-	commands []compiledCommand
+	vm            *goja.Runtime
+	def           *goja.Object
+	meta          pluginMeta
+	commands      []compiledCommand
+	configActions map[string]goja.Callable
 }
 
 // NormalizeQuery applies the same wake-word/punctuation cleanup used by the
@@ -101,6 +105,7 @@ func compilePluginRuntime(pluginID, fallbackName, script string, logger *slog.Lo
 	rt.def = compiled.def
 	rt.meta = compiled.meta
 	rt.commands = compiled.commands
+	rt.configActions = compiled.configActions
 	return rt, nil
 }
 
@@ -184,6 +189,11 @@ var exports = module.exports;
 		meta.Timeout = clampDuration(time.Duration(timeoutMS)*time.Millisecond, 100*time.Millisecond, maxTimeout)
 	}
 	meta.Variables = parseUserVariables(defObj)
+	configActions, actionNames, err := compileConfigActions(defObj)
+	if err != nil {
+		return nil, err
+	}
+	meta.ConfigActions = actionNames
 
 	commands, err := compileCommands(defObj, vm, logger)
 	if err != nil {
@@ -214,7 +224,43 @@ var exports = module.exports;
 		})
 	}
 
-	return &compiledScript{vm: vm, def: defObj, meta: meta, commands: commands}, nil
+	return &compiledScript{
+		vm:            vm,
+		def:           defObj,
+		meta:          meta,
+		commands:      commands,
+		configActions: configActions,
+	}, nil
+}
+
+func compileConfigActions(defObj *goja.Object) (map[string]goja.Callable, []string, error) {
+	raw := defObj.Get("configActions")
+	if isNullish(raw) {
+		return nil, nil, nil
+	}
+	obj, ok := raw.(*goja.Object)
+	if !ok || obj.ClassName() != "Object" {
+		return nil, nil, errors.New("configActions 必须是对象，例如 { list_devices(ctx) { ... } }")
+	}
+	actions := make(map[string]goja.Callable)
+	names := make([]string, 0)
+	for _, key := range obj.Keys() {
+		name := strings.TrimSpace(key)
+		if name == "" || len(name) > 64 {
+			return nil, nil, fmt.Errorf("configActions 包含无效的操作名 %q", key)
+		}
+		fn, ok := goja.AssertFunction(obj.Get(key))
+		if !ok {
+			return nil, nil, fmt.Errorf("configActions.%s 必须是函数", name)
+		}
+		if _, dup := actions[name]; dup {
+			continue
+		}
+		actions[name] = fn
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return actions, names, nil
 }
 
 func parseUserVariables(defObj *goja.Object) []UserVariable {
@@ -541,7 +587,7 @@ func cleanJSError(err error) error {
 	return errors.New(text)
 }
 
-func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx context.Context, rawQuery, normalized, arg string, matchArgs []string, device DeviceInfo) (string, error) {
+func buildPluginContext(m *Manager, rt *pluginRuntime, ctx context.Context, rawQuery, normalized, arg string, matchArgs []string, device DeviceInfo) *goja.Object {
 	vm := rt.vm
 	ctxObj := vm.NewObject()
 	set := func(name string, value goja.Value) {
@@ -587,6 +633,12 @@ func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx con
 		return goja.Undefined()
 	}
 	set("log", vm.ToValue(logFunc))
+	return ctxObj
+}
+
+func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx context.Context, rawQuery, normalized, arg string, matchArgs []string, device DeviceInfo) (string, error) {
+	vm := rt.vm
+	ctxObj := buildPluginContext(m, rt, ctx, rawQuery, normalized, arg, matchArgs, device)
 
 	var matchVal goja.Value = goja.Null()
 	if matchArgs != nil {
@@ -608,6 +660,50 @@ func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx con
 		return "", err
 	}
 	return handlerResultText(rt.meta.Name, ret), nil
+}
+
+func executeConfigAction(m *Manager, rt *pluginRuntime, action string, ctx context.Context, params map[string]any) (any, error) {
+	fn := rt.configActions[action]
+	if fn == nil {
+		return nil, ErrConfigActionNotFound
+	}
+	vm := rt.vm
+	ctxObj := buildPluginContext(m, rt, ctx, "", "", "", nil, DeviceInfo{})
+	var paramsVal goja.Value
+	if params == nil {
+		paramsVal = vm.NewObject()
+	} else {
+		paramsVal = jsValue(vm, params)
+	}
+	ret, err := runInterruptible(vm, ctx, func() (goja.Value, error) {
+		return fn(goja.Undefined(), ctxObj, paramsVal)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("配置操作超时或已取消: %w", ctx.Err())
+		}
+		return nil, cleanJSError(err)
+	}
+	ret, err = resolveHandlerReturn(vm, ret)
+	if err != nil {
+		return nil, err
+	}
+	if isNullish(ret) {
+		return nil, nil
+	}
+	exported := ret.Export()
+	if exported == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(exported)
+	if err != nil {
+		return nil, fmt.Errorf("配置操作返回结果无法序列化: %w", err)
+	}
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("配置操作返回结果格式无效: %w", err)
+	}
+	return out, nil
 }
 
 func resolveHandlerReturn(vm *goja.Runtime, ret goja.Value) (goja.Value, error) {

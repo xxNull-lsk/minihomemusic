@@ -329,6 +329,7 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/voice/plugins/upload", s.handleVoicePluginUpload)
 	mux.HandleFunc("POST /api/voice/plugins/toggle", s.handleVoicePluginToggle)
 	mux.HandleFunc("POST /api/voice/plugins/variables", s.handleVoicePluginVariables)
+	mux.HandleFunc("POST /api/voice/plugins/action", s.handleVoicePluginAction)
 	mux.HandleFunc("POST /api/voice/plugins/remove", s.handleVoicePluginRemove)
 	mux.HandleFunc("POST /api/voice/plugins/test", s.handleVoicePluginTest)
 	mux.HandleFunc("POST /api/recommend/refresh", s.handleRecommendRefresh)

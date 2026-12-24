@@ -147,6 +147,38 @@ func (s *Server) handleVoicePluginVariables(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
 
+func (s *Server) handleVoicePluginAction(w http.ResponseWriter, r *http.Request) {
+	if s.voicePlugins == nil {
+		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
+		return
+	}
+	var body struct {
+		ID     string         `json:"id"`
+		Action string         `json:"action"`
+		Params map[string]any `json:"params"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	result, err := s.voicePlugins.RunConfigAction(ctx, body.ID, body.Action, body.Params)
+	if err != nil {
+		switch {
+		case errors.Is(err, voiceplugins.ErrPluginNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, voiceplugins.ErrConfigActionNotFound):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	s.logger.Info("执行语音插件配置操作", "id", strings.TrimSpace(body.ID), "action", strings.TrimSpace(body.Action))
+	writeJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
 func (s *Server) handleVoicePluginRemove(w http.ResponseWriter, r *http.Request) {
 	if s.voicePlugins == nil {
 		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")

@@ -2,8 +2,9 @@
 //
 // 使用步骤：
 // 1. 在 Home Assistant 中：个人资料 → 安全 → 长期访问令牌，创建一个令牌。
-// 2. 在 MiniHomeMusic「系统设置 → 语音插件」中上传或粘贴本脚本，保存后卡片上会出现
-//    “Home Assistant 地址”“长期访问令牌”“设备别名”配置项，填写并点击“保存插件配置”。
+// 2. 在 MiniHomeMusic「系统设置 → 语音插件」中上传或粘贴本脚本，打开“详情 / 配置”后填写
+//    “Home Assistant 地址”和“长期访问令牌”并保存；保存后设备列表会自动加载，可直接在
+//    设备列表中给设备起别名并点击“保存别名”。
 // 3. 在同一页面的“测试语音指令”里输入“打开客厅灯”测试，无需小爱音箱。
 //
 // 支持的口令示例：
@@ -22,7 +23,8 @@ const DEFAULTS = {
   baseUrl: "http://homeassistant.local:8123",
   // 长期访问令牌（Long-Lived Access Token），建议在界面配置项中填写
   token: "",
-  // 设备别名 JSON，例如 {"客厅灯":"light.living_room","全部灯":["light.living_room","light.bedroom"]}
+  // 设备别名 JSON，推荐格式 {"entity_id": "别名"}，例如 {"light.living_room":"客厅灯"}；
+  // 也兼容旧格式 {"别名": "entity_id"} 或 {"别名": ["entity_id1", "entity_id2"]}
   aliases: "",
   // 设备列表缓存时间（毫秒）；语音控制前会按需读取一次 /api/states
   cache_ttl_ms: 30000,
@@ -342,13 +344,41 @@ function scoreEntity(query, entity) {
   return best;
 }
 
-function aliasTargetList(ctx, cleanName) {
+function aliasTargetList(ctx, states, cleanName) {
   const q = normalizeName(cleanName);
   const aliases = configuredAliases(ctx);
+  const entityIDs = {};
+  for (let i = 0; i < states.length; i++) {
+    entityIDs[states[i].entity_id] = true;
+  }
   const keys = Object.keys(aliases);
+  // 新格式：{ entity_id: "别名" }（多个设备可使用同一别名，别名值也可以是数组）
+  const canonicalMatches = [];
   for (let i = 0; i < keys.length; i++) {
-    if (normalizeName(keys[i]) === q) {
-      const value = aliases[keys[i]];
+    const key = keys[i];
+    if (!entityIDs[key]) {
+      continue;
+    }
+    const value = aliases[key];
+    const names = Array.isArray(value) ? value : [value];
+    for (let j = 0; j < names.length; j++) {
+      if (normalizeName(names[j]) === q) {
+        canonicalMatches.push(key);
+        break;
+      }
+    }
+  }
+  if (canonicalMatches.length > 0) {
+    return canonicalMatches;
+  }
+  // 兼容旧格式：{ "别名": "entity_id" 或 ["entity_id1", "entity_id2"] }
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (entityIDs[key]) {
+      continue;
+    }
+    if (normalizeName(key) === q) {
+      const value = aliases[key];
       return Array.isArray(value) ? value : [value];
     }
   }
@@ -411,7 +441,7 @@ function resolveEntities(ctx, rawName, includeAllDomains) {
   }
   let states = fetchStates(ctx, false);
 
-  const aliasTargets = aliasTargetList(ctx, name);
+  const aliasTargets = aliasTargetList(ctx, states, name);
   if (aliasTargets) {
     let resolved = resolveAliasEntities(states, aliasTargets);
     if (resolved.length === 0) {
@@ -637,6 +667,36 @@ function refreshDevices(ctx) {
   return "已刷新 Home Assistant 设备，共 " + states.length + " 个实体，其中 " + controllable + " 个可控设备";
 }
 
+function listDevicesForConfig(ctx) {
+  const states = fetchStates(ctx, true);
+  const devices = [];
+  for (let i = 0; i < states.length; i++) {
+    const entity = states[i];
+    devices.push({
+      entity_id: entity.entity_id,
+      name: entity.name,
+      domain: entity.domain,
+      state: entity.state,
+      controllable: Boolean(CONTROL_DOMAINS[entity.domain])
+    });
+  }
+  devices.sort(function (a, b) {
+    if (a.controllable !== b.controllable) {
+      return a.controllable ? -1 : 1;
+    }
+    const an = String(a.name || a.entity_id);
+    const bn = String(b.name || b.entity_id);
+    if (an < bn) {
+      return -1;
+    }
+    if (an > bn) {
+      return 1;
+    }
+    return a.entity_id < b.entity_id ? -1 : a.entity_id > b.entity_id ? 1 : 0;
+  });
+  return devices;
+}
+
 module.exports = {
   name: "Home Assistant 语音控制",
   version: "1.0.0",
@@ -659,10 +719,15 @@ module.exports = {
     {
       key: "aliases",
       name: "设备别名（JSON，可选）",
-      hint: "例如 {\"客厅灯\":\"light.living_room\"}",
+      hint: "推荐在设备列表中直接设置，例如 {\"light.living_room\":\"客厅灯\"}",
       type: "textarea"
     }
   ],
+  configActions: {
+    list_devices(ctx) {
+      return listDevicesForConfig(ctx);
+    }
+  },
   commands: [
     {
       id: "refresh",

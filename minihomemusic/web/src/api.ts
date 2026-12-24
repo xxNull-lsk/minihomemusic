@@ -271,6 +271,15 @@ export const api = {
       '/api/voice/plugins/variables',
       jsonBody({ id, variables }),
     ),
+  runVoicePluginAction: (
+    id: string,
+    action: string,
+    params?: Record<string, unknown>,
+  ) =>
+    request<{ result: unknown }>(
+      '/api/voice/plugins/action',
+      jsonBody({ id, action, params }),
+    ),
   removeVoicePlugin: (id: string) =>
     request<{ ok: boolean }>('/api/voice/plugins/remove', jsonBody({ id })),
   testVoicePlugin: (query: string, id?: string) =>

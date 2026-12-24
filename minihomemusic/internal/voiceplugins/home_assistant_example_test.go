@@ -114,6 +114,9 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 		info.Variables[1].Type != "password" || info.Variables[2].Key != "aliases" || info.Variables[2].Type != "textarea" {
 		t.Fatalf("plugin variables = %+v", info.Variables)
 	}
+	if len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
+		t.Fatalf("plugin config actions = %+v", info.ConfigActions)
+	}
 	if res := runWithManager(t, m, "打开客厅灯"); res.Error == "" || !strings.Contains(res.Error, "长期访问令牌") {
 		t.Fatalf("unconfigured plugin result = %+v", res)
 	}
@@ -121,7 +124,7 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	saved, err := m.SetVariables(info.ID, map[string]string{
 		"baseUrl": fixture.URL,
 		"token":   token,
-		"aliases": `{"全部灯": ["light.living_room", "switch.coffee_machine"]}`,
+		"aliases": `{"light.living_room": "客厅大灯", "全部灯": ["light.living_room", "switch.coffee_machine"]}`,
 	})
 	if err != nil {
 		t.Fatalf("SetVariables: %v", err)
@@ -131,6 +134,38 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	}
 	if _, err := m.SetVariables("missing", map[string]string{"a": "b"}); err != ErrPluginNotFound {
 		t.Fatalf("SetVariables missing err = %v", err)
+	}
+
+	// Config action exposes the device list for the plugin detail UI.
+	rawDevices, err := m.RunConfigAction(context.Background(), info.ID, "list_devices", nil)
+	if err != nil {
+		t.Fatalf("RunConfigAction list_devices: %v", err)
+	}
+	devices, ok := rawDevices.([]any)
+	if !ok || len(devices) != 6 {
+		t.Fatalf("list_devices result = %#v", rawDevices)
+	}
+	foundLight, foundSensor := false, false
+	for _, item := range devices {
+		device, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("device entry = %#v", item)
+		}
+		switch device["entity_id"] {
+		case "light.living_room":
+			foundLight = device["name"] == "客厅灯" && device["domain"] == "light" && device["controllable"] == true
+		case "sensor.living_temp":
+			foundSensor = device["name"] == "客厅温度" && device["controllable"] == false
+		}
+	}
+	if !foundLight || !foundSensor {
+		t.Fatalf("list_devices entries missing light/sensor: %#v", devices)
+	}
+	if _, err := m.RunConfigAction(context.Background(), "missing", "list_devices", nil); err != ErrPluginNotFound {
+		t.Fatalf("RunConfigAction missing plugin err = %v", err)
+	}
+	if _, err := m.RunConfigAction(context.Background(), info.ID, "missing_action", nil); err != ErrConfigActionNotFound {
+		t.Fatalf("RunConfigAction missing action err = %v", err)
 	}
 
 	// Configuration values survive a manager reload from disk.
@@ -243,10 +278,16 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 		t.Fatalf("close cover call = %+v", call)
 	}
 
-	// Alias expands to multiple devices across domains.
+	// Canonical entity_id -> alias and legacy alias -> entity list are both supported.
+	if res := run("打开客厅大灯"); res.Error != "" || res.Result != "已打开客厅灯" {
+		t.Fatalf("canonical alias result = %+v", res)
+	}
+	if call := lastCall(); call.Domain != "light" || call.Service != "turn_on" || call.Body["entity_id"] != "light.living_room" {
+		t.Fatalf("canonical alias call = %+v", call)
+	}
 	before := callCount()
 	if res := run("打开全部灯"); res.Error != "" || res.Result != "已打开客厅灯，已打开咖啡机" {
-		t.Fatalf("alias result = %+v", res)
+		t.Fatalf("legacy alias result = %+v", res)
 	}
 	if got := callCount() - before; got != 2 {
 		t.Fatalf("alias service calls = %d, want 2", got)
