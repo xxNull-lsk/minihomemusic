@@ -378,6 +378,9 @@ export function SettingsView({
   const [voiceEditorError, setVoiceEditorError] = useState('')
   const [voiceEditorBusy, setVoiceEditorBusy] = useState(false)
   const [voiceDetailPluginId, setVoiceDetailPluginId] = useState<string | null>(null)
+  const [voiceDetailTab, setVoiceDetailTab] = useState<
+    'basic' | 'config' | 'commands' | 'help'
+  >('basic')
   const [voiceDevices, setVoiceDevices] = useState<VoicePluginDevice[]>([])
   const [voiceDevicesLoading, setVoiceDevicesLoading] = useState(false)
   const [voiceDevicesError, setVoiceDevicesError] = useState('')
@@ -1300,7 +1303,9 @@ export function SettingsView({
   }
 
   const openVoicePluginDetail = (plugin: VoicePluginInfo) => {
+    const hasConfig = Boolean(plugin.variables?.length || plugin.config_actions?.length)
     setVoiceDetailPluginId(plugin.id)
+    setVoiceDetailTab(hasConfig ? 'config' : 'basic')
     setVoicePluginError('')
     setVoiceDevices([])
     setVoiceDevicesError('')
@@ -1841,6 +1846,11 @@ export function SettingsView({
     (updatePercent > 0 || Boolean(updateDownloadText))
 
   if (voiceDetailPlugin) {
+    const hasConfigTab = Boolean(
+      voiceDetailPlugin.variables?.length || voiceDetailPlugin.config_actions?.length,
+    )
+    const activeDetailTab =
+      voiceDetailTab === 'config' && !hasConfigTab ? 'basic' : voiceDetailTab
     return (
       <div className="page voice-plugin-detail-page">
         <div className="voice-plugin-page-head">
@@ -1853,271 +1863,308 @@ export function SettingsView({
             ← 返回语音插件
           </button>
         </div>
+
         <article className="settings-section voice-plugin-detail-card">
-        <div className="voice-plugin-detail-head">
-          <div>
-            <h2 id="voice-plugin-detail-title">
-              {voiceDetailPlugin.name || voiceDetailPlugin.id}
-            </h2>
-            <p className="voice-plugin-detail-sub">
-              {voiceDetailPlugin.version ? `版本 ${voiceDetailPlugin.version}` : '未声明版本'}
-              {voiceDetailPlugin.author ? ` · 作者 ${voiceDetailPlugin.author}` : ''}
-            </p>
-          </div>
-          <span
-            className={cx(
-              'theme-status-pill',
-              voiceDetailPlugin.error ? 'is-error' : voiceDetailPlugin.enabled && 'is-on',
-            )}
-          >
-            {voiceDetailPlugin.error
-              ? '加载失败'
-              : voiceDetailPlugin.enabled
-                ? '已启用'
-                : '已停用'}
-          </span>
-        </div>
-        {voiceDetailPlugin.description ? (
-          <p className="voice-plugin-detail-desc">{voiceDetailPlugin.description}</p>
-        ) : null}
-        {voiceDetailPlugin.error ? (
-          <p className="field-error" role="alert">
-            {voiceDetailPlugin.error}
-          </p>
-        ) : null}
-        <dl className="voice-plugin-meta-grid">
-          <div>
-            <dt>插件 ID</dt>
-            <dd>{voiceDetailPlugin.id}</dd>
-          </div>
-          <div>
-            <dt>脚本文件</dt>
-            <dd>{voiceDetailPlugin.file_name || '未命名'}</dd>
-          </div>
-          <div>
-            <dt>最近更新</dt>
-            <dd>{formatDateTime(voiceDetailPlugin.updated_at)}</dd>
-          </div>
-          <div>
-            <dt>安装时间</dt>
-            <dd>{formatDateTime(voiceDetailPlugin.installed_at)}</dd>
-          </div>
-        </dl>
-        {voiceDetailPlugin.variables && voiceDetailPlugin.variables.length > 0 ? (
-          <section className="voice-plugin-detail-section">
-            <h4>插件配置</h4>
-            <p className="field-hint">
-              保存后，配置值会在执行语音指令时通过 ctx.config 传入脚本。
-            </p>
-            <div className="form-grid">
-              {voiceDetailPlugin.variables.map((variable) => (
-                <label className="field" key={variable.key}>
-                  <span>{variable.name || variable.key}</span>
-                  {variable.type === 'textarea' ? (
-                    <textarea
-                      rows={3}
-                      value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
-                      onChange={(event) =>
-                        handleVoicePluginVariableChange(
-                          voiceDetailPlugin,
-                          variable.key,
-                          event.target.value,
-                        )
-                      }
-                      placeholder={variable.hint || variable.key}
-                      spellCheck={false}
-                      disabled={Boolean(voicePluginBusy)}
-                    />
-                  ) : (
-                    <input
-                      type={variable.type === 'password' ? 'password' : 'text'}
-                      autoComplete="off"
-                      value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
-                      onChange={(event) =>
-                        handleVoicePluginVariableChange(
-                          voiceDetailPlugin,
-                          variable.key,
-                          event.target.value,
-                        )
-                      }
-                      placeholder={variable.hint || variable.key}
-                      spellCheck={false}
-                      disabled={Boolean(voicePluginBusy)}
-                    />
-                  )}
-                </label>
-              ))}
-            </div>
-            <div className="voice-plugin-detail-save">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => handleSaveVoicePluginVariables(voiceDetailPlugin)}
-                disabled={Boolean(voicePluginBusy)}
-              >
-                {voicePluginBusy === `vars:${voiceDetailPlugin.id}` ? '保存中…' : '保存插件配置'}
-              </button>
-            </div>
-          </section>
-        ) : null}
-        {voiceDetailCanListDevices ? (
-          <section className="voice-plugin-detail-section">
-            <div className="voice-plugin-device-head">
-              <div>
-                <h4>设备列表</h4>
-                <p className="field-hint">
-                  从 Home Assistant 读取的设备与实体；直接在设备右侧填写别名并点击“保存别名”，即可用别名进行语音控制。
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => void loadVoicePluginDevices(voiceDetailPlugin)}
-                disabled={voiceDevicesLoading || Boolean(voicePluginBusy)}
-              >
-                <IconRefresh
-                  size={15}
-                  className={voiceDevicesLoading ? 'spin' : undefined}
-                />
-                {voiceDevicesLoading ? '加载中…' : '刷新设备'}
-              </button>
-            </div>
-            {voiceDevicesError ? (
-              <p className="field-error" role="alert">
-                {voiceDevicesError}
+          <div className="voice-plugin-detail-head">
+            <div>
+              <h2 id="voice-plugin-detail-title">
+                {voiceDetailPlugin.name || voiceDetailPlugin.id}
+              </h2>
+              <p className="voice-plugin-detail-sub">
+                {voiceDetailPlugin.version ? `版本 ${voiceDetailPlugin.version}` : '未声明版本'}
+                {voiceDetailPlugin.author ? ` · 作者 ${voiceDetailPlugin.author}` : ''}
               </p>
+            </div>
+            <span
+              className={cx(
+                'theme-status-pill',
+                voiceDetailPlugin.error ? 'is-error' : voiceDetailPlugin.enabled && 'is-on',
+              )}
+            >
+              {voiceDetailPlugin.error
+                ? '加载失败'
+                : voiceDetailPlugin.enabled
+                  ? '已启用'
+                  : '已停用'}
+            </span>
+          </div>
+
+          <div className="voice-plugin-tabs" role="tablist" aria-label="语音插件详情">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDetailTab === 'basic'}
+              className={cx('voice-plugin-tab', activeDetailTab === 'basic' && 'is-active')}
+              onClick={() => setVoiceDetailTab('basic')}
+            >
+              基本信息
+            </button>
+            {hasConfigTab ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeDetailTab === 'config'}
+                className={cx('voice-plugin-tab', activeDetailTab === 'config' && 'is-active')}
+                onClick={() => setVoiceDetailTab('config')}
+              >
+                插件配置
+              </button>
             ) : null}
-            {voiceDevices.length > 0 ? (
-              <>
-                <label className="field voice-plugin-device-filter">
-                  <span>搜索设备</span>
-                  <input
-                    type="search"
-                    value={voiceDeviceFilter}
-                    onChange={(event) => setVoiceDeviceFilter(event.target.value)}
-                    placeholder="设备名称、entity_id 或别名"
-                    spellCheck={false}
-                  />
-                </label>
-                <div className="voice-plugin-device-list">
-                  {filteredVoiceDevices.length > 0 ? (
-                    filteredVoiceDevices.map((device) => (
-                      <div className="voice-plugin-device-row" key={device.entity_id}>
-                        <div className="voice-plugin-device-info">
-                          <strong>{device.name || device.entity_id}</strong>
-                          <span>
-                            <code>{device.entity_id}</code>
-                            {device.domain ? ` · ${device.domain}` : ''}
-                            {device.state ? ` · ${device.state}` : ''}
-                            {device.controllable ? ' · 可控' : ''}
-                          </span>
-                        </div>
-                        <label className="field voice-plugin-alias-field">
-                          <input
-                            type="text"
-                            value={voiceAliasDrafts[device.entity_id] || ''}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDetailTab === 'commands'}
+              className={cx('voice-plugin-tab', activeDetailTab === 'commands' && 'is-active')}
+              onClick={() => setVoiceDetailTab('commands')}
+            >
+              语音指令（{voiceDetailPlugin.commands?.length || 0}）
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDetailTab === 'help'}
+              className={cx('voice-plugin-tab', activeDetailTab === 'help' && 'is-active')}
+              onClick={() => setVoiceDetailTab('help')}
+            >
+              配置帮助
+            </button>
+          </div>
+
+          {activeDetailTab === 'basic' ? (
+            <div className="voice-plugin-tab-panel" role="tabpanel">
+              {voiceDetailPlugin.description ? (
+                <p className="voice-plugin-detail-desc">{voiceDetailPlugin.description}</p>
+              ) : null}
+              {voiceDetailPlugin.error ? (
+                <p className="field-error" role="alert">
+                  {voiceDetailPlugin.error}
+                </p>
+              ) : null}
+              <dl className="voice-plugin-meta-grid">
+                <div>
+                  <dt>插件 ID</dt>
+                  <dd>{voiceDetailPlugin.id}</dd>
+                </div>
+                <div>
+                  <dt>脚本文件</dt>
+                  <dd>{voiceDetailPlugin.file_name || '未命名'}</dd>
+                </div>
+                <div>
+                  <dt>最近更新</dt>
+                  <dd>{formatDateTime(voiceDetailPlugin.updated_at)}</dd>
+                </div>
+                <div>
+                  <dt>安装时间</dt>
+                  <dd>{formatDateTime(voiceDetailPlugin.installed_at)}</dd>
+                </div>
+              </dl>
+              <p className="field-hint voice-plugin-basic-hint">
+                需要修改插件脚本或删除插件，请返回语音插件列表后使用对应操作。
+              </p>
+            </div>
+          ) : null}
+
+          {activeDetailTab === 'config' && hasConfigTab ? (
+            <div className="voice-plugin-tab-panel" role="tabpanel">
+              {voiceDetailPlugin.variables && voiceDetailPlugin.variables.length > 0 ? (
+                <section className="voice-plugin-detail-section">
+                  <h4>插件配置</h4>
+                  <p className="field-hint">
+                    保存后，配置值会在执行语音指令时通过 ctx.config 传入脚本。
+                  </p>
+                  <div className="form-grid">
+                    {voiceDetailPlugin.variables.map((variable) => (
+                      <label className="field" key={variable.key}>
+                        <span>{variable.name || variable.key}</span>
+                        {variable.type === 'textarea' ? (
+                          <textarea
+                            rows={3}
+                            value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
                             onChange={(event) =>
-                              setVoiceAliasDrafts((prev) => ({
-                                ...prev,
-                                [device.entity_id]: event.target.value,
-                              }))
+                              handleVoicePluginVariableChange(
+                                voiceDetailPlugin,
+                                variable.key,
+                                event.target.value,
+                              )
                             }
-                            placeholder="别名（可选）"
-                            aria-label={`${device.name || device.entity_id} 的别名`}
+                            placeholder={variable.hint || variable.key}
                             spellCheck={false}
                             disabled={Boolean(voicePluginBusy)}
                           />
-                        </label>
+                        ) : (
+                          <input
+                            type={variable.type === 'password' ? 'password' : 'text'}
+                            autoComplete="off"
+                            value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
+                            onChange={(event) =>
+                              handleVoicePluginVariableChange(
+                                voiceDetailPlugin,
+                                variable.key,
+                                event.target.value,
+                              )
+                            }
+                            placeholder={variable.hint || variable.key}
+                            spellCheck={false}
+                            disabled={Boolean(voicePluginBusy)}
+                          />
+                        )}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="voice-plugin-detail-save">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => handleSaveVoicePluginVariables(voiceDetailPlugin)}
+                      disabled={Boolean(voicePluginBusy)}
+                    >
+                      {voicePluginBusy === `vars:${voiceDetailPlugin.id}` ? '保存中…' : '保存插件配置'}
+                    </button>
+                  </div>
+                </section>
+              ) : null}
+              {voiceDetailCanListDevices ? (
+                <section className="voice-plugin-detail-section">
+                  <div className="voice-plugin-device-head">
+                    <div>
+                      <h4>设备列表</h4>
+                      <p className="field-hint">
+                        从 Home Assistant 读取的设备与实体；直接在设备右侧填写别名并点击“保存别名”，即可用别名进行语音控制。
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => void loadVoicePluginDevices(voiceDetailPlugin)}
+                      disabled={voiceDevicesLoading || Boolean(voicePluginBusy)}
+                    >
+                      <IconRefresh
+                        size={15}
+                        className={voiceDevicesLoading ? 'spin' : undefined}
+                      />
+                      {voiceDevicesLoading ? '加载中…' : '刷新设备'}
+                    </button>
+                  </div>
+                  {voiceDevicesError ? (
+                    <p className="field-error" role="alert">
+                      {voiceDevicesError}
+                    </p>
+                  ) : null}
+                  {voiceDevices.length > 0 ? (
+                    <>
+                      <label className="field voice-plugin-device-filter">
+                        <span>搜索设备</span>
+                        <input
+                          type="search"
+                          value={voiceDeviceFilter}
+                          onChange={(event) => setVoiceDeviceFilter(event.target.value)}
+                          placeholder="设备名称、entity_id 或别名"
+                          spellCheck={false}
+                        />
+                      </label>
+                      <div className="voice-plugin-device-list">
+                        {filteredVoiceDevices.length > 0 ? (
+                          filteredVoiceDevices.map((device) => (
+                            <div className="voice-plugin-device-row" key={device.entity_id}>
+                              <div className="voice-plugin-device-info">
+                                <strong>{device.name || device.entity_id}</strong>
+                                <span>
+                                  <code>{device.entity_id}</code>
+                                  {device.domain ? ` · ${device.domain}` : ''}
+                                  {device.state ? ` · ${device.state}` : ''}
+                                  {device.controllable ? ' · 可控' : ''}
+                                </span>
+                              </div>
+                              <label className="field voice-plugin-alias-field">
+                                <input
+                                  type="text"
+                                  value={voiceAliasDrafts[device.entity_id] || ''}
+                                  onChange={(event) =>
+                                    setVoiceAliasDrafts((prev) => ({
+                                      ...prev,
+                                      [device.entity_id]: event.target.value,
+                                    }))
+                                  }
+                                  placeholder="别名（可选）"
+                                  aria-label={`${device.name || device.entity_id} 的别名`}
+                                  spellCheck={false}
+                                  disabled={Boolean(voicePluginBusy)}
+                                />
+                              </label>
+                            </div>
+                          ))
+                        ) : (
+                          <p className="field-hint">没有匹配的设备。</p>
+                        )}
                       </div>
-                    ))
-                  ) : (
-                    <p className="field-hint">没有匹配的设备。</p>
-                  )}
+                      <div className="voice-plugin-detail-save">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => handleSaveVoicePluginAliases(voiceDetailPlugin)}
+                          disabled={Boolean(voicePluginBusy)}
+                        >
+                          {voicePluginBusy === `aliases:${voiceDetailPlugin.id}`
+                            ? '保存中…'
+                            : '保存别名'}
+                        </button>
+                      </div>
+                    </>
+                  ) : !voiceDevicesLoading && !voiceDevicesError ? (
+                    <p className="field-hint">
+                      暂无设备。请先填写并保存 Home Assistant 地址与长期访问令牌，然后点击“刷新设备”。
+                    </p>
+                  ) : null}
+                </section>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeDetailTab === 'commands' ? (
+            <div className="voice-plugin-tab-panel" role="tabpanel">
+              <section className="voice-plugin-detail-section">
+                <h4>语音指令（{voiceDetailPlugin.commands?.length || 0}）</h4>
+                {voiceDetailPlugin.commands && voiceDetailPlugin.commands.length > 0 ? (
+                  <ul className="voice-plugin-commands">
+                    {voiceDetailPlugin.commands.map((command, index) => (
+                      <li
+                        className="voice-plugin-command"
+                        key={`${voiceDetailPlugin.id}-${command.id}-${index}`}
+                      >
+                        <code>{command.id}</code>
+                        {command.description ? <span>{command.description}</span> : null}
+                        {command.match ? <em>{command.match}</em> : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="field-hint">该插件未声明语音指令。</p>
+                )}
+              </section>
+            </div>
+          ) : null}
+
+          {activeDetailTab === 'help' ? (
+            <div className="voice-plugin-tab-panel" role="tabpanel">
+              <section className="voice-plugin-detail-section">
+                <h4>配置帮助</h4>
+                <div className="voice-plugin-help-body">
+                  handler 内可用字段与方法：<code>ctx.rawQuery</code>、<code>ctx.query</code>、
+                  <code>ctx.arg</code>、<code>ctx.device</code>（did / device_id / name / hardware）、
+                  <code>ctx.plugin</code>（id / name）、<code>ctx.config</code>（用户在插件配置中保存的值，
+                  别名 <code>ctx.variables</code>）、<code>ctx.exec(program, args?, options?)</code>、
+                  <code>ctx.execShell(command, options?)</code>、
+                  <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
+                  <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
+                  脚本顶层可通过 <code>userVariables</code> 声明配置项（<code>key</code>、
+                  <code>name</code>、<code>hint</code>、<code>type</code> 支持 text / password / textarea），
+                  通过 <code>timeout_ms</code> 配置执行超时时间（默认 30 秒，最大 5 分钟）。
+                  内置语音口令与 AI 推荐主题唤醒命令优先级更高；已启用的语音插件按安装顺序匹配，
+                  首个命中即执行。脚本在服务端以当前用户权限运行，请只安装可信脚本。
                 </div>
-                <div className="voice-plugin-detail-save">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => handleSaveVoicePluginAliases(voiceDetailPlugin)}
-                    disabled={Boolean(voicePluginBusy)}
-                  >
-                    {voicePluginBusy === `aliases:${voiceDetailPlugin.id}`
-                      ? '保存中…'
-                      : '保存别名'}
-                  </button>
-                </div>
-              </>
-            ) : !voiceDevicesLoading && !voiceDevicesError ? (
-              <p className="field-hint">
-                暂无设备。请先填写并保存上方 Home Assistant 地址与长期访问令牌，然后点击“刷新设备”。
-              </p>
-            ) : null}
-          </section>
-        ) : null}
-        <section className="voice-plugin-detail-section">
-          <h4>语音指令（{voiceDetailPlugin.commands?.length || 0}）</h4>
-          {voiceDetailPlugin.commands && voiceDetailPlugin.commands.length > 0 ? (
-            <ul className="voice-plugin-commands">
-              {voiceDetailPlugin.commands.map((command, index) => (
-                <li
-                  className="voice-plugin-command"
-                  key={`${voiceDetailPlugin.id}-${command.id}-${index}`}
-                >
-                  <code>{command.id}</code>
-                  {command.description ? <span>{command.description}</span> : null}
-                  {command.match ? <em>{command.match}</em> : null}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="field-hint">该插件未声明语音指令。</p>
-          )}
-        </section>
-        <section className="voice-plugin-detail-section">
-          <h4>帮助</h4>
-          <div className="voice-plugin-help-body">
-            handler 内可用字段与方法：<code>ctx.rawQuery</code>、<code>ctx.query</code>、
-            <code>ctx.arg</code>、<code>ctx.device</code>（did / device_id / name / hardware）、
-            <code>ctx.plugin</code>（id / name）、<code>ctx.config</code>（用户在插件配置中保存的值，
-            别名 <code>ctx.variables</code>）、<code>ctx.exec(program, args?, options?)</code>、
-            <code>ctx.execShell(command, options?)</code>、
-            <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
-            <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
-            脚本顶层可通过 <code>userVariables</code> 声明配置项（<code>key</code>、
-            <code>name</code>、<code>hint</code>、<code>type</code> 支持 text / password / textarea），
-            通过 <code>timeout_ms</code> 配置执行超时时间（默认 30 秒，最大 5 分钟）。
-            内置语音口令与 AI 推荐主题唤醒命令优先级更高；已启用的语音插件按安装顺序匹配，
-            首个命中即执行。脚本在服务端以当前用户权限运行，请只安装可信脚本。
-          </div>
-        </section>
-        <div className="voice-plugin-detail-footer">
-          <button
-            type="button"
-            className="btn btn-ghost voice-plugin-remove"
-            onClick={() => handleRemoveVoicePlugin(voiceDetailPlugin)}
-            disabled={Boolean(voicePluginBusy)}
-          >
-            {voicePluginBusy === `remove:${voiceDetailPlugin.id}` ? '删除中…' : '删除插件'}
-          </button>
-          <div className="voice-plugin-detail-actions">
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={closeVoicePluginDetail}
-              disabled={Boolean(voicePluginBusy)}
-            >
-              关闭
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => openEditVoicePlugin(voiceDetailPlugin)}
-              disabled={Boolean(voicePluginBusy)}
-            >
-              编辑脚本
-            </button>
-          </div>
-        </div>
+              </section>
+            </div>
+          ) : null}
         </article>
       </div>
     )
@@ -3046,6 +3093,22 @@ export function SettingsView({
                         disabled={Boolean(voicePluginBusy)}
                       >
                         {hasConfig ? '详情 / 配置' : '详情'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => openEditVoicePlugin(plugin)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost voice-plugin-remove"
+                        onClick={() => handleRemoveVoicePlugin(plugin)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        {voicePluginBusy === `remove:${plugin.id}` ? '删除中…' : '删除'}
                       </button>
                     </div>
                   </div>
