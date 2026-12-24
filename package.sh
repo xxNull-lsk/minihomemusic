@@ -186,25 +186,58 @@ generate_release_notes() {
   local opencode_bin=""
   local last_tag=""
   local fallback=""
+  local commits=""
+  local changes=""
+  local diffstat=""
   if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     last_tag="$(git -C "$ROOT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+    if [ -n "$last_tag" ]; then
+      commits="$(git -C "$ROOT_DIR" log --pretty=format:'- %h %s' "${last_tag}..HEAD" 2>/dev/null | head -n 80 || true)"
+    fi
+    if [ -z "$commits" ]; then
+      commits="$(git -C "$ROOT_DIR" log --pretty=format:'- %h %s' -20 2>/dev/null || true)"
+    fi
+    changes="$(git -C "$ROOT_DIR" status --short 2>/dev/null | head -n 80 || true)"
+    diffstat="$(git -C "$ROOT_DIR" diff --stat 2>/dev/null | head -n 40 || true)"
   fi
   if [ "${PACKAGE_OPENCODE:-1}" != "0" ] && opencode_bin="$(command -v "${OPENCODE:-opencode}" 2>/dev/null)"; then
+    local opencode_dir="$WORK_DIR/opencode"
+    mkdir -p "$opencode_dir/.opencode"
+    cat > "$opencode_dir/.opencode/opencode.json" <<'JSON'
+{
+  "mcp": {
+    "rea": {
+      "type": "local",
+      "command": ["true"],
+      "disabled": true
+    }
+  }
+}
+JSON
     prompt="$(cat <<EOF
-请为 MiniHomeMusic v${version} 生成面向用户的发布更新内容。
-请检查当前仓库${last_tag:+自上次发布 ${last_tag} 以来}的代码提交和未提交改动，归纳本次版本的新增功能、改进和修复。
+请根据下面的仓库改动信息，为 MiniHomeMusic v${version} 生成面向用户的发布更新内容。
 要求：
 - 使用简体中文 Markdown，用简洁的条目列出主要变化。
 - 只输出更新内容正文，不要版本标题、日期、代码块围栏或额外解释。
-- 不要修改仓库中的任何文件。
+- 只根据给定信息归纳，不要调用工具，不要修改任何文件。
+
+【${last_tag:+自上次发布 ${last_tag} 以来的}提交】
+${commits:-（无）}
+
+【未提交改动】
+${changes:-（无）}
+
+【未提交改动的文件统计】
+${diffstat:-（无）}
 EOF
 )"
     local -a opencode_cmd=("$opencode_bin" run --auto --title "release-v${version}" "$prompt")
     echo "==> 调用 opencode 生成 v${version} 的更新内容"
+    printf '    工作目录：%s\n' "$opencode_dir"
     printf '    执行命令：'
     printf '%q ' "${opencode_cmd[@]}"
     printf '\n'
-    if notes="$(cd "$ROOT_DIR" && "${opencode_cmd[@]}" 2>"$WORK_DIR/opencode.log")"; then
+    if notes="$(cd "$opencode_dir" && "${opencode_cmd[@]}" 2>"$WORK_DIR/opencode.log")"; then
       notes="$(printf '%s\n' "$notes" | clean_release_notes)"
     else
       if [ -s "$WORK_DIR/opencode.log" ]; then
