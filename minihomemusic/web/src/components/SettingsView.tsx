@@ -325,6 +325,9 @@ export function SettingsView({
   const [storeLoaded, setStoreLoaded] = useState(false)
   const [variableDrafts, setVariableDrafts] = useState<Record<string, Record<string, string>>>({})
   const [voicePlugins, setVoicePlugins] = useState<VoicePluginInfo[]>([])
+  const [voiceVariableDrafts, setVoiceVariableDrafts] = useState<
+    Record<string, Record<string, string>>
+  >({})
   const [voicePluginsLoading, setVoicePluginsLoading] = useState(false)
   const [voicePluginError, setVoicePluginError] = useState('')
   const [voicePluginBusy, setVoicePluginBusy] = useState('')
@@ -1102,6 +1105,39 @@ export function SettingsView({
     } finally {
       setVoicePluginBusy('')
     }
+  }
+
+  const voicePluginVariableValue = (plugin: VoicePluginInfo, key: string) => {
+    const draft = voiceVariableDrafts[plugin.id]
+    if (draft && key in draft) return draft[key]
+    return plugin.variable_values?.[key] || ''
+  }
+
+  const handleVoicePluginVariableChange = (
+    plugin: VoicePluginInfo,
+    key: string,
+    value: string,
+  ) => {
+    setVoiceVariableDrafts((prev) => ({
+      ...prev,
+      [plugin.id]: { ...(prev[plugin.id] || {}), [key]: value },
+    }))
+  }
+
+  const handleSaveVoicePluginVariables = (plugin: VoicePluginInfo) => {
+    const values: Record<string, string> = {}
+    for (const variable of plugin.variables || []) {
+      values[variable.key] = voicePluginVariableValue(plugin, variable.key)
+    }
+    void runVoicePluginAction(`vars:${plugin.id}`, async () => {
+      await api.saveVoicePluginVariables(plugin.id, values)
+      setVoiceVariableDrafts((prev) => {
+        const next = { ...prev }
+        delete next[plugin.id]
+        return next
+      })
+      onToast('success', `语音插件「${plugin.name}」配置已保存`)
+    })
   }
 
   const handleToggleVoicePlugin = (plugin: VoicePluginInfo, enabled: boolean) => {
@@ -2475,7 +2511,7 @@ export function SettingsView({
           <div>
             <h2>语音插件</h2>
             <p>
-              通过 JS 脚本扩展语音指令：可执行 JS 逻辑、调用外部程序（ctx.exec / ctx.execShell）或请求网络接口（ctx.http）。启用后，小爱语音识别到匹配口令时会按顺序执行对应脚本；内置指令和 AI 推荐主题的语音命令优先级更高。脚本在服务端以当前用户权限运行，请只安装可信脚本。
+              通过 JS 脚本扩展语音指令：可执行 JS 逻辑、调用外部程序（ctx.exec / ctx.execShell）或请求网络接口（ctx.http）。脚本可通过 userVariables 声明配置项，保存后在处理函数中通过 ctx.config 读取。启用后，小爱语音识别到匹配口令时会按顺序执行对应脚本；内置指令和 AI 推荐主题的语音命令优先级更高。脚本在服务端以当前用户权限运行，请只安装可信脚本。
             </p>
           </div>
           <span className={cx('state-pill', enabledVoicePluginCount > 0 && 'is-ok')}>
@@ -2589,6 +2625,57 @@ export function SettingsView({
                         </li>
                       ))}
                     </ul>
+                  ) : null}
+                  {plugin.variables && plugin.variables.length > 0 ? (
+                    <div className="plugin-variables voice-plugin-variables">
+                      <div className="form-grid">
+                        {plugin.variables.map((variable) => (
+                          <label className="field" key={variable.key}>
+                            <span>{variable.name || variable.key}</span>
+                            {variable.type === 'textarea' ? (
+                              <textarea
+                                rows={2}
+                                value={voicePluginVariableValue(plugin, variable.key)}
+                                onChange={(event) =>
+                                  handleVoicePluginVariableChange(
+                                    plugin,
+                                    variable.key,
+                                    event.target.value,
+                                  )
+                                }
+                                placeholder={variable.hint || variable.key}
+                                spellCheck={false}
+                                disabled={Boolean(voicePluginBusy)}
+                              />
+                            ) : (
+                              <input
+                                type={variable.type === 'password' ? 'password' : 'text'}
+                                autoComplete="off"
+                                value={voicePluginVariableValue(plugin, variable.key)}
+                                onChange={(event) =>
+                                  handleVoicePluginVariableChange(
+                                    plugin,
+                                    variable.key,
+                                    event.target.value,
+                                  )
+                                }
+                                placeholder={variable.hint || variable.key}
+                                spellCheck={false}
+                                disabled={Boolean(voicePluginBusy)}
+                              />
+                            )}
+                          </label>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => handleSaveVoicePluginVariables(plugin)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        {voicePluginBusy === `vars:${plugin.id}` ? '保存中…' : '保存插件配置'}
+                      </button>
+                    </div>
                   ) : null}
                 </div>
               )

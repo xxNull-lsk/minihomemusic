@@ -485,12 +485,41 @@ module.exports = {
 
 - `ctx.rawQuery`：识别到的原始文本；`ctx.query`：规范化后的口令文本；`ctx.arg`：前缀匹配后的剩余文本（无则为空字符串）。
 - `ctx.device`：`{did, device_id, name, hardware}`；`ctx.plugin`：`{id, name}`。
+- `ctx.config`（别名 `ctx.variables`）：插件配置对象。脚本可在顶层声明 `userVariables`，保存插件后会在设置页卡片中显示对应输入框，填写并保存后的值以字符串形式注入 `ctx.config`（未声明的键不会出现在界面中；`type` 支持 `text`、`password`、`textarea`）：
+  ```js
+  module.exports = {
+    name: "配置示例",
+    userVariables: [
+      { key: "apiUrl", name: "接口地址", hint: "https://example.com", type: "text" },
+      { key: "apiToken", name: "访问令牌", type: "password" }
+    ],
+    commands: [{ match: "查询配置", handler(ctx) { return ctx.config.apiUrl || "未配置"; } }]
+  };
+  ```
 - `ctx.exec(program, args?, options?)`：不经过 Shell 直接运行外部程序。`args` 为字符串数组（默认 `[]`）；`options` 支持 `{timeout_ms?, cwd?, env?}`（`timeout_ms` 默认 15000，最大 300000；`env` 对象会合并进继承的环境变量）。返回 `{exit_code, stdout, stderr}`；非零退出码会正常返回（通过 `exit_code` 判断），启动失败或超时会抛出异常；`stdout` / `stderr` 各自上限 1MB。
 - `ctx.execShell(command, options?)`：使用 `sh -c`（Unix）或 `cmd /C`（Windows）执行命令，返回值和 `options` 约定与 `ctx.exec` 相同。
 - `ctx.http.request(options)`：`options` 支持 `{url, method?, headers?, body?, json?, timeout_ms?}`。默认 `GET`；`json` 会序列化为 JSON 并设置 `Content-Type: application/json`；`timeout_ms` 默认 15000，最大 300000；响应体大小有限制。返回 `{status, ok, headers, body}`；网络错误或超时会抛出异常，HTTP 4xx / 5xx 不会抛出（请检查 `res.ok` / `res.status`）。
 - `ctx.http.get(url, options?)`：GET 快捷方法；`ctx.http.post(url, body?, options?)`：POST 快捷方法，`body` 为对象时自动序列化为 JSON；其他方法可使用 `ctx.http.request`。
 - `ctx.log(...args)`：写入应用诊断日志的插件命名空间；`console.log` / `info` / `warn` / `error` 也会映射到应用日志。
 - 不支持 Node.js 的 `require` / 模块加载，脚本需自包含：进程与网络访问请使用上述 `ctx` 辅助方法。支持标准 JavaScript 内建对象、Promise 与异步处理函数。每个插件执行受顶层 `timeout_ms` 限制（默认 30 秒，最大 5 分钟），各辅助调用另有自己的超时限制。
+
+**Home Assistant 示例插件**
+
+仓库内置了 Home Assistant 语音控制插件 `examples/voice-plugins/home-assistant.js`，可在“系统设置 → 语音插件”中直接上传该文件（或复制内容新建脚本并启用）：
+
+1. 在 Home Assistant 的“个人资料 → 安全 → 长期访问令牌”中创建令牌。
+2. 在“系统设置 → 语音插件”中上传或粘贴脚本并启用。插件通过 `userVariables` 声明了配置项，保存后卡片上会出现“Home Assistant 地址”“长期访问令牌”“设备别名（JSON，可选）”输入框；填写后点击“保存插件配置”即可（无需再编辑脚本；配置值保存在服务端 `voice_plugins.json`）。
+3. 在同一页面的“测试语音指令”里输入下方口令测试，无需小爱音箱。
+
+支持的口令示例：
+
+- 开关设备：`打开客厅灯`、`关闭客厅灯`、`开客厅灯`、`关客厅灯`、`打开咖啡机`、`打开门锁`、`关闭客厅窗帘`（按实体类型自动调用灯光 / 开关 / 空调 / 窗帘 / 门锁 / 场景 / 脚本等服务）
+- 调节灯光亮度：`把客厅灯亮度调到 60%`、`客厅灯亮度百分之四十五`
+- 调节空调温度：`把主卧空调调到 26 度`、`主卧空调温度设为 25.5`
+- 查询状态：`查询客厅灯状态`、`客厅灯怎么样了`、`客厅温度多少`
+- 设备列表与缓存：`家里有哪些设备`、`刷新智能家居设备`
+
+插件通过 Home Assistant REST API（`/api/states` 与 `/api/services/<domain>/<service>`）工作，会按 `friendly_name` 和 `entity_id` 匹配设备；匹配到多个同名设备时会提示说得更具体。设备列表默认缓存 30 秒，找不到设备时会自动强制刷新一次。长期访问令牌会随脚本保存在 `voice_plugins/` 下的 `0600` 文件中，插件不会把令牌写入日志，请勿分享包含真实令牌的脚本。
 
 **接口与安全提示**
 
@@ -615,6 +644,7 @@ module.exports = {
 | `POST` | `/api/voice/plugins/save` | 新增或更新语音插件，请求体 `{id?, file_name?, script, enabled?}`，返回 `{plugin}`；脚本无效时返回 400 与编译错误 |
 | `POST` | `/api/voice/plugins/upload` | 上传本地 `.js` / `.cjs` 文件（multipart 字段 `file`），返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/toggle` | 启用 / 禁用语音插件，请求体 `{id, enabled}`，返回 `{plugin}` |
+| `POST` | `/api/voice/plugins/variables` | 保存语音插件配置项，请求体 `{id, variables}`，返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/remove` | 删除语音插件，请求体 `{id}`，返回 `{ok: true}` |
 | `POST` | `/api/voice/plugins/test` | 测试语音口令匹配与执行，请求体 `{query, id?}`，返回 `{matched, plugin_id?, plugin_name?, command_id?, result?, error?, hint?}`；传入 `id` 时即使插件已禁用也会测试该插件，不传时测试已启用插件；执行错误通过 `error` 返回且 HTTP 状态为 200 |
 | `POST` | `/api/ai/test` | 检测当前 / 已保存的 AI 大模型配置 |

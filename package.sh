@@ -498,6 +498,9 @@ for ((i = 0; i < ${#T_LABEL[@]}; i++)); do
   chmod 0755 "$PKG_DIR/$BIN_NAME"
   cp "$APP_DIR/config.example.json" "$PKG_DIR/config.example.json"
   cp "$APP_DIR/README.md" "$PKG_DIR/README.md"
+  if [ -d "$APP_DIR/examples" ]; then
+    cp -R "$APP_DIR/examples" "$PKG_DIR/examples"
+  fi
   cp "$ROOT_DIR/LICENSE" "$PKG_DIR/LICENSE"
   if [ -f "$ROOT_DIR/install.md" ]; then
     cp "$ROOT_DIR/install.md" "$PKG_DIR/install.md"

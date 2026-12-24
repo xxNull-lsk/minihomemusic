@@ -51,20 +51,31 @@ type CommandInfo struct {
 	Match       string `json:"match,omitempty"`
 }
 
+// UserVariable describes one plugin-defined configuration variable exposed
+// through ctx.config when a command executes.
+type UserVariable struct {
+	Key  string `json:"key"`
+	Name string `json:"name,omitempty"`
+	Hint string `json:"hint,omitempty"`
+	Type string `json:"type,omitempty"`
+}
+
 // PluginInfo is the public metadata of an installed voice plugin.
 type PluginInfo struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Version     string        `json:"version,omitempty"`
-	Author      string        `json:"author,omitempty"`
-	Description string        `json:"description,omitempty"`
-	FileName    string        `json:"file_name,omitempty"`
-	Enabled     bool          `json:"enabled"`
-	Commands    []CommandInfo `json:"commands"`
-	Script      string        `json:"script,omitempty"`
-	Error       string        `json:"error,omitempty"`
-	InstalledAt time.Time     `json:"installed_at"`
-	UpdatedAt   time.Time     `json:"updated_at"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Version        string            `json:"version,omitempty"`
+	Author         string            `json:"author,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	FileName       string            `json:"file_name,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	Commands       []CommandInfo     `json:"commands"`
+	Variables      []UserVariable    `json:"variables,omitempty"`
+	VariableValues map[string]string `json:"variable_values,omitempty"`
+	Script         string            `json:"script,omitempty"`
+	Error          string            `json:"error,omitempty"`
+	InstalledAt    time.Time         `json:"installed_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 // ExecResult is the outcome of matching/executing a voice query.
@@ -87,11 +98,12 @@ type RunOptions struct {
 }
 
 type pluginRecord struct {
-	ID          string    `json:"id"`
-	FileName    string    `json:"file_name,omitempty"`
-	Enabled     bool      `json:"enabled"`
-	InstalledAt time.Time `json:"installed_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID             string            `json:"id"`
+	FileName       string            `json:"file_name,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	VariableValues map[string]string `json:"variable_values,omitempty"`
+	InstalledAt    time.Time         `json:"installed_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 type indexFile struct {
@@ -207,6 +219,9 @@ func (m *Manager) load() error {
 		if rec.FileName != "" {
 			rec.FileName = sanitizeFileName(rec.FileName, rec.ID+".js")
 		}
+		if rec.VariableValues == nil {
+			rec.VariableValues = map[string]string{}
+		}
 		m.records = append(m.records, rec)
 		rt := m.loadRuntime(rec)
 		if rt.compileErr != nil {
@@ -302,7 +317,13 @@ func (m *Manager) infoLocked(rec *pluginRecord, rt *pluginRuntime) PluginInfo {
 			info.Author = rt.meta.Author
 			info.Description = rt.meta.Description
 			info.Commands = append(info.Commands, rt.meta.Commands...)
+			if len(rt.meta.Variables) > 0 {
+				info.Variables = append([]UserVariable(nil), rt.meta.Variables...)
+			}
 		}
+	}
+	if len(rec.VariableValues) > 0 {
+		info.VariableValues = cloneStringMap(rec.VariableValues)
 	}
 	return info
 }
@@ -403,15 +424,17 @@ func (m *Manager) Save(id, fileName, script string, enabled *bool) (PluginInfo, 
 
 	now := m.now()
 	record := &pluginRecord{
-		ID:          id,
-		FileName:    nextFileName,
-		Enabled:     true,
-		InstalledAt: now,
-		UpdatedAt:   now,
+		ID:             id,
+		FileName:       nextFileName,
+		Enabled:        true,
+		VariableValues: map[string]string{},
+		InstalledAt:    now,
+		UpdatedAt:      now,
 	}
 	if previous != nil {
 		record.Enabled = previous.Enabled
 		record.InstalledAt = previous.InstalledAt
+		record.VariableValues = cloneStringMap(previous.VariableValues)
 	}
 	if enabled != nil {
 		record.Enabled = *enabled
@@ -465,6 +488,57 @@ func (m *Manager) Toggle(id string, enabled bool) (PluginInfo, error) {
 		return m.infoLocked(rec, m.runtimes[rec.ID]), nil
 	}
 	return PluginInfo{}, ErrPluginNotFound
+}
+
+// SetVariables stores user configuration values for a voice plugin. Values are
+// exposed to command handlers through ctx.config.
+func (m *Manager) SetVariables(id string, values map[string]string) (PluginInfo, error) {
+	id = strings.TrimSpace(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.records {
+		if rec.ID != id {
+			continue
+		}
+		clean := make(map[string]string, len(values))
+		for key, value := range values {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			clean[key] = value
+		}
+		oldValues := rec.VariableValues
+		oldUpdated := rec.UpdatedAt
+		rec.VariableValues = clean
+		rec.UpdatedAt = m.now()
+		if err := m.saveIndexLocked(); err != nil {
+			rec.VariableValues = oldValues
+			rec.UpdatedAt = oldUpdated
+			return PluginInfo{}, err
+		}
+		return m.infoLocked(rec, m.runtimes[rec.ID]), nil
+	}
+	return PluginInfo{}, ErrPluginNotFound
+}
+
+func (m *Manager) variablesFor(id string) map[string]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, rec := range m.records {
+		if rec.ID == id {
+			return cloneStringMap(rec.VariableValues)
+		}
+	}
+	return map[string]string{}
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }
 
 // Remove deletes a voice plugin and its script file.

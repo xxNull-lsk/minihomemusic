@@ -121,6 +121,32 @@ func (s *Server) handleVoicePluginToggle(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
 
+func (s *Server) handleVoicePluginVariables(w http.ResponseWriter, r *http.Request) {
+	if s.voicePlugins == nil {
+		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
+		return
+	}
+	var body struct {
+		ID        string            `json:"id"`
+		Variables map[string]string `json:"variables"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	info, err := s.voicePlugins.SetVariables(strings.TrimSpace(body.ID), body.Variables)
+	if err != nil {
+		if errors.Is(err, voiceplugins.ErrPluginNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.logger.Info("语音插件配置已更新", "id", info.ID, "name", info.Name, "variables", len(body.Variables))
+	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
+}
+
 func (s *Server) handleVoicePluginRemove(w http.ResponseWriter, r *http.Request) {
 	if s.voicePlugins == nil {
 		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")

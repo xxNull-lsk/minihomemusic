@@ -32,6 +32,7 @@ type pluginMeta struct {
 	Author      string
 	Description string
 	Timeout     time.Duration
+	Variables   []UserVariable
 	Commands    []CommandInfo
 }
 
@@ -182,6 +183,7 @@ var exports = module.exports;
 	if timeoutMS, ok := jsIntProp(defObj, "timeout_ms"); ok && timeoutMS > 0 {
 		meta.Timeout = clampDuration(time.Duration(timeoutMS)*time.Millisecond, 100*time.Millisecond, maxTimeout)
 	}
+	meta.Variables = parseUserVariables(defObj)
 
 	commands, err := compileCommands(defObj, vm, logger)
 	if err != nil {
@@ -213,6 +215,53 @@ var exports = module.exports;
 	}
 
 	return &compiledScript{vm: vm, def: defObj, meta: meta, commands: commands}, nil
+}
+
+func parseUserVariables(defObj *goja.Object) []UserVariable {
+	raw := defObj.Get("userVariables")
+	if isNullish(raw) {
+		raw = defObj.Get("variables")
+	}
+	if isNullish(raw) {
+		return nil
+	}
+	obj, ok := raw.(*goja.Object)
+	if !ok || obj.ClassName() != "Array" {
+		return nil
+	}
+	length := int(obj.Get("length").ToInteger())
+	out := make([]UserVariable, 0, length)
+	seen := make(map[string]struct{}, length)
+	for i := 0; i < length && len(out) < 64; i++ {
+		item, ok := obj.Get(strconv.Itoa(i)).(*goja.Object)
+		if !ok {
+			continue
+		}
+		key := jsStringProp(item, "key")
+		if key == "" || len(key) > 128 {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		typ := strings.ToLower(jsStringProp(item, "type"))
+		switch typ {
+		case "password", "textarea", "text":
+		default:
+			typ = "text"
+		}
+		out = append(out, UserVariable{
+			Key:  key,
+			Name: firstNonEmpty(jsStringProp(item, "name"), key),
+			Hint: jsStringProp(item, "hint"),
+			Type: typ,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func compileCommands(defObj *goja.Object, vm *goja.Runtime, logger *slog.Logger) ([]compiledCommand, error) {
@@ -511,6 +560,15 @@ func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx con
 		"id":   rt.pluginID,
 		"name": rt.meta.Name,
 	}))
+	configValues := m.variablesFor(rt.pluginID)
+	for _, variable := range rt.meta.Variables {
+		if _, ok := configValues[variable.Key]; !ok {
+			configValues[variable.Key] = ""
+		}
+	}
+	configObj := jsValue(vm, configValues)
+	set("config", configObj)
+	set("variables", configObj)
 	set("exec", vm.ToValue(m.execFunc(rt, ctx, false)))
 	set("execShell", vm.ToValue(m.execFunc(rt, ctx, true)))
 

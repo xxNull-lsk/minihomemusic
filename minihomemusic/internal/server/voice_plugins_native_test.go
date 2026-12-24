@@ -215,6 +215,77 @@ func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 	}
 }
 
+func TestNativeVoicePluginVariablesAPI(t *testing.T) {
+	env := newTestEnv(t)
+	script := `module.exports = {
+  name: "配置测试插件",
+  userVariables: [
+    { key: "greeting", name: "问候语", hint: "测试提示", type: "text" },
+    { key: "token", name: "令牌", type: "password" }
+  ],
+  commands: [
+    { id: "read", match: "读取配置", handler(ctx) { return ctx.config.greeting + ":" + ctx.config.token + ":" + ctx.variables.token; } }
+  ]
+};`
+	saveResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
+		"file_name": "config.js",
+		"script":    script,
+	})
+	env.expectStatus(saveResp, http.StatusOK)
+	saved := decodeBody[nativeVoicePluginSaveResponse](t, saveResp).Plugin
+	if len(saved.Variables) != 2 || saved.Variables[0].Key != "greeting" || saved.Variables[0].Name != "问候语" ||
+		saved.Variables[0].Hint != "测试提示" || saved.Variables[1].Key != "token" || saved.Variables[1].Type != "password" {
+		t.Fatalf("voice plugin variables = %+v", saved.Variables)
+	}
+	if len(saved.VariableValues) != 0 {
+		t.Fatalf("initial variable values = %+v", saved.VariableValues)
+	}
+
+	varsResp := env.request(http.MethodPost, "/api/voice/plugins/variables", map[string]any{
+		"id": saved.ID,
+		"variables": map[string]string{
+			"greeting": "你好",
+			"token":    "secret-token",
+		},
+	})
+	env.expectStatus(varsResp, http.StatusOK)
+	updated := decodeBody[nativeVoicePluginSaveResponse](t, varsResp).Plugin
+	if updated.VariableValues["greeting"] != "你好" || updated.VariableValues["token"] != "secret-token" {
+		t.Fatalf("updated variable values = %+v", updated.VariableValues)
+	}
+
+	// Saving the script again keeps previously configured values.
+	updateScriptResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
+		"id":     saved.ID,
+		"script": script,
+	})
+	env.expectStatus(updateScriptResp, http.StatusOK)
+	if got := decodeBody[nativeVoicePluginSaveResponse](t, updateScriptResp).Plugin; got.VariableValues["token"] != "secret-token" {
+		t.Fatalf("variable values after script save = %+v", got.VariableValues)
+	}
+
+	testResp := env.request(http.MethodPost, "/api/voice/plugins/test", map[string]any{"query": "读取配置"})
+	env.expectStatus(testResp, http.StatusOK)
+	if got := decodeBody[voiceplugins.ExecResult](t, testResp); !got.Matched || got.Error != "" || got.Result != "你好:secret-token:secret-token" {
+		t.Fatalf("configured plugin test result = %+v", got)
+	}
+
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/variables", map[string]any{
+		"id": "missing", "variables": map[string]string{"a": "b"},
+	}), http.StatusNotFound)
+	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/variables", map[string]any{
+		"id": saved.ID, "variables": "bad",
+	}), http.StatusBadRequest)
+
+	// Configured values are persisted to the index file and returned by the list API.
+	listResp := env.request(http.MethodGet, "/api/voice/plugins", nil)
+	env.expectStatus(listResp, http.StatusOK)
+	listed := decodeBody[nativeVoicePluginsResponse](t, listResp)
+	if len(listed.Plugins) != 1 || listed.Plugins[0].VariableValues["greeting"] != "你好" {
+		t.Fatalf("listed plugins = %+v", listed.Plugins)
+	}
+}
+
 func TestNativeVoicePluginExecutionErrors(t *testing.T) {
 	env := newTestEnv(t)
 	saveResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{

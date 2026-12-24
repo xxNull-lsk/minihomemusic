@@ -266,6 +266,11 @@ export const api = {
   },
   toggleVoicePlugin: (id: string, enabled: boolean) =>
     request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/toggle', jsonBody({ id, enabled })),
+  saveVoicePluginVariables: (id: string, variables: Record<string, string>) =>
+    request<{ plugin: VoicePluginInfo }>(
+      '/api/voice/plugins/variables',
+      jsonBody({ id, variables }),
+    ),
   removeVoicePlugin: (id: string) =>
     request<{ ok: boolean }>('/api/voice/plugins/remove', jsonBody({ id })),
   testVoicePlugin: (query: string, id?: string) =>

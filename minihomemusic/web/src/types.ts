@@ -299,6 +299,13 @@ export interface VoicePluginCommandInfo {
   match?: string
 }
 
+export interface VoicePluginVariable {
+  key: string
+  name?: string
+  hint?: string
+  type?: string
+}
+
 export interface VoicePluginInfo {
   id: string
   name: string
@@ -308,6 +315,8 @@ export interface VoicePluginInfo {
   file_name?: string
   enabled: boolean
   commands: VoicePluginCommandInfo[]
+  variables?: VoicePluginVariable[]
+  variable_values?: Record<string, string>
   script?: string
   error?: string
   installed_at: string

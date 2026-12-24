@@ -4444,6 +4444,11 @@ input[type='range']:disabled {
   width: 100%;
 }
 
+.plugin-variables textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
 @media (max-width: 720px) {
   .source-select {
     height: 48px;
