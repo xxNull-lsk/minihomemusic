@@ -528,7 +528,7 @@ func (s *Server) voiceBaseURL(cfg config.Config) string {
 }
 
 func (s *Server) findVoiceDevice(cfg config.Config, requestedDID string) (model.Device, bool) {
-	devices := s.xiaomi.Devices()
+	devices := s.getDeviceService().Devices()
 	want := strings.TrimSpace(requestedDID)
 	if want == "" {
 		want = strings.TrimSpace(cfg.DeviceDID)
@@ -608,7 +608,7 @@ func (s *Server) playOnSpeaker(ctx context.Context, device model.Device, queue [
 	}
 	// Stop any native XiaoAi response/playback before replacing it with our stream.
 	stopCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	_ = s.xiaomi.Stop(stopCtx, device.DID)
+	_ = s.getSpeakerController().Stop(stopCtx, device.DID)
 	cancel()
 	_, err := s.player.Play(ctx, player.PlayRequest{
 		Track:     &queue[index],
@@ -891,7 +891,7 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 		playerStoppedDevice := beforeState.Target == player.TargetSpeaker && beforeState.DeviceDID == device.DID
 		if !playerStoppedDevice && strings.TrimSpace(device.DID) != "" {
 			stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			stopErr := s.xiaomi.Stop(stopCtx, device.DID)
+			stopErr := s.getSpeakerController().Stop(stopCtx, device.DID)
 			cancel()
 			if stopErr != nil {
 				return intent, "", fmt.Errorf("停止小爱音箱失败: %w", stopErr)
@@ -976,7 +976,7 @@ func (s *Server) voiceLoop(ctx context.Context) {
 		}
 
 		pollCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		records, err := s.xiaomi.LatestConversation(pollCtx, device.DeviceID, device.Hardware)
+		records, err := s.getDeviceService().LatestConversation(pollCtx, device.DeviceID, device.Hardware)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {

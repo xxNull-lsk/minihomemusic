@@ -3,6 +3,7 @@ import type {
   AuthSessionsResponse,
   AuthStatus,
   Bootstrap,
+  ChangelogResponse,
   DevicesPayload,
   DirectoryListResponse,
   LibraryEvent,
@@ -158,6 +159,7 @@ export const api = {
   applyUpdate: () =>
     request<UpdateStatusResponse>('/api/system/update/apply', { method: 'POST' }),
   updateStatus: () => request<UpdateStatusResponse>('/api/system/update/status'),
+  systemChangelog: () => request<ChangelogResponse>('/api/system/changelog'),
   settings: () => request<SettingsEnvelope>('/api/settings'),
   listDirectories: (path?: string) =>
     request<DirectoryListResponse>(
@@ -266,6 +268,20 @@ export const api = {
   },
   toggleVoicePlugin: (id: string, enabled: boolean) =>
     request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/toggle', jsonBody({ id, enabled })),
+  saveVoicePluginVariables: (id: string, variables: Record<string, string>) =>
+    request<{ plugin: VoicePluginInfo }>(
+      '/api/voice/plugins/variables',
+      jsonBody({ id, variables }),
+    ),
+  runVoicePluginAction: (
+    id: string,
+    action: string,
+    params?: Record<string, unknown>,
+  ) =>
+    request<{ result: unknown }>(
+      '/api/voice/plugins/action',
+      jsonBody({ id, action, params }),
+    ),
   removeVoicePlugin: (id: string) =>
     request<{ ok: boolean }>('/api/voice/plugins/remove', jsonBody({ id })),
   testVoicePlugin: (query: string, id?: string) =>

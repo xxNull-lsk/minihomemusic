@@ -32,8 +32,9 @@ const (
 )
 
 var (
-	ErrPluginNotFound = errors.New("语音插件不存在")
-	validPluginID     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	ErrPluginNotFound       = errors.New("语音插件不存在")
+	ErrConfigActionNotFound = errors.New("语音插件不支持该配置操作")
+	validPluginID           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
 // DeviceInfo is the safe device subset passed to voice plugin handlers.
@@ -46,25 +47,52 @@ type DeviceInfo struct {
 
 // CommandInfo describes one voice command exported by a plugin.
 type CommandInfo struct {
-	ID          string `json:"id"`
-	Description string `json:"description,omitempty"`
-	Match       string `json:"match,omitempty"`
+	ID          string   `json:"id"`
+	Description string   `json:"description,omitempty"`
+	Match       string   `json:"match,omitempty"`
+	Examples    []string `json:"examples,omitempty"`
+}
+
+// UserVariable describes one plugin-defined configuration variable exposed
+// through ctx.config when a command executes.
+type UserVariable struct {
+	Key   string `json:"key"`
+	Name  string `json:"name,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+	Type  string `json:"type,omitempty"`
+	Group string `json:"group,omitempty"`
+}
+
+// HelpSection is one titled group of user-facing help items.
+type HelpSection struct {
+	Title string   `json:"title"`
+	Items []string `json:"items,omitempty"`
+}
+
+// HelpInfo is optional user-facing documentation supplied by a plugin.
+type HelpInfo struct {
+	Intro    string        `json:"intro,omitempty"`
+	Sections []HelpSection `json:"sections,omitempty"`
 }
 
 // PluginInfo is the public metadata of an installed voice plugin.
 type PluginInfo struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Version     string        `json:"version,omitempty"`
-	Author      string        `json:"author,omitempty"`
-	Description string        `json:"description,omitempty"`
-	FileName    string        `json:"file_name,omitempty"`
-	Enabled     bool          `json:"enabled"`
-	Commands    []CommandInfo `json:"commands"`
-	Script      string        `json:"script,omitempty"`
-	Error       string        `json:"error,omitempty"`
-	InstalledAt time.Time     `json:"installed_at"`
-	UpdatedAt   time.Time     `json:"updated_at"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Version        string            `json:"version,omitempty"`
+	Author         string            `json:"author,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	Help           *HelpInfo         `json:"help,omitempty"`
+	FileName       string            `json:"file_name,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	Commands       []CommandInfo     `json:"commands"`
+	Variables      []UserVariable    `json:"variables,omitempty"`
+	VariableValues map[string]string `json:"variable_values,omitempty"`
+	ConfigActions  []string          `json:"config_actions,omitempty"`
+	Script         string            `json:"script,omitempty"`
+	Error          string            `json:"error,omitempty"`
+	InstalledAt    time.Time         `json:"installed_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 // ExecResult is the outcome of matching/executing a voice query.
@@ -87,11 +115,12 @@ type RunOptions struct {
 }
 
 type pluginRecord struct {
-	ID          string    `json:"id"`
-	FileName    string    `json:"file_name,omitempty"`
-	Enabled     bool      `json:"enabled"`
-	InstalledAt time.Time `json:"installed_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID             string            `json:"id"`
+	FileName       string            `json:"file_name,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	VariableValues map[string]string `json:"variable_values,omitempty"`
+	InstalledAt    time.Time         `json:"installed_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 type indexFile struct {
@@ -207,6 +236,9 @@ func (m *Manager) load() error {
 		if rec.FileName != "" {
 			rec.FileName = sanitizeFileName(rec.FileName, rec.ID+".js")
 		}
+		if rec.VariableValues == nil {
+			rec.VariableValues = map[string]string{}
+		}
 		m.records = append(m.records, rec)
 		rt := m.loadRuntime(rec)
 		if rt.compileErr != nil {
@@ -301,8 +333,18 @@ func (m *Manager) infoLocked(rec *pluginRecord, rt *pluginRuntime) PluginInfo {
 			info.Version = rt.meta.Version
 			info.Author = rt.meta.Author
 			info.Description = rt.meta.Description
+			info.Help = rt.meta.Help
 			info.Commands = append(info.Commands, rt.meta.Commands...)
+			if len(rt.meta.Variables) > 0 {
+				info.Variables = append([]UserVariable(nil), rt.meta.Variables...)
+			}
+			if len(rt.meta.ConfigActions) > 0 {
+				info.ConfigActions = append([]string(nil), rt.meta.ConfigActions...)
+			}
 		}
+	}
+	if len(rec.VariableValues) > 0 {
+		info.VariableValues = cloneStringMap(rec.VariableValues)
 	}
 	return info
 }
@@ -403,15 +445,17 @@ func (m *Manager) Save(id, fileName, script string, enabled *bool) (PluginInfo, 
 
 	now := m.now()
 	record := &pluginRecord{
-		ID:          id,
-		FileName:    nextFileName,
-		Enabled:     true,
-		InstalledAt: now,
-		UpdatedAt:   now,
+		ID:             id,
+		FileName:       nextFileName,
+		Enabled:        true,
+		VariableValues: map[string]string{},
+		InstalledAt:    now,
+		UpdatedAt:      now,
 	}
 	if previous != nil {
 		record.Enabled = previous.Enabled
 		record.InstalledAt = previous.InstalledAt
+		record.VariableValues = cloneStringMap(previous.VariableValues)
 	}
 	if enabled != nil {
 		record.Enabled = *enabled
@@ -465,6 +509,96 @@ func (m *Manager) Toggle(id string, enabled bool) (PluginInfo, error) {
 		return m.infoLocked(rec, m.runtimes[rec.ID]), nil
 	}
 	return PluginInfo{}, ErrPluginNotFound
+}
+
+// SetVariables stores user configuration values for a voice plugin. Values are
+// exposed to command handlers through ctx.config.
+func (m *Manager) SetVariables(id string, values map[string]string) (PluginInfo, error) {
+	id = strings.TrimSpace(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.records {
+		if rec.ID != id {
+			continue
+		}
+		clean := make(map[string]string, len(values))
+		for key, value := range values {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			clean[key] = value
+		}
+		oldValues := rec.VariableValues
+		oldUpdated := rec.UpdatedAt
+		rec.VariableValues = clean
+		rec.UpdatedAt = m.now()
+		if err := m.saveIndexLocked(); err != nil {
+			rec.VariableValues = oldValues
+			rec.UpdatedAt = oldUpdated
+			return PluginInfo{}, err
+		}
+		return m.infoLocked(rec, m.runtimes[rec.ID]), nil
+	}
+	return PluginInfo{}, ErrPluginNotFound
+}
+
+// RunConfigAction invokes a plugin-declared configActions function (for
+// example list_devices) with the plugin's saved configuration available
+// through ctx.config. Disabled plugins are allowed so they can be configured
+// before enabling.
+func (m *Manager) RunConfigAction(ctx context.Context, id, action string, params map[string]any) (any, error) {
+	id = strings.TrimSpace(id)
+	action = strings.TrimSpace(action)
+	if action == "" {
+		return nil, ErrConfigActionNotFound
+	}
+	m.mu.RLock()
+	var rt *pluginRuntime
+	for _, rec := range m.records {
+		if rec.ID == id {
+			rt = m.runtimes[rec.ID]
+			break
+		}
+	}
+	m.mu.RUnlock()
+	if rt == nil {
+		return nil, ErrPluginNotFound
+	}
+	if rt.compileErr != nil {
+		return nil, fmt.Errorf("语音插件加载失败: %w", rt.compileErr)
+	}
+	if rt.vm == nil {
+		return nil, errors.New("语音插件运行环境不可用")
+	}
+	timeout := rt.meta.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return executeConfigAction(m, rt, action, runCtx, params)
+}
+
+func (m *Manager) variablesFor(id string) map[string]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, rec := range m.records {
+		if rec.ID == id {
+			return cloneStringMap(rec.VariableValues)
+		}
+	}
+	return map[string]string{}
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }
 
 // Remove deletes a voice plugin and its script file.
@@ -586,15 +720,67 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 			continue
 		}
 		rt.mu.Lock()
+		timeout := rt.meta.Timeout
+		if timeout <= 0 {
+			timeout = defaultTimeout
+		}
+		if rt.matcher != nil {
+			execCtx, cancel := context.WithTimeout(ctx, timeout)
+			cmdID, arg, matchArgs, matched, matchErr := matchDynamicQuery(m, rt, rt.matcher, execCtx, rawQuery, normalized, device)
+			if matchErr != nil {
+				cancel()
+				rt.mu.Unlock()
+				return ExecResult{
+					Matched:    true,
+					PluginID:   rt.pluginID,
+					PluginName: rt.meta.Name,
+					Error:      fmt.Sprintf("语音插件「%s」匹配失败: %s", rt.meta.Name, matchErr.Error()),
+				}, nil
+			}
+			if matched {
+				var cmd *compiledCommand
+				for i := range rt.commands {
+					if rt.commands[i].ID == cmdID {
+						cmd = &rt.commands[i]
+						break
+					}
+				}
+				if cmd == nil {
+					cancel()
+					rt.mu.Unlock()
+					return ExecResult{
+						Matched:    true,
+						PluginID:   rt.pluginID,
+						PluginName: rt.meta.Name,
+						Error:      fmt.Sprintf("语音插件「%s」匹配到未知指令: %s", rt.meta.Name, cmdID),
+					}, nil
+				}
+				result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)
+				cancel()
+				rt.mu.Unlock()
+				res := ExecResult{
+					Matched:    true,
+					PluginID:   rt.pluginID,
+					PluginName: rt.meta.Name,
+					CommandID:  cmd.ID,
+					Result:     result,
+				}
+				if err != nil {
+					res.Result = ""
+					res.Error = fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error())
+				}
+				return res, nil
+			}
+			cancel()
+			rt.mu.Unlock()
+			// Plugins with a dynamic matcher own their full matching logic.
+			continue
+		}
 		for i := range rt.commands {
 			cmd := &rt.commands[i]
 			matched, arg, matchArgs := matchCommand(cmd, normalized)
 			if !matched {
 				continue
-			}
-			timeout := rt.meta.Timeout
-			if timeout <= 0 {
-				timeout = defaultTimeout
 			}
 			execCtx, cancel := context.WithTimeout(ctx, timeout)
 			result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)

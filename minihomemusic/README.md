@@ -129,7 +129,7 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 在 `minihomemusic/` 目录下同样可以使用 `make package`（可带 `TARGETS=...`）、`make package-all` 或 `make package-host`。脚本会按目标平台选择归档格式：Windows 输出 `.zip`，Linux / macOS 输出 `.tar.gz`。产物包括：
 
 - `dist/minihomemusic-v<版本>-<平台>`：Linux / macOS 可直接运行的单一二进制；Windows 为 `dist/minihomemusic-v<版本>-windows-<架构>.exe`
-- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
+- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、历史更新记录 `update.md`、内置的 Home Assistant 语音插件 `examples/voice-plugins/home-assistant.js`、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
 - `dist/minihomemusic`：若本次打包包含当前宿主平台，则指向该平台的最新二进制的符号链接
 - `dist/SHA256SUMS`：本次生成的全部二进制与压缩包的校验值
 - 仓库根目录 `updates.json` 与 `dist/updates.json`：在线升级 JSON 索引，记录每个版本的更新内容（`notes`）、发布时间与各平台升级文件（`name` / `size` / `sha256`）；升级文件与 `dist/updates.json` 位于同一目录，索引中的资源可直接填写同级文件名
@@ -143,7 +143,7 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 
 交叉编译统一使用 `CGO_ENABLED=0`，Go 产物为静态单文件；构建前端只需要执行一次。Windows 压缩包需要系统提供 `zip` 或 `python3`，Linux / macOS 压缩包使用系统自带的 `tar`。
 
-> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。
+> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。打包前会检查 `examples/voice-plugins/home-assistant.js` 是否存在并强制复制进每个平台发布包，缺失时直接中止打包；同时把本次更新内容追加到仓库根目录 `update.md`（保留所有历史版本，缺少的历史版本会从 `updates.json` 补齐），并把该文件放进每个发布包。安装脚本会将 `update.md` 安装到安装目录，可在 Web 页面“系统设置 → 关于 → 更新记录”查看。
 
 每次成功打包后，版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），版本号保存在仓库根目录的 `VERSION` 文件中；`make build` 也会使用该版本号。
 
@@ -420,7 +420,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 ### 语音插件
 
-MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。
+MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。列表仅展示名称、版本、状态与简要说明，并直接提供启用、编辑、删除操作；点击“详情 / 配置”进入独立详情页面，详情页面使用“基本信息 / 插件配置 / 语音指令 / 配置帮助”标签页分开显示，避免内容过长。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。
 
 脚本使用 CommonJS 格式（`module.exports = {...}` 或 `exports...`），示例如下：
 
@@ -485,12 +485,46 @@ module.exports = {
 
 - `ctx.rawQuery`：识别到的原始文本；`ctx.query`：规范化后的口令文本；`ctx.arg`：前缀匹配后的剩余文本（无则为空字符串）。
 - `ctx.device`：`{did, device_id, name, hardware}`；`ctx.plugin`：`{id, name}`。
+- `ctx.config`（别名 `ctx.variables`）：插件配置对象。脚本可在顶层声明 `userVariables`，保存插件后会在详情页面“插件配置”标签页显示对应输入框，填写并保存后的值以字符串形式注入 `ctx.config`（未声明的键不会出现在界面中；`type` 支持 `text`、`password`、`textarea`，`group` 可把字段分组显示）：
+  ```js
+  module.exports = {
+    name: "配置示例",
+    userVariables: [
+      { key: "apiUrl", name: "接口地址", hint: "https://example.com", type: "text" },
+      { key: "apiToken", name: "访问令牌", type: "password" }
+    ],
+    commands: [{ match: "查询配置", handler(ctx) { return ctx.config.apiUrl || "未配置"; } }]
+  };
+  ```
+- 配置操作 `configActions`：脚本可在顶层声明供插件详情页面调用的配置辅助函数，例如 `configActions: { list_devices(ctx) { return [{entity_id, name, domain, state, controllable}]; } }`。插件声明 `list_devices` 后，详情页面会展示“设备列表”，支持搜索、刷新设备，并可直接在设备行填写别名后点击“保存别名”；别名按 `{"entity_id": "别名"}` 写入 `aliases` 配置项（同时兼容旧的 `{"别名": "entity_id"}` 格式）。配置操作与命令使用相同的 `ctx` 辅助方法（`ctx.http`、`ctx.config` 等），执行受插件 `timeout_ms` 限制。
+- 动态匹配 `matchQuery(ctx, query)`：可选顶层函数。声明后该插件自行根据 `ctx.config` 和规范化口令进行匹配，返回 `{id, arg?, match?}` 时执行对应指令，返回 `null` 时视为未命中（不再回退到静态 `match`），适合根据用户配置动态生成口令规则。
+- 指令示例 `examples`：命令对象可声明 `examples: ["示例口令"]`，会在详情页面“语音指令”标签页以“可以说”示例口令的形式展示；内部指令标识和原正则/前缀匹配规则折叠在“查看指令标识与匹配规则”中，便于普通用户先看能说的口令。
+- 使用说明 `help`：脚本顶层可声明 `help: { intro: "简介", sections: [{ title: "小节标题", items: ["说明一", "说明二"] }] }`，会在详情页面“配置帮助”标签页展示面向普通用户的使用步骤、常见问题与安全提示；未声明时显示插件简介和通用提示。脚本开发接口说明只在编辑插件时的“脚本接口说明”中查看。`intro` 与每项说明均为纯文本，最多 12 个小节、每节 20 项。
 - `ctx.exec(program, args?, options?)`：不经过 Shell 直接运行外部程序。`args` 为字符串数组（默认 `[]`）；`options` 支持 `{timeout_ms?, cwd?, env?}`（`timeout_ms` 默认 15000，最大 300000；`env` 对象会合并进继承的环境变量）。返回 `{exit_code, stdout, stderr}`；非零退出码会正常返回（通过 `exit_code` 判断），启动失败或超时会抛出异常；`stdout` / `stderr` 各自上限 1MB。
 - `ctx.execShell(command, options?)`：使用 `sh -c`（Unix）或 `cmd /C`（Windows）执行命令，返回值和 `options` 约定与 `ctx.exec` 相同。
 - `ctx.http.request(options)`：`options` 支持 `{url, method?, headers?, body?, json?, timeout_ms?}`。默认 `GET`；`json` 会序列化为 JSON 并设置 `Content-Type: application/json`；`timeout_ms` 默认 15000，最大 300000；响应体大小有限制。返回 `{status, ok, headers, body}`；网络错误或超时会抛出异常，HTTP 4xx / 5xx 不会抛出（请检查 `res.ok` / `res.status`）。
 - `ctx.http.get(url, options?)`：GET 快捷方法；`ctx.http.post(url, body?, options?)`：POST 快捷方法，`body` 为对象时自动序列化为 JSON；其他方法可使用 `ctx.http.request`。
 - `ctx.log(...args)`：写入应用诊断日志的插件命名空间；`console.log` / `info` / `warn` / `error` 也会映射到应用日志。
 - 不支持 Node.js 的 `require` / 模块加载，脚本需自包含：进程与网络访问请使用上述 `ctx` 辅助方法。支持标准 JavaScript 内建对象、Promise 与异步处理函数。每个插件执行受顶层 `timeout_ms` 限制（默认 30 秒，最大 5 分钟），各辅助调用另有自己的超时限制。
+
+**Home Assistant 示例插件**
+
+仓库内置了 Home Assistant 语音控制插件 `examples/voice-plugins/home-assistant.js`，可在“系统设置 → 语音插件”中直接上传该文件（或复制内容新建脚本并启用）：
+
+1. 在 Home Assistant 的“个人资料 → 安全 → 长期访问令牌”中创建令牌。
+2. 在“系统设置 → 语音插件”中上传或粘贴脚本并启用，点击“详情 / 配置”，进入详情页面的“插件配置”标签页。在“连接配置”分组填写“Home Assistant 地址”“长期访问令牌”，在“语音指令关键词”分组按需修改打开 / 关闭 / 调节 / 查询关键词与刷新、设备列表口令（用逗号分隔），点击“保存插件配置”（配置值保存在服务端 `voice_plugins.json`）。
+3. 保存配置后详情页面中的“设备列表”会自动加载 Home Assistant 设备 / 实体，支持搜索和点击“刷新设备列表”；可以直接在设备右侧输入别名并点击“保存别名”，之后即可用该别名进行语音控制（别名保存在 `aliases` 配置项，格式 `{"entity_id": "别名"}`，也兼容旧格式）。
+4. 在详情页面的“配置帮助”标签页查看首次配置步骤、常用说法与常见问题；在“语音指令”标签页查看每条指令可说的示例口令及折叠的指令标识与匹配规则；在“测试语音指令”里输入口令测试，无需小爱音箱。
+
+支持的口令示例：
+
+- 开关设备：`打开客厅灯`、`关闭客厅灯`、`开客厅灯`、`关客厅灯`、`打开咖啡机`、`打开门锁`、`关闭客厅窗帘`（按实体类型自动调用灯光 / 开关 / 空调 / 窗帘 / 门锁 / 场景 / 脚本等服务）
+- 调节灯光亮度：`把客厅灯亮度调到 60%`、`客厅灯亮度百分之四十五`
+- 调节空调温度：`把主卧空调调到 26 度`、`主卧空调温度设为 25.5`
+- 查询状态：`查询客厅灯状态`、`客厅灯怎么样了`、`客厅温度多少`
+- 设备列表与缓存：`家里有哪些设备`、`刷新智能家居设备`
+
+插件使用 `matchQuery` 按配置中的语音关键词动态匹配口令，关键词配置会替换默认关键词（留空时恢复默认值）；例如把“打开设备关键词”改为 `点亮,启动一下` 后，可以说“点亮客厅灯”。插件通过 Home Assistant REST API（`/api/states` 与 `/api/services/<domain>/<service>`）工作，会按配置的设备别名、`friendly_name` 和 `entity_id` 匹配设备；匹配到多个同名设备时会提示说得更具体。设备列表默认缓存 30 秒，找不到设备、语音查询设备列表或配置界面加载设备时会强制刷新。长期访问令牌保存在服务端配置中，插件不会把令牌写入日志，请勿分享包含真实令牌的脚本。
 
 **接口与安全提示**
 
@@ -615,6 +649,8 @@ module.exports = {
 | `POST` | `/api/voice/plugins/save` | 新增或更新语音插件，请求体 `{id?, file_name?, script, enabled?}`，返回 `{plugin}`；脚本无效时返回 400 与编译错误 |
 | `POST` | `/api/voice/plugins/upload` | 上传本地 `.js` / `.cjs` 文件（multipart 字段 `file`），返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/toggle` | 启用 / 禁用语音插件，请求体 `{id, enabled}`，返回 `{plugin}` |
+| `POST` | `/api/voice/plugins/variables` | 保存语音插件配置项，请求体 `{id, variables}`，返回 `{plugin}` |
+| `POST` | `/api/voice/plugins/action` | 调用插件 `configActions` 配置操作（如 `list_devices`），请求体 `{id, action, params?}`，返回 `{result}` |
 | `POST` | `/api/voice/plugins/remove` | 删除语音插件，请求体 `{id}`，返回 `{ok: true}` |
 | `POST` | `/api/voice/plugins/test` | 测试语音口令匹配与执行，请求体 `{query, id?}`，返回 `{matched, plugin_id?, plugin_name?, command_id?, result?, error?, hint?}`；传入 `id` 时即使插件已禁用也会测试该插件，不传时测试已启用插件；执行错误通过 `error` 返回且 HTTP 状态为 200 |
 | `POST` | `/api/ai/test` | 检测当前 / 已保存的 AI 大模型配置 |

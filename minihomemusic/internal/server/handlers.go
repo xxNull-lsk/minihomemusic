@@ -18,8 +18,8 @@ import (
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/online"
 	"minihomemusic/internal/player"
+	"minihomemusic/internal/speaker"
 	"minihomemusic/internal/updater"
-	"minihomemusic/internal/xiaomi"
 )
 
 type settingsDTO struct {
@@ -131,7 +131,7 @@ func (s *Server) getDeviceError() string {
 }
 
 func (s *Server) devicesPayload() devicesPayload {
-	devices := s.xiaomi.Devices()
+	devices := s.getDeviceService().Devices()
 	if devices == nil {
 		devices = []model.Device{}
 	}
@@ -145,7 +145,7 @@ func (s *Server) devicesPayload() devicesPayload {
 func (s *Server) refreshDevices(ctx context.Context) (devicesPayload, error) {
 	s.deviceMu.Lock()
 	defer s.deviceMu.Unlock()
-	devices, err := s.xiaomi.RefreshDevices(ctx)
+	devices, err := s.getDeviceService().RefreshDevices(ctx)
 	if err != nil {
 		s.setDeviceError(err.Error())
 		payload := s.devicesPayload()
@@ -228,7 +228,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":      s.version,
-		"bound":        s.xiaomi.Configured(),
+		"bound":        s.getDeviceService().Configured(),
 		"settings":     settings,
 		"system":       s.systemInfo(),
 		"devices":      devices,
@@ -266,7 +266,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, settingsEnvelope{
 		Settings: settingsFromConfig(s.cfg.Get()),
 		System:   s.systemInfo(),
-		Bound:    s.xiaomi.Configured(),
+		Bound:    s.getDeviceService().Configured(),
 	})
 }
 
@@ -457,7 +457,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, settingsEnvelope{
 		Settings: settingsFromConfig(s.cfg.Get()),
 		System:   s.systemInfo(),
-		Bound:    s.xiaomi.Configured(),
+		Bound:    s.getDeviceService().Configured(),
 	})
 }
 
@@ -508,7 +508,7 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 		}
 	}
 	if before.Account != after.Account || before.Password != after.Password || before.Cookie != after.Cookie {
-		s.xiaomi.SetCredentials(after.Account, after.Password, after.Cookie)
+		s.getDeviceService().SetCredentials(after.Account, after.Password, after.Cookie)
 		s.setDeviceError("")
 		s.broker.Publish("devices", s.devicesPayload())
 	}
@@ -519,7 +519,7 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 		s.player.SetDefaultDevice(after.DeviceDID)
 	}
 	if before.FadeEnabled != after.FadeEnabled {
-		s.xiaomi.SetFadeEnabled(after.FadeEnabled)
+		s.getDeviceService().SetFadeEnabled(after.FadeEnabled)
 	}
 	return nil
 }
@@ -534,7 +534,7 @@ func (s *Server) handleDevicesRefresh(w http.ResponseWriter, r *http.Request) {
 	payload, err := s.refreshDevices(ctx)
 	if err != nil {
 		status := http.StatusBadGateway
-		if errors.Is(err, xiaomi.ErrNotConfigured) || errors.Is(err, xiaomi.ErrNeedVerify) {
+		if errors.Is(err, speaker.ErrNotConfigured) || errors.Is(err, speaker.ErrNeedVerify) {
 			status = http.StatusBadRequest
 		}
 		writeError(w, status, err.Error())
@@ -547,7 +547,7 @@ func (s *Server) selectedDeviceDID() string {
 	if did := s.cfg.Get().DeviceDID; did != "" {
 		return did
 	}
-	if devices := s.xiaomi.Devices(); len(devices) > 0 {
+	if devices := s.getDeviceService().Devices(); len(devices) > 0 {
 		return devices[0].DID
 	}
 	return ""
@@ -564,7 +564,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	status, err := s.xiaomi.PlayerStatus(ctx, did)
+	status, err := s.getDeviceService().PlayerStatus(ctx, did)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -575,7 +575,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleQRStart(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	result, err := s.xiaomi.StartQRLogin(ctx)
+	result, err := s.getDeviceService().StartQRLogin(ctx)
 	if err != nil {
 		s.logger.Warn("生成米家登录二维码失败", "error", err.Error())
 		writeError(w, http.StatusBadGateway, err.Error())
@@ -587,7 +587,7 @@ func (s *Server) handleQRStart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleQRStatus(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	status, err := s.xiaomi.QRStatus(id)
+	status, err := s.getDeviceService().QRStatus(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -622,7 +622,7 @@ func (s *Server) handleDeviceTTS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := s.xiaomi.TTS(ctx, did, text); err != nil {
+	if err := s.getDeviceService().TTS(ctx, did, text); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}

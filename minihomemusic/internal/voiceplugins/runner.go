@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,17 +28,21 @@ const (
 )
 
 type pluginMeta struct {
-	Name        string
-	Version     string
-	Author      string
-	Description string
-	Timeout     time.Duration
-	Commands    []CommandInfo
+	Name          string
+	Version       string
+	Author        string
+	Description   string
+	Help          *HelpInfo
+	Timeout       time.Duration
+	Variables     []UserVariable
+	ConfigActions []string
+	Commands      []CommandInfo
 }
 
 type compiledCommand struct {
 	ID          string
 	Description string
+	examples    []string
 	exact       []string
 	prefixes    []string
 	regexps     []*regexp.Regexp
@@ -51,18 +56,22 @@ type pluginRuntime struct {
 	script       string
 	compileErr   error
 
-	vm       *goja.Runtime
-	def      *goja.Object
-	meta     pluginMeta
-	commands []compiledCommand
-	mu       sync.Mutex
+	vm            *goja.Runtime
+	def           *goja.Object
+	meta          pluginMeta
+	commands      []compiledCommand
+	configActions map[string]goja.Callable
+	matcher       goja.Callable
+	mu            sync.Mutex
 }
 
 type compiledScript struct {
-	vm       *goja.Runtime
-	def      *goja.Object
-	meta     pluginMeta
-	commands []compiledCommand
+	vm            *goja.Runtime
+	def           *goja.Object
+	meta          pluginMeta
+	commands      []compiledCommand
+	configActions map[string]goja.Callable
+	matcher       goja.Callable
 }
 
 // NormalizeQuery applies the same wake-word/punctuation cleanup used by the
@@ -100,6 +109,8 @@ func compilePluginRuntime(pluginID, fallbackName, script string, logger *slog.Lo
 	rt.def = compiled.def
 	rt.meta = compiled.meta
 	rt.commands = compiled.commands
+	rt.configActions = compiled.configActions
+	rt.matcher = compiled.matcher
 	return rt, nil
 }
 
@@ -182,6 +193,21 @@ var exports = module.exports;
 	if timeoutMS, ok := jsIntProp(defObj, "timeout_ms"); ok && timeoutMS > 0 {
 		meta.Timeout = clampDuration(time.Duration(timeoutMS)*time.Millisecond, 100*time.Millisecond, maxTimeout)
 	}
+	meta.Variables = parseUserVariables(defObj)
+	meta.Help = parseHelp(defObj)
+	configActions, actionNames, err := compileConfigActions(defObj)
+	if err != nil {
+		return nil, err
+	}
+	meta.ConfigActions = actionNames
+	var matcher goja.Callable
+	if raw := defObj.Get("matchQuery"); !isNullish(raw) {
+		fn, ok := goja.AssertFunction(raw)
+		if !ok {
+			return nil, errors.New("matchQuery 必须是函数")
+		}
+		matcher = fn
+	}
 
 	commands, err := compileCommands(defObj, vm, logger)
 	if err != nil {
@@ -209,10 +235,187 @@ var exports = module.exports;
 			ID:          id,
 			Description: commands[i].Description,
 			Match:       strings.Join(commands[i].matchLabels, "；"),
+			Examples:    append([]string(nil), commands[i].examples...),
 		})
 	}
 
-	return &compiledScript{vm: vm, def: defObj, meta: meta, commands: commands}, nil
+	return &compiledScript{
+		vm:            vm,
+		def:           defObj,
+		meta:          meta,
+		commands:      commands,
+		configActions: configActions,
+		matcher:       matcher,
+	}, nil
+}
+
+func compileConfigActions(defObj *goja.Object) (map[string]goja.Callable, []string, error) {
+	raw := defObj.Get("configActions")
+	if isNullish(raw) {
+		return nil, nil, nil
+	}
+	obj, ok := raw.(*goja.Object)
+	if !ok || obj.ClassName() != "Object" {
+		return nil, nil, errors.New("configActions 必须是对象，例如 { list_devices(ctx) { ... } }")
+	}
+	actions := make(map[string]goja.Callable)
+	names := make([]string, 0)
+	for _, key := range obj.Keys() {
+		name := strings.TrimSpace(key)
+		if name == "" || len(name) > 64 {
+			return nil, nil, fmt.Errorf("configActions 包含无效的操作名 %q", key)
+		}
+		fn, ok := goja.AssertFunction(obj.Get(key))
+		if !ok {
+			return nil, nil, fmt.Errorf("configActions.%s 必须是函数", name)
+		}
+		if _, dup := actions[name]; dup {
+			continue
+		}
+		actions[name] = fn
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return actions, names, nil
+}
+
+const (
+	maxHelpSections   = 12
+	maxHelpItems      = 20
+	maxHelpTextRunes  = 2000
+	maxHelpIntroRunes = 3000
+)
+
+func parseHelp(defObj *goja.Object) *HelpInfo {
+	if defObj == nil {
+		return nil
+	}
+	raw := defObj.Get("help")
+	if isNullish(raw) {
+		return nil
+	}
+	obj, ok := raw.(*goja.Object)
+	if !ok || obj.ClassName() != "Object" {
+		return nil
+	}
+	help := &HelpInfo{Intro: limitHelpText(jsStringProp(obj, "intro"), maxHelpIntroRunes)}
+	sectionsVal := obj.Get("sections")
+	sectionsObj, ok := sectionsVal.(*goja.Object)
+	if !ok || sectionsObj.ClassName() != "Array" {
+		if help.Intro == "" {
+			return nil
+		}
+		return help
+	}
+	length := int(sectionsObj.Get("length").ToInteger())
+	for i := 0; i < length && len(help.Sections) < maxHelpSections; i++ {
+		item, ok := sectionsObj.Get(strconv.Itoa(i)).(*goja.Object)
+		if !ok || item.ClassName() != "Object" {
+			continue
+		}
+		section := HelpSection{
+			Title: limitHelpText(jsStringProp(item, "title"), 120),
+			Items: parseHelpItems(item.Get("items")),
+		}
+		if section.Title == "" && len(section.Items) == 0 {
+			continue
+		}
+		help.Sections = append(help.Sections, section)
+	}
+	if help.Intro == "" && len(help.Sections) == 0 {
+		return nil
+	}
+	return help
+}
+
+func parseHelpItems(raw goja.Value) []string {
+	if isNullish(raw) {
+		return nil
+	}
+	out := make([]string, 0)
+	if obj, ok := raw.(*goja.Object); ok {
+		if obj.ClassName() == "Array" {
+			length := int(obj.Get("length").ToInteger())
+			for i := 0; i < length && len(out) < maxHelpItems; i++ {
+				if text := limitHelpText(jsStringValue(obj.Get(strconv.Itoa(i))), maxHelpTextRunes); text != "" {
+					out = append(out, text)
+				}
+			}
+			return out
+		}
+	}
+	if text := limitHelpText(jsStringValue(raw), maxHelpTextRunes); text != "" {
+		return []string{text}
+	}
+	return nil
+}
+
+func jsStringValue(value goja.Value) string {
+	if isNullish(value) {
+		return ""
+	}
+	s, _ := value.Export().(string)
+	return strings.TrimSpace(s)
+}
+
+func limitHelpText(value string, maxRunes int) string {
+	s := strings.TrimSpace(value)
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	return s
+}
+
+func parseUserVariables(defObj *goja.Object) []UserVariable {
+	raw := defObj.Get("userVariables")
+	if isNullish(raw) {
+		raw = defObj.Get("variables")
+	}
+	if isNullish(raw) {
+		return nil
+	}
+	obj, ok := raw.(*goja.Object)
+	if !ok || obj.ClassName() != "Array" {
+		return nil
+	}
+	length := int(obj.Get("length").ToInteger())
+	out := make([]UserVariable, 0, length)
+	seen := make(map[string]struct{}, length)
+	for i := 0; i < length && len(out) < 64; i++ {
+		item, ok := obj.Get(strconv.Itoa(i)).(*goja.Object)
+		if !ok {
+			continue
+		}
+		key := jsStringProp(item, "key")
+		if key == "" || len(key) > 128 {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		typ := strings.ToLower(jsStringProp(item, "type"))
+		switch typ {
+		case "password", "textarea", "text":
+		default:
+			typ = "text"
+		}
+		out = append(out, UserVariable{
+			Key:   key,
+			Name:  firstNonEmpty(jsStringProp(item, "name"), key),
+			Hint:  jsStringProp(item, "hint"),
+			Type:  typ,
+			Group: jsStringProp(item, "group"),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func compileCommands(defObj *goja.Object, vm *goja.Runtime, logger *slog.Logger) ([]compiledCommand, error) {
@@ -237,6 +440,7 @@ func compileCommands(defObj *goja.Object, vm *goja.Runtime, logger *slog.Logger)
 			if len(cmd.exact)+len(cmd.prefixes)+len(cmd.regexps) == 0 {
 				return nil, errors.New("顶层语音指令缺少 match 或 prefix")
 			}
+			cmd.examples = parseCommandExamples(defObj)
 			out = append(out, cmd)
 		}
 		return out, nil
@@ -327,7 +531,40 @@ func parseCommandObject(obj *goja.Object, index int, vm *goja.Runtime, defaultEx
 	if len(cmd.exact)+len(cmd.prefixes)+len(cmd.regexps) == 0 {
 		return compiledCommand{}, fmt.Errorf("语音指令 #%d 缺少 match 或 prefix", index+1)
 	}
+	cmd.examples = parseCommandExamples(obj)
 	return cmd, nil
+}
+
+func parseCommandExamples(obj *goja.Object) []string {
+	value := obj.Get("examples")
+	if isNullish(value) {
+		return nil
+	}
+	if s, ok := value.Export().(string); ok {
+		if text := strings.TrimSpace(s); text != "" {
+			return []string{text}
+		}
+		return nil
+	}
+	arr, ok := value.(*goja.Object)
+	if !ok || arr.ClassName() != "Array" {
+		return nil
+	}
+	length := int(arr.Get("length").ToInteger())
+	out := make([]string, 0, length)
+	for i := 0; i < length && len(out) < 8; i++ {
+		item := arr.Get(strconv.Itoa(i))
+		if isNullish(item) {
+			continue
+		}
+		if text := strings.TrimSpace(item.String()); text != "" {
+			out = append(out, text)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func newCommand(fn goja.Callable, id, description, defaultID string) (compiledCommand, error) {
@@ -492,7 +729,7 @@ func cleanJSError(err error) error {
 	return errors.New(text)
 }
 
-func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx context.Context, rawQuery, normalized, arg string, matchArgs []string, device DeviceInfo) (string, error) {
+func buildPluginContext(m *Manager, rt *pluginRuntime, ctx context.Context, rawQuery, normalized, arg string, matchArgs []string, device DeviceInfo) *goja.Object {
 	vm := rt.vm
 	ctxObj := vm.NewObject()
 	set := func(name string, value goja.Value) {
@@ -511,6 +748,15 @@ func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx con
 		"id":   rt.pluginID,
 		"name": rt.meta.Name,
 	}))
+	configValues := m.variablesFor(rt.pluginID)
+	for _, variable := range rt.meta.Variables {
+		if _, ok := configValues[variable.Key]; !ok {
+			configValues[variable.Key] = ""
+		}
+	}
+	configObj := jsValue(vm, configValues)
+	set("config", configObj)
+	set("variables", configObj)
 	set("exec", vm.ToValue(m.execFunc(rt, ctx, false)))
 	set("execShell", vm.ToValue(m.execFunc(rt, ctx, true)))
 
@@ -529,6 +775,12 @@ func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx con
 		return goja.Undefined()
 	}
 	set("log", vm.ToValue(logFunc))
+	return ctxObj
+}
+
+func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx context.Context, rawQuery, normalized, arg string, matchArgs []string, device DeviceInfo) (string, error) {
+	vm := rt.vm
+	ctxObj := buildPluginContext(m, rt, ctx, rawQuery, normalized, arg, matchArgs, device)
 
 	var matchVal goja.Value = goja.Null()
 	if matchArgs != nil {
@@ -550,6 +802,110 @@ func executeCommand(m *Manager, rt *pluginRuntime, cmd *compiledCommand, ctx con
 		return "", err
 	}
 	return handlerResultText(rt.meta.Name, ret), nil
+}
+
+func matchDynamicQuery(m *Manager, rt *pluginRuntime, matcher goja.Callable, ctx context.Context, rawQuery, normalized string, device DeviceInfo) (string, string, []string, bool, error) {
+	vm := rt.vm
+	ctxObj := buildPluginContext(m, rt, ctx, rawQuery, normalized, "", nil, device)
+	ret, err := runInterruptible(vm, ctx, func() (goja.Value, error) {
+		return matcher(goja.Undefined(), ctxObj, vm.ToValue(normalized))
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", "", nil, false, fmt.Errorf("匹配超时或已取消: %w", ctx.Err())
+		}
+		return "", "", nil, false, cleanJSError(err)
+	}
+	ret, err = resolveHandlerReturn(vm, ret)
+	if err != nil {
+		return "", "", nil, false, err
+	}
+	if isNullish(ret) {
+		return "", "", nil, false, nil
+	}
+	if id, ok := ret.Export().(string); ok {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return "", "", nil, false, nil
+		}
+		return id, "", nil, true, nil
+	}
+	obj, ok := ret.(*goja.Object)
+	if !ok || obj.ClassName() != "Object" {
+		return "", "", nil, false, errors.New("matchQuery 必须返回 null 或 {id, arg?, match?}")
+	}
+	id := jsStringProp(obj, "id")
+	if id == "" {
+		return "", "", nil, false, errors.New("matchQuery 返回对象缺少 id")
+	}
+	arg := ""
+	if av := obj.Get("arg"); !isNullish(av) {
+		if s, ok := av.Export().(string); ok {
+			arg = s
+		} else {
+			arg = av.String()
+		}
+	}
+	var matchArgs []string
+	if mv := obj.Get("match"); !isNullish(mv) {
+		if arr, ok := mv.(*goja.Object); ok && arr.ClassName() == "Array" {
+			length := int(arr.Get("length").ToInteger())
+			matchArgs = make([]string, 0, length)
+			for i := 0; i < length; i++ {
+				item := arr.Get(strconv.Itoa(i))
+				if isNullish(item) {
+					matchArgs = append(matchArgs, "")
+				} else {
+					matchArgs = append(matchArgs, item.String())
+				}
+			}
+		}
+	}
+	return id, arg, matchArgs, true, nil
+}
+
+func executeConfigAction(m *Manager, rt *pluginRuntime, action string, ctx context.Context, params map[string]any) (any, error) {
+	fn := rt.configActions[action]
+	if fn == nil {
+		return nil, ErrConfigActionNotFound
+	}
+	vm := rt.vm
+	ctxObj := buildPluginContext(m, rt, ctx, "", "", "", nil, DeviceInfo{})
+	var paramsVal goja.Value
+	if params == nil {
+		paramsVal = vm.NewObject()
+	} else {
+		paramsVal = jsValue(vm, params)
+	}
+	ret, err := runInterruptible(vm, ctx, func() (goja.Value, error) {
+		return fn(goja.Undefined(), ctxObj, paramsVal)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("配置操作超时或已取消: %w", ctx.Err())
+		}
+		return nil, cleanJSError(err)
+	}
+	ret, err = resolveHandlerReturn(vm, ret)
+	if err != nil {
+		return nil, err
+	}
+	if isNullish(ret) {
+		return nil, nil
+	}
+	exported := ret.Export()
+	if exported == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(exported)
+	if err != nil {
+		return nil, fmt.Errorf("配置操作返回结果无法序列化: %w", err)
+	}
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("配置操作返回结果格式无效: %w", err)
+	}
+	return out, nil
 }
 
 func resolveHandlerReturn(vm *goja.Runtime, ret goja.Value) (goja.Value, error) {

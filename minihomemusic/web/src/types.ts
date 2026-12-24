@@ -170,6 +170,13 @@ export interface Settings {
   upgrade_url: string
 }
 
+export interface ChangelogResponse {
+  found: boolean
+  content?: string
+  path?: string
+  updated_at?: string
+}
+
 export interface SystemInfo {
   version: string
   port: number
@@ -297,6 +304,25 @@ export interface VoicePluginCommandInfo {
   id: string
   description?: string
   match?: string
+  examples?: string[]
+}
+
+export interface VoicePluginVariable {
+  key: string
+  name?: string
+  hint?: string
+  type?: string
+  group?: string
+}
+
+export interface VoicePluginHelpSection {
+  title?: string
+  items?: string[]
+}
+
+export interface VoicePluginHelp {
+  intro?: string
+  sections?: VoicePluginHelpSection[]
 }
 
 export interface VoicePluginInfo {
@@ -305,9 +331,13 @@ export interface VoicePluginInfo {
   version?: string
   author?: string
   description?: string
+  help?: VoicePluginHelp
   file_name?: string
   enabled: boolean
   commands: VoicePluginCommandInfo[]
+  variables?: VoicePluginVariable[]
+  variable_values?: Record<string, string>
+  config_actions?: string[]
   script?: string
   error?: string
   installed_at: string
@@ -333,6 +363,14 @@ export interface VoicePluginTestResponse {
   result?: string
   error?: string
   hint?: string
+}
+
+export interface VoicePluginDevice {
+  entity_id: string
+  name: string
+  domain?: string
+  state?: string
+  controllable?: boolean
 }
 
 export interface DownloadResponse {

@@ -24,9 +24,10 @@ import (
 	"minihomemusic/internal/online"
 	"minihomemusic/internal/player"
 	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/speaker"
 	"minihomemusic/internal/updater"
 	"minihomemusic/internal/voiceplugins"
-	"minihomemusic/internal/xiaomi"
+	"minihomemusic/internal/xiaomiadapter"
 	"minihomemusic/web"
 )
 
@@ -40,7 +41,7 @@ type onlineService interface {
 	DownloadTrack(ctx context.Context, source, id, destDir, baseName string) (string, error)
 }
 
-// Server wires the library, online search, Xiaomi client, player and HTTP API.
+// Server wires the library, online search, speaker ports, player and HTTP API.
 type Server struct {
 	cfg     *config.Store
 	version string
@@ -52,7 +53,11 @@ type Server struct {
 	lib    *library.Library
 	online onlineService
 
-	xiaomi       *xiaomi.Client
+	// Device and speaker integrations are accessed only through neutral ports
+	// so application services never depend on the concrete Xiaomi client.
+	devices speaker.DeviceService
+	speaker speaker.SpeakerController
+
 	player       *player.Player
 	plugins      *plugins.Manager
 	voicePlugins *voiceplugins.Manager
@@ -118,13 +123,12 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		ConfigPath:     cfg.Path(),
 	})
 
-	xi := xiaomi.New(filepath.Join(cfg.Dir(), ".mi.token"))
-	xi.SetLogger(logger)
-	xi.SetCredentials(c.Account, c.Password, c.Cookie)
-	xi.SetFadeEnabled(c.FadeEnabled)
+	deviceAdapter := xiaomiadapter.NewClient(filepath.Join(cfg.Dir(), ".mi.token"), logger)
+	deviceAdapter.SetCredentials(c.Account, c.Password, c.Cookie)
+	deviceAdapter.SetFadeEnabled(c.FadeEnabled)
 
 	lib := library.New(cfg.MusicDir(), filepath.Join(cfg.Dir(), "favorites.json"), c.ExcludeDirs)
-	p := player.New(xi)
+	p := player.New(deviceAdapter)
 	p.ConfigureDefault(player.TargetSpeaker, c.DeviceDID)
 	if c.Hostname != "" {
 		p.SetBaseURL(c.Hostname)
@@ -143,7 +147,8 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		broker:       broker,
 		lib:          lib,
 		online:       onlineSvc,
-		xiaomi:       xi,
+		devices:      deviceAdapter,
+		speaker:      deviceAdapter,
 		player:       p,
 		plugins:      pluginMgr,
 		voicePlugins: voicePluginMgr,
@@ -186,6 +191,35 @@ func (s *Server) setOnline(svc onlineService) {
 	s.mu.Lock()
 	s.online = svc
 	s.mu.Unlock()
+}
+
+func (s *Server) getDeviceService() speaker.DeviceService {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.devices
+}
+
+func (s *Server) setDeviceService(svc speaker.DeviceService) {
+	s.mu.Lock()
+	s.devices = svc
+	s.mu.Unlock()
+}
+
+func (s *Server) getSpeakerController() speaker.SpeakerController {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.speaker
+}
+
+// setSpeakerController swaps the speaker output port and keeps the player
+// pointing at the same controller. Tests use this to avoid real devices.
+func (s *Server) setSpeakerController(ctrl speaker.SpeakerController) {
+	s.mu.Lock()
+	s.speaker = ctrl
+	s.mu.Unlock()
+	if s.player != nil {
+		s.player.SetSpeaker(ctrl)
+	}
 }
 
 // StartBackground kicks off the initial library scan and, when credentials or
@@ -245,7 +279,17 @@ const (
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
+	s.registerWebRoutes(mux)
+	s.registerPlayerRoutes(mux)
+	s.registerSpeakerRoutes(mux)
+	mux.HandleFunc("/", s.handleStatic)
+	return mux
+}
 
+// registerWebRoutes is the browser management boundary: settings, library,
+// plugins, devices, voice administration and system operations. It is served
+// under /api/* with Session/CSRF and LAN checks.
+func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	// Auth & web account security
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/setup", s.handleAuthSetup)
@@ -260,12 +304,12 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("GET /api/system/info", s.handleSystemInfo)
+	mux.HandleFunc("GET /api/system/changelog", s.handleSystemChangelog)
 	mux.HandleFunc("GET /api/system/dirs", s.handleSystemDirs)
 	mux.HandleFunc("GET /api/system/update/check", s.handleUpdateCheck)
 	mux.HandleFunc("POST /api/system/update/apply", s.handleUpdateApply)
 	mux.HandleFunc("GET /api/system/update/status", s.handleUpdateStatus)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
-	mux.HandleFunc("GET /api/events", s.handleEvents)
 
 	// Settings
 	mux.HandleFunc("GET /api/settings", s.handleSettingsGet)
@@ -285,6 +329,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/voice/plugins/save", s.handleVoicePluginSave)
 	mux.HandleFunc("POST /api/voice/plugins/upload", s.handleVoicePluginUpload)
 	mux.HandleFunc("POST /api/voice/plugins/toggle", s.handleVoicePluginToggle)
+	mux.HandleFunc("POST /api/voice/plugins/variables", s.handleVoicePluginVariables)
+	mux.HandleFunc("POST /api/voice/plugins/action", s.handleVoicePluginAction)
 	mux.HandleFunc("POST /api/voice/plugins/remove", s.handleVoicePluginRemove)
 	mux.HandleFunc("POST /api/voice/plugins/test", s.handleVoicePluginTest)
 	mux.HandleFunc("POST /api/recommend/refresh", s.handleRecommendRefresh)
@@ -318,32 +364,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/favorites", s.handleFavoritesGet)
 	mux.HandleFunc("POST /api/favorites", s.handleFavoriteToggle)
 
-	// Online search & streams
+	// Online search & downloads (management/library boundary)
 	mux.HandleFunc("GET /api/search", s.handleSearch)
-	mux.HandleFunc("GET /api/stream/local", s.handleLocalStream)
-	mux.HandleFunc("GET /api/stream/online", s.handleOnlineStream)
-	mux.HandleFunc("GET /api/stream/plugin", s.handlePluginStream)
 	mux.HandleFunc("POST /api/download", s.handleDownload)
 	mux.HandleFunc("GET /api/download/dirs", s.handleDownloadDirs)
-
-	// Player
-	mux.HandleFunc("GET /api/player", s.handlePlayerGet)
-	mux.HandleFunc("POST /api/player/play", s.handlePlayerPlay)
-	mux.HandleFunc("POST /api/player/pause", s.handlePlayerPause)
-	mux.HandleFunc("POST /api/player/resume", s.handlePlayerResume)
-	mux.HandleFunc("POST /api/player/stop", s.handlePlayerStop)
-	mux.HandleFunc("POST /api/player/next", s.handlePlayerNext)
-	mux.HandleFunc("POST /api/player/prev", s.handlePlayerPrev)
-	mux.HandleFunc("POST /api/player/mode", s.handlePlayerMode)
-	mux.HandleFunc("POST /api/player/volume", s.handlePlayerVolume)
-	mux.HandleFunc("POST /api/player/target", s.handlePlayerTarget)
-	mux.HandleFunc("POST /api/player/seek", s.handlePlayerSeek)
-	mux.HandleFunc("POST /api/player/sync", s.handlePlayerSync)
-	mux.HandleFunc("POST /api/player/queue/remove", s.handleQueueRemove)
-	mux.HandleFunc("POST /api/player/queue/clear", s.handleQueueClear)
-
-	mux.HandleFunc("/", s.handleStatic)
-	return mux
 }
 
 type statusWriter struct {
@@ -389,7 +413,9 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 					writeError(sw, http.StatusInternalServerError, "服务器内部错误")
 				}
 			}
-			if !strings.HasPrefix(r.URL.Path, "/api/events") && !strings.HasPrefix(r.URL.Path, "/api/stream/") {
+			if !strings.HasPrefix(r.URL.Path, "/api/events") &&
+				!strings.HasPrefix(r.URL.Path, webStreamPrefix) &&
+				!strings.HasPrefix(r.URL.Path, speakerStreamPrefix) {
 				s.logger.Info("http",
 					"method", r.Method,
 					"path", r.URL.Path,
@@ -402,7 +428,16 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		sw.Header().Set("Referrer-Policy", "same-origin")
 		cfg := s.cfg.Get()
 		applySecurityHeaders(sw.Header(), isHTTPSRequest(r, cfg))
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if isSpeakerStreamPath(r.URL.Path) {
+			// Physical speaker ingress boundary: signed stream token only.
+			sw.Header().Set("Cache-Control", "no-store")
+			if !s.validStreamToken(r) {
+				writeAuthError(sw, http.StatusUnauthorized, "unauthorized", "音频流令牌无效或已过期")
+				return
+			}
+		} else if strings.HasPrefix(r.URL.Path, "/api/") {
+			// Browser Web API boundary: Session + CSRF (+ LAN checks for
+			// device-control endpoints). Speaker stream tokens never bypass it.
 			sw.Header().Set("Cache-Control", "no-store")
 			if !s.isPublicRequest(r) {
 				sess, token, ok := s.sessionForRequest(r)
@@ -432,6 +467,10 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeError(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/speaker/") {
+		http.NotFound(w, r)
 		return
 	}
 	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")

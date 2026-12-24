@@ -141,8 +141,10 @@ sudo ./install.sh --music /data/music --no-service
 ├── config.example.json    配置示例
 ├── README.md              项目说明
 ├── install.md             本安装文档
+├── update.md              历史版本更新记录（可在 Web「系统设置 → 关于」查看）
 ├── LICENSE
 ├── VERSION
+├── examples/voice-plugins/home-assistant.js  内置的 Home Assistant 语音插件
 ├── conf/                  运行时数据（首次启动自动创建配置与令牌）
 │   ├── setting.json
 │   ├── setting.json.bak   升级/旧配置迁移前的配置备份
