@@ -719,9 +719,15 @@ for (const rawName of assetNames) {
     sha256: sums.get(name) || sha256File(full),
   });
 }
-const versions = existing
-  ? existing.versions.filter((item) => item && String(item.version || '').replace(/^v/i, '') !== version)
-  : [];
+function isDeployArchive(name) {
+  const lower = String(name || '').toLowerCase();
+  return lower.endsWith('.tar.gz') || lower.endsWith('.tgz') || lower.endsWith('.zip');
+}
+const versions = (existing ? existing.versions : [])
+  .filter((item) => item && String(item.version || '').replace(/^v/i, '') !== version)
+  .map((item) => (Array.isArray(item.assets)
+    ? { ...item, assets: item.assets.filter((asset) => asset && isDeployArchive(asset.name)) }
+    : item));
 const now = new Date().toISOString();
 versions.push({
   version,
@@ -729,7 +735,7 @@ versions.push({
   name: `v${version}`,
   published_at: now,
   notes,
-  assets,
+  assets: assets.filter((asset) => isDeployArchive(asset.name)),
 });
 versions.sort((a, b) => cmpVersion(a.version, b.version));
 const output = {
