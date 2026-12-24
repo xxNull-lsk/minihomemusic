@@ -57,10 +57,12 @@ type Release struct {
 
 // CheckResult is returned by a version check.
 type CheckResult struct {
-	CurrentVersion  string  `json:"current_version"`
-	LatestVersion   string  `json:"latest_version"`
-	UpdateAvailable bool    `json:"update_available"`
-	Release         Release `json:"release"`
+	CurrentVersion  string   `json:"current_version"`
+	LatestVersion   string   `json:"latest_version"`
+	UpdateAvailable bool     `json:"update_available"`
+	Release         Release  `json:"release"`
+	CurrentRelease  *Release `json:"current_release,omitempty"`
+	CurrentNotes    string   `json:"current_notes,omitempty"`
 }
 
 // Client fetches release metadata and downloads update packages.
@@ -307,28 +309,47 @@ func parseVersionParts(value string) ([]int, bool) {
 }
 
 // Check queries sourceURL and compares the latest release against
-// currentVersion.
+// currentVersion. When the source is a version index and contains an entry for
+// currentVersion, its notes are returned as CurrentNotes/CurrentRelease.
 func (c *Client) Check(ctx context.Context, sourceURL, currentVersion string) (CheckResult, error) {
-	release, err := c.FetchRelease(ctx, sourceURL)
+	selected, versions, err := c.fetchReleaseVersions(ctx, sourceURL)
 	if err != nil {
 		return CheckResult{}, err
 	}
 	current := NormalizeVersion(currentVersion)
 	result := CheckResult{
 		CurrentVersion:  current,
-		LatestVersion:   release.Version,
-		UpdateAvailable: CompareVersions(release.Version, current) > 0,
-		Release:         release,
+		LatestVersion:   selected.Version,
+		UpdateAvailable: CompareVersions(selected.Version, current) > 0,
+		Release:         selected,
+	}
+	for _, release := range versions {
+		if CompareVersions(release.Version, current) == 0 {
+			releaseCopy := release
+			result.CurrentRelease = &releaseCopy
+			result.CurrentNotes = release.Notes
+			break
+		}
+	}
+	if result.CurrentRelease == nil && CompareVersions(selected.Version, current) == 0 {
+		releaseCopy := selected
+		result.CurrentRelease = &releaseCopy
+		result.CurrentNotes = selected.Notes
 	}
 	return result, nil
 }
 
 // FetchRelease loads release metadata from a GitHub Releases URL or a custom
-// JSON manifest endpoint.
+// JSON manifest endpoint, selecting the latest (or latest_version) release.
 func (c *Client) FetchRelease(ctx context.Context, sourceURL string) (Release, error) {
+	selected, _, err := c.fetchReleaseVersions(ctx, sourceURL)
+	return selected, err
+}
+
+func (c *Client) fetchReleaseVersions(ctx context.Context, sourceURL string) (Release, []Release, error) {
 	source, err := parseSourceURL(sourceURL)
 	if err != nil {
-		return Release{}, err
+		return Release{}, nil, err
 	}
 	endpoint := source.String()
 	isGitHubAPI := false
@@ -338,13 +359,13 @@ func (c *Client) FetchRelease(ctx context.Context, sourceURL string) (Release, e
 	}
 	body, finalURL, err := c.fetch(ctx, endpoint, MaxManifestBytes, isGitHubAPI)
 	if err != nil {
-		return Release{}, err
+		return Release{}, nil, err
 	}
-	release, err := parseReleaseManifest(body, finalURL)
+	selected, versions, err := parseReleaseManifestWithVersions(body, finalURL)
 	if err != nil {
-		return Release{}, err
+		return Release{}, nil, err
 	}
-	return release, nil
+	return selected, versions, nil
 }
 
 func (c *Client) fetch(ctx context.Context, endpoint string, limit int64, isGitHubAPI bool) ([]byte, *url.URL, error) {
@@ -427,45 +448,68 @@ type manifestPayload struct {
 }
 
 func parseReleaseManifest(body []byte, base *url.URL) (Release, error) {
+	selected, _, err := parseReleaseManifestWithVersions(body, base)
+	return selected, err
+}
+
+func parseReleaseManifestWithVersions(body []byte, base *url.URL) (Release, []Release, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var entries []manifestRelease
 		if err := json.Unmarshal(trimmed, &entries); err != nil {
-			return Release{}, fmt.Errorf("升级索引不是有效 JSON 版本列表: %w", err)
+			return Release{}, nil, fmt.Errorf("升级索引不是有效 JSON 版本列表: %w", err)
 		}
-		return selectLatestRelease(entries, base, "")
+		releases, err := parseReleaseEntries(entries, base)
+		if err != nil {
+			return Release{}, nil, err
+		}
+		selected := selectRelease(releases, "")
+		return selected, releases, nil
 	}
 	var payload manifestPayload
 	if err := json.Unmarshal(trimmed, &payload); err != nil {
-		return Release{}, fmt.Errorf("升级服务器返回的不是有效 JSON 版本信息: %w", err)
+		return Release{}, nil, fmt.Errorf("升级服务器返回的不是有效 JSON 版本信息: %w", err)
 	}
 	entries := make([]manifestRelease, 0, len(payload.Versions)+len(payload.Releases))
 	entries = append(entries, payload.Versions...)
 	entries = append(entries, payload.Releases...)
 	if len(entries) > 0 {
-		return selectLatestRelease(entries, base, NormalizeVersion(payload.LatestVersion))
+		releases, err := parseReleaseEntries(entries, base)
+		if err != nil {
+			return Release{}, nil, err
+		}
+		selected := selectRelease(releases, NormalizeVersion(payload.LatestVersion))
+		return selected, releases, nil
 	}
-	return parseReleaseEntry(payload.manifestRelease, base)
+	release, err := parseReleaseEntry(payload.manifestRelease, base)
+	if err != nil {
+		return Release{}, nil, err
+	}
+	return release, []Release{release}, nil
 }
 
-func selectLatestRelease(entries []manifestRelease, base *url.URL, preferred string) (Release, error) {
+func parseReleaseEntries(entries []manifestRelease, base *url.URL) ([]Release, error) {
 	releases := make([]Release, 0, len(entries))
 	for _, entry := range entries {
 		release, err := parseReleaseEntry(entry, base)
 		if err != nil {
-			return Release{}, err
+			return nil, err
 		}
 		if release.Version != "" {
 			releases = append(releases, release)
 		}
 	}
 	if len(releases) == 0 {
-		return Release{}, errors.New("升级索引中没有有效的版本条目")
+		return nil, errors.New("升级索引中没有有效的版本条目")
 	}
+	return releases, nil
+}
+
+func selectRelease(releases []Release, preferred string) Release {
 	if preferred != "" {
 		for _, release := range releases {
 			if CompareVersions(release.Version, preferred) == 0 {
-				return release, nil
+				return release
 			}
 		}
 	}
@@ -475,7 +519,7 @@ func selectLatestRelease(entries []manifestRelease, base *url.URL, preferred str
 			best = release
 		}
 	}
-	return best, nil
+	return best
 }
 
 func parseReleaseEntry(entry manifestRelease, base *url.URL) (Release, error) {

@@ -297,6 +297,70 @@ func TestFetchReleaseFromServer(t *testing.T) {
 	}
 }
 
+func TestCheckIncludesCurrentVersionNotesFromIndex(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"latest_version": "2.0.0",
+			"versions": []map[string]any{
+				{
+					"version": "2.0.0",
+					"notes":   "latest notes",
+					"assets":  []map[string]any{{"name": "minihomemusic-v2.0.0-linux-amd64.tar.gz"}},
+				},
+				{
+					"version": "1.0.0",
+					"notes":   "current version notes",
+					"assets":  []map[string]any{{"name": "minihomemusic-v1.0.0-linux-amd64.tar.gz"}},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+	client := NewClient(srv.Client(), "MiniHomeMusic/test")
+	result, err := client.Check(context.Background(), srv.URL+"/updates.json", "1.0.0")
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !result.UpdateAvailable || result.LatestVersion != "2.0.0" {
+		t.Fatalf("result = %+v", result)
+	}
+	if result.CurrentNotes != "current version notes" {
+		t.Fatalf("current notes = %q", result.CurrentNotes)
+	}
+	if result.CurrentRelease == nil || result.CurrentRelease.Version != "1.0.0" || result.CurrentRelease.Notes != "current version notes" {
+		t.Fatalf("current release = %+v", result.CurrentRelease)
+	}
+	if result.Release.Notes != "latest notes" {
+		t.Fatalf("latest release notes = %q", result.Release.Notes)
+	}
+
+	// When already on the latest version the same index notes are still filled.
+	result, err = client.Check(context.Background(), srv.URL+"/updates.json", "2.0.0")
+	if err != nil {
+		t.Fatalf("Check latest: %v", err)
+	}
+	if result.UpdateAvailable || result.CurrentNotes != "latest notes" {
+		t.Fatalf("latest check result = %+v", result)
+	}
+
+	// GitHub-style single release also exposes notes for a matching current version.
+	single := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v3.0.0",
+			"body":     "single notes",
+			"assets":   []map[string]any{{"name": "minihomemusic-v3.0.0-linux-amd64.tar.gz", "browser_download_url": "https://example.com/a"}},
+		})
+	}))
+	defer single.Close()
+	result, err = client.Check(context.Background(), single.URL+"/latest.json", "3.0.0")
+	if err != nil {
+		t.Fatalf("Check single: %v", err)
+	}
+	if result.CurrentNotes != "single notes" || result.CurrentRelease == nil || result.CurrentRelease.Version != "3.0.0" {
+		t.Fatalf("single current notes = %+v", result)
+	}
+}
+
 func TestSelectAssetPrefersArchiveAndMatchesArchExactly(t *testing.T) {
 	assets := []Asset{
 		{Name: "minihomemusic-v1.0.31-linux-amd64", URL: "https://example.com/raw"},

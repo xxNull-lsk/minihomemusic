@@ -1942,6 +1942,15 @@ export function SettingsView({
   const updateAvailableVersion = updateCheckResult
     ? normalizeVersion(updateCheckResult.latest_version || updateCheckResult.release?.version)
     : ''
+  const updateCurrentNotes =
+    updateCheckResult?.current_notes || updateCheckResult?.current_release?.notes || ''
+  const updateCurrentVersion = updateCheckResult
+    ? normalizeVersion(
+        updateCheckResult.current_release?.version ||
+          updateCheckResult.current_version ||
+          system.version,
+      )
+    : normalizeVersion(system.version)
   const updateLatestVersion = updateCheckResult
     ? normalizeVersion(
         updateCheckResult.latest_version ||
@@ -3664,6 +3673,21 @@ export function SettingsView({
                 当前已是最新版本 v{updateLatestVersion || normalizeVersion(system.version)}
               </p>
             )
+          ) : null}
+          {updateCheckResult && updateCurrentNotes ? (
+            <div className="update-current">
+              <div className="update-release-head">
+                <div>
+                  <strong>当前版本 v{updateCurrentVersion} 更新内容</strong>
+                  {updateCheckResult.current_release?.published_at ? (
+                    <span>
+                      发布于 {formatDateTime(updateCheckResult.current_release.published_at)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <div className="update-notes">{updateCurrentNotes}</div>
+            </div>
           ) : null}
           {upgrade ? (
             <div className={cx('update-progress', `is-${upgrade.phase}`)} role="status">
