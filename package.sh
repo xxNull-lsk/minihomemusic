@@ -18,6 +18,13 @@ usage() {
   cat <<'EOF'
 用法: ./package.sh [选项] [目标 ...]
 
+选项:
+  --yes, -y            跳过更新记录确认，直接继续打包
+  --preview            只生成并打印更新记录后退出，不构建、不修改仓库
+  --notes-file FILE    使用指定文件作为本次更新记录（仍会打印并确认）
+  --version X.Y.Z      指定打包版本号（不递增，用于重新打包同一版本）
+  -h, --help           显示本帮助
+
 目标平台（省略时默认打包全部平台）:
   all                 全部支持平台
   host                当前宿主平台
@@ -40,17 +47,24 @@ usage() {
   ./package.sh linux/arm64 windows/amd64        # 只打包指定平台
   ./package.sh host                             # 只打包当前平台
 
-打包完成后会自动：
-  1. 调用 opencode 归纳当前版本的更新内容；
-  2. 生成/更新仓库根目录的 updates.json 并复制到 dist/updates.json
-     （升级文件与 JSON 位于同一目录，JSON 记录每个版本的更新内容）；
-  3. 生成/更新仓库根目录的 update.md，按历史版本记录所有版本的更新内容，
-     并随发布包一起携带、安装到安装目录、在 Web 设置页“关于”中查看；
-  4. 更新 VERSION，提交当前改动（提交信息为更新内容）并创建本地 tag v<版本>。
+打包流程：
+  1. 对比上一个 tag 以来的代码改动（Git diff 摘要，而非仅提交信息）
+     生成当前版本的更新记录，并打印出来等待确认；
+     可在确认提示中直接确认、编辑或重新生成（--yes 可跳过确认）；
+  2. 构建前端并交叉编译各平台发布包；
+  3. 打包产物只保留部署压缩包（.tar.gz / .zip）、updates.json、update.md
+     与 SHA256SUMS，不保留独立可执行文件；
+  4. 生成/更新仓库根目录和 dist/ 下的 updates.json（记录每个版本的更新内容），
+     以及仓库根目录和 dist/ 下的 update.md（记录所有历史版本更新内容）；
+  5. 更新 VERSION，提交当前改动（提交信息为更新内容）并创建本地 tag v<版本>。
 
 环境变量:
-  PACKAGE_SKIP_GIT=1    跳过自动提交和本地 tag（仅用于本地验证）
-  PACKAGE_OPENCODE=0    跳过 opencode，回退到 Git 提交记录生成更新内容
+  PACKAGE_YES=1          跳过更新记录确认（等同 --yes）
+  PACKAGE_PREVIEW=1      只生成并打印更新记录（等同 --preview）
+  PACKAGE_NOTES_FILE=... 指定更新记录文件（等同 --notes-file）
+  PACKAGE_VERSION=X.Y.Z  指定打包版本号（等同 --version）
+  PACKAGE_SKIP_GIT=1     跳过自动提交和本地 tag（仅用于本地验证）
+  PACKAGE_OPENCODE=0     跳过 opencode，回退到 Git 提交记录生成更新内容
 EOF
 }
 
@@ -178,27 +192,134 @@ clean_release_notes() {
   ' | sed -e 's/[[:space:]]*$//'
 }
 
+normalize_notes_file() {
+  local file="$1"
+  local tmp="${file}.tmp"
+  awk '
+    {
+      lines[NR] = $0
+      if ($0 ~ /[^[:space:]]/) {
+        if (!first) first = NR
+        last = NR
+      }
+    }
+    END {
+      if (first) {
+        for (i = first; i <= last; i++) {
+          line = lines[i]
+          sub(/[[:space:]]+$/, "", line)
+          print line
+        }
+      }
+    }
+  ' "$file" > "$tmp"
+  mv "$tmp" "$file"
+}
+
+# Build a compact, readable digest from the actual git diff since the previous
+# release tag. This is what release notes are generated from, so changes that
+# are not described in commit messages are still reflected.
+collect_code_diff_digest() {
+  local prev_tag="$1"
+  local out_file="$2"
+  local awk_locale="C.UTF-8"
+  : > "$out_file"
+  [ -n "$prev_tag" ] || return 0
+  if ! locale -a 2>/dev/null | grep -qiE '^C\.utf-?8$'; then
+    awk_locale="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -n 1 || true)"
+  fi
+  [ -n "$awk_locale" ] || awk_locale="C"
+  git -C "$ROOT_DIR" diff --unified=0 "$prev_tag" -- . \
+    ':(exclude)updates.json' \
+    ':(exclude)update.md' \
+    ':(exclude)RELEASE_NOTES.md' \
+    ':(exclude)VERSION' \
+    ':(exclude)minihomemusic/web/package-lock.json' \
+    ':(exclude)*_test.go' \
+    ':(exclude)minihomemusic/web/src/styles.css' \
+    2>/dev/null | LC_ALL="$awk_locale" awk '
+    function flush(   i, n) {
+      if (header != "" && total < limit) {
+        print "\n【文件】" header
+        n = zhcount < 14 ? zhcount : 14
+        for (i = 1; i <= n && total < limit; i++) { print zh[i]; total++ }
+        n = othercount < 8 ? othercount : 8
+        for (i = 1; i <= n && total < limit; i++) { print other[i]; total++ }
+      }
+      header = ""
+      zhcount = 0
+      othercount = 0
+    }
+    BEGIN { limit = 200; total = 0 }
+    /^diff --git / {
+      flush()
+      header = $0
+      sub(/^diff --git a\//, "", header)
+      sub(/ b\/.*/, "", header)
+      next
+    }
+    /^(index |--- |\+\+\+ |@@|new file|deleted file|old mode|new mode|similarity)/ { next }
+    /^[+-]/ {
+      sign = substr($0, 1, 1)
+      line = substr($0, 2)
+      gsub(/\t/, "  ", line)
+      sub(/[[:space:]]+$/, "", line)
+      if (line ~ /^[[:space:]]*$/) next
+      keep = 0
+      if (line ~ /(^|[^A-Za-z])(func|type|interface|export)[[:space:]]/) keep = 1
+      if (line ~ /\/api\// || line ~ /HandleFunc|Handle\(|mux\./) keep = 1
+      if (line ~ /userVariables|configActions|matchQuery|examples:|help:|description:|intro:/) keep = 1
+      if (line ~ /^[[:space:]]*\/\// && length(line) > 8) keep = 1
+      if (line ~ /[^ -~]/) keep = 1
+      if (!keep) next
+      if (length(line) > 140) line = substr(line, 1, 137) "..."
+      key = sign line
+      if (key in seen) next
+      seen[key] = 1
+      if (line ~ /[^ -~]/) {
+        zhcount++
+        if (zhcount <= 14) zh[zhcount] = sign " " line
+      } else {
+        othercount++
+        if (othercount <= 8) other[othercount] = sign " " line
+      }
+      next
+    }
+    END { flush() }
+  ' > "$out_file" || true
+}
+
 generate_release_notes() {
   local version="$1"
   local output_file="$2"
   local notes=""
   local prompt=""
   local opencode_bin=""
-  local last_tag=""
+  local prev_tag=""
   local fallback=""
   local commits=""
   local changes=""
   local diffstat=""
+  local changed_files=""
+  local code_digest=""
   if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    last_tag="$(git -C "$ROOT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
-    if [ -n "$last_tag" ]; then
-      commits="$(git -C "$ROOT_DIR" log --pretty=format:'- %h %s' "${last_tag}..HEAD" 2>/dev/null | head -n 80 || true)"
+    # Use the previous release tag, never the tag of the version being built,
+    # so re-packaging the same version still diffs against the last release.
+    prev_tag="$(git -C "$ROOT_DIR" describe --tags --abbrev=0 --exclude "v${version}" --exclude "${version}" HEAD 2>/dev/null || true)"
+    if [ -z "$prev_tag" ]; then
+      prev_tag="$(git -C "$ROOT_DIR" tag --list 'v*' --sort=-v:refname 2>/dev/null | grep -v -x -e "v${version}" -e "${version}" | head -n 1 || true)"
+    fi
+    if [ -n "$prev_tag" ]; then
+      commits="$(git -C "$ROOT_DIR" log --pretty=format:'- %h %s' "${prev_tag}..HEAD" 2>/dev/null | head -n 60 || true)"
+      diffstat="$(git -C "$ROOT_DIR" diff --stat "$prev_tag" -- . ':(exclude)updates.json' ':(exclude)update.md' 2>/dev/null | head -n 60 || true)"
+      changed_files="$(git -C "$ROOT_DIR" diff --name-status "$prev_tag" -- . ':(exclude)updates.json' ':(exclude)update.md' 2>/dev/null | head -n 80 || true)"
+      collect_code_diff_digest "$prev_tag" "$WORK_DIR/code_diff_digest.txt"
+      code_digest="$(head -n 220 "$WORK_DIR/code_diff_digest.txt" 2>/dev/null || true)"
     fi
     if [ -z "$commits" ]; then
       commits="$(git -C "$ROOT_DIR" log --pretty=format:'- %h %s' -20 2>/dev/null || true)"
     fi
-    changes="$(git -C "$ROOT_DIR" status --short 2>/dev/null | head -n 80 || true)"
-    diffstat="$(git -C "$ROOT_DIR" diff --stat 2>/dev/null | head -n 40 || true)"
+    changes="$(git -C "$ROOT_DIR" status --short 2>/dev/null | head -n 60 || true)"
   fi
   if [ "${PACKAGE_OPENCODE:-1}" != "0" ] && opencode_bin="$(command -v "${OPENCODE:-opencode}" 2>/dev/null)"; then
     # 在隔离目录中调用 opencode，禁用全局重型 MCP，并使用不带工具的 summary 子代理，
@@ -224,28 +345,31 @@ generate_release_notes() {
 }
 JSON
     prompt="$(cat <<EOF
-请根据下面的仓库改动信息，为 MiniHomeMusic v${version} 生成面向用户的发布更新内容。
+请根据下面的仓库信息，为 MiniHomeMusic v${version} 生成面向用户的中文发布更新记录。
 要求：
-- 使用简体中文 Markdown，用简洁的条目列出主要变化。
-- 只输出更新内容正文，不要版本标题、日期、代码块围栏或额外解释。
+- 使用简体中文 Markdown，按类别分组（例如 **新增功能**、**改进与优化**），每组用“- ”条目列出。
+- 必须依据【代码改动摘要】和【变更文件列表】归纳真实发生的变化，不能只复述提交信息；提交信息仅作参考。
+- 条目要具体说明用户能感知到的功能、行为或界面变化，每条一句话；至少 6 条，不要写“完善功能”“优化体验”这类空泛表述。
+- 只输出更新记录正文，不要版本标题、日期、代码块围栏或额外解释。
 - 只根据给定信息归纳，不要调用工具，不要修改任何文件。
 
-【${last_tag:+自上次发布 ${last_tag} 以来的}提交】
+【${prev_tag:+自上次发布 ${prev_tag} 以来的}提交】
 ${commits:-（无）}
 
-【未提交改动】
-${changes:-（无）}
-
-【未提交改动的文件统计】
+【自上次发布${prev_tag:+ ${prev_tag} }以来的代码改动统计】
 ${diffstat:-（无）}
+
+【变更文件列表】
+${changed_files:-（无）}
+
+【代码改动摘要（节选自 git diff，+ 为新增，- 为删除）】
+${code_digest:-（无）}
 EOF
 )"
     local -a opencode_cmd=("$opencode_bin" run --auto --agent summary --title "release-v${version}" "$prompt")
-    echo "==> 调用 opencode 生成 v${version} 的更新内容"
+    echo "==> 调用 opencode 对比${prev_tag:+ ${prev_tag} 以来的}代码改动生成 v${version} 的更新记录"
     printf '    工作目录：%s\n' "$opencode_dir"
-    printf '    执行命令：'
-    printf '%q ' "${opencode_cmd[@]}"
-    printf '\n'
+    printf '    执行命令：%s run --auto --agent summary --title %q\n' "$opencode_bin" "release-v${version}"
     if notes="$(cd "$opencode_dir" && "${opencode_cmd[@]}" 2>"$WORK_DIR/opencode.log")"; then
       notes="$(printf '%s\n' "$notes" | clean_release_notes)"
     else
@@ -263,8 +387,8 @@ EOF
   fi
   if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
     if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-      if [ -n "$last_tag" ]; then
-        fallback="$(git -C "$ROOT_DIR" log --pretty=format:'- %s' "${last_tag}..HEAD" 2>/dev/null || true)"
+      if [ -n "$prev_tag" ]; then
+        fallback="$(git -C "$ROOT_DIR" log --pretty=format:'- %s' "${prev_tag}..HEAD" 2>/dev/null || true)"
       fi
       if [ -z "$fallback" ]; then
         fallback="$(git -C "$ROOT_DIR" log --pretty=format:'- %s' -10 2>/dev/null || true)"
@@ -277,6 +401,102 @@ EOF
     fi
   fi
   printf '%s\n' "$notes" > "$output_file"
+  normalize_notes_file "$output_file"
+}
+
+print_release_notes_preview() {
+  local version="$1"
+  local notes_file="$2"
+  local date_text="$3"
+  printf '\n========== v%s 更新记录（%s）==========\n\n' "$version" "$date_text"
+  printf '## v%s · %s\n\n' "$version" "$date_text"
+  cat "$notes_file"
+  printf '\n=========================================\n'
+  printf '（以上为本次写入 update.md 的 v%s 条目，历史版本记录会保留）\n' "$version"
+}
+
+edit_release_notes() {
+  local notes_file="$1"
+  local editor="${EDITOR:-${VISUAL:-}}"
+  if [ -z "$editor" ]; then
+    local candidate
+    for candidate in vi vim nano; do
+      if command -v "$candidate" >/dev/null 2>&1; then
+        editor="$candidate"
+        break
+      fi
+    done
+  fi
+  if [ -z "$editor" ]; then
+    echo "未找到可用编辑器，请设置 EDITOR 环境变量后重试。" >&2
+    return 1
+  fi
+  local backup="${notes_file}.bak"
+  cp "$notes_file" "$backup"
+  local -a editor_cmd
+  read -r -a editor_cmd <<< "$editor"
+  if ! "${editor_cmd[@]}" "$notes_file"; then
+    warn "编辑器异常退出，已保留原更新记录"
+    cp "$backup" "$notes_file"
+    rm -f "$backup"
+    return 1
+  fi
+  normalize_notes_file "$notes_file"
+  if [ -z "$(tr -d '[:space:]' < "$notes_file")" ]; then
+    warn "更新记录不能为空，已恢复原内容"
+    cp "$backup" "$notes_file"
+    rm -f "$backup"
+    return 1
+  fi
+  rm -f "$backup"
+  echo "==> 已保存编辑后的更新记录"
+  return 0
+}
+
+confirm_release_notes() {
+  local version="$1"
+  local notes_file="$2"
+  local date_text="$3"
+  print_release_notes_preview "$version" "$notes_file" "$date_text"
+  if [ "${PACKAGE_YES:-0}" = "1" ]; then
+    echo "==> 已按 --yes / PACKAGE_YES=1 跳过更新记录确认"
+    return 0
+  fi
+  if [ ! -t 0 ]; then
+    echo "当前不是交互终端，无法确认更新记录；未构建、未修改任何文件。" >&2
+    echo "请先用 --preview 查看，确认后通过 --notes-file 指定记录并加 --yes 继续，或在交互终端运行本脚本。" >&2
+    exit 1
+  fi
+  local answer
+  while true; do
+    printf '\n请确认以上更新记录： [Y]确认并继续打包 / [e]编辑 / [r]重新生成 / [q]退出（默认 Y）: '
+    if ! IFS= read -r answer; then
+      printf '\n未读取到输入，已取消打包，未修改任何文件。\n' >&2
+      exit 1
+    fi
+    case "${answer:-Y}" in
+      y|Y|yes|YES|确认)
+        return 0
+        ;;
+      e|E|edit|编辑)
+        if edit_release_notes "$notes_file"; then
+          print_release_notes_preview "$version" "$notes_file" "$date_text"
+        fi
+        ;;
+      r|R|regen|regenerate|重新生成)
+        echo "==> 重新对比代码改动生成更新记录"
+        generate_release_notes "$version" "$notes_file"
+        print_release_notes_preview "$version" "$notes_file" "$date_text"
+        ;;
+      q|Q|quit|退出)
+        echo "已取消打包，未修改任何文件。"
+        exit 1
+        ;;
+      *)
+        echo "请输入 Y（确认）、e（编辑）、r（重新生成）或 q（退出）"
+        ;;
+    esac
+  done
 }
 
 update_changelog_markdown() {
@@ -554,36 +774,53 @@ finalize_git_release() {
 }
 
 TARGET_INPUTS=()
-if [ $# -gt 0 ]; then
-  for arg in "$@"; do
-    case "$arg" in
-      -h|--help) usage; exit 0 ;;
-      --all) TARGET_INPUTS+=("all") ;;
-      --host) TARGET_INPUTS+=("host") ;;
-      *) TARGET_INPUTS+=("$arg") ;;
-    esac
-  done
-elif [ -n "${TARGETS:-}" ]; then
+VERSION_OVERRIDE="${PACKAGE_VERSION:-}"
+NOTES_INPUT="${PACKAGE_NOTES_FILE:-}"
+PACKAGE_YES="${PACKAGE_YES:-0}"
+PACKAGE_PREVIEW="${PACKAGE_PREVIEW:-0}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --all) TARGET_INPUTS+=("all"); shift ;;
+    --host) TARGET_INPUTS+=("host"); shift ;;
+    --yes|-y) PACKAGE_YES=1; shift ;;
+    --preview|--preview-notes) PACKAGE_PREVIEW=1; shift ;;
+    --notes-file)
+      if [ $# -lt 2 ]; then
+        echo "--notes-file 需要一个文件路径" >&2
+        exit 2
+      fi
+      NOTES_INPUT="$2"
+      shift 2
+      ;;
+    --notes-file=*) NOTES_INPUT="${1#*=}"; shift ;;
+    --version)
+      if [ $# -lt 2 ]; then
+        echo "--version 需要一个版本号（如 1.0.33）" >&2
+        exit 2
+      fi
+      VERSION_OVERRIDE="$2"
+      shift 2
+      ;;
+    --version=*) VERSION_OVERRIDE="${1#*=}"; shift ;;
+    --) shift; while [ $# -gt 0 ]; do TARGET_INPUTS+=("$1"); shift; done ;;
+    -*)
+      echo "未知选项: $1（运行 ./package.sh --help 查看用法）" >&2
+      exit 2
+      ;;
+    *) TARGET_INPUTS+=("$1"); shift ;;
+  esac
+done
+
+if [ "${#TARGET_INPUTS[@]}" -eq 0 ] && [ -n "${TARGETS:-}" ]; then
   TARGETS_NORMALIZED="${TARGETS//,/ }"
   set -f
   for item in $TARGETS_NORMALIZED; do
     [ -n "$item" ] && TARGET_INPUTS+=("$item")
   done
   set +f
-elif [ -n "${GOOS:-}" ] || [ -n "${GOARCH:-}" ]; then
-  GO_BIN="$(find_go)"
-  HOST_GOOS_FOR_ENV="$(env -u GOOS -u GOARCH "$GO_BIN" env GOOS)"
-  HOST_GOARCH_FOR_ENV="$(env -u GOOS -u GOARCH "$GO_BIN" env GOARCH)"
-  TARGET_INPUTS+=("${GOOS:-$HOST_GOOS_FOR_ENV}/${GOARCH:-$HOST_GOARCH_FOR_ENV}")
-else
-  TARGET_INPUTS=("all")
 fi
-
-GO_BIN="$(find_go)"
-NPM_BIN="$(find_npm)"
-NODE_BIN="$(find_node)"
-HOST_GOOS="$(env -u GOOS -u GOARCH "$GO_BIN" env GOOS)"
-HOST_GOARCH="$(env -u GOOS -u GOARCH "$GO_BIN" env GOARCH)"
 
 if [ ! -f "$VERSION_FILE" ]; then
   printf '1.0.0\n' > "$VERSION_FILE"
@@ -593,7 +830,67 @@ if [[ ! "$CURRENT_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
   echo "版本文件 $VERSION_FILE 格式错误: $CURRENT_VERSION（应为 x.y.z）" >&2
   exit 1
 fi
-NEXT_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
+if [ -n "$VERSION_OVERRIDE" ]; then
+  NEXT_VERSION="${VERSION_OVERRIDE#v}"
+  if [[ ! "$NEXT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "指定的版本号格式错误: $VERSION_OVERRIDE（应为 x.y.z）" >&2
+    exit 1
+  fi
+  if [ "$NEXT_VERSION" = "$CURRENT_VERSION" ]; then
+    echo "==> 指定重新打包版本 v${NEXT_VERSION}（不递增版本号）"
+  else
+    echo "==> 指定打包版本 v${NEXT_VERSION}（当前 VERSION 为 ${CURRENT_VERSION}）"
+  fi
+else
+  NEXT_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
+fi
+
+WORK_DIR="$(mktemp -d)"
+cleanup() {
+  rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT
+RELEASE_NOTES_FILE="$WORK_DIR/release_notes.txt"
+CHANGELOG_STAGE_FILE="$WORK_DIR/update.md"
+RELEASE_DATE="$(date +%F)"
+
+if [ -n "$NOTES_INPUT" ]; then
+  if [ ! -f "$NOTES_INPUT" ]; then
+    echo "未找到指定的更新记录文件：$NOTES_INPUT" >&2
+    exit 1
+  fi
+  cp "$NOTES_INPUT" "$RELEASE_NOTES_FILE"
+  normalize_notes_file "$RELEASE_NOTES_FILE"
+  if [ -z "$(tr -d '[:space:]' < "$RELEASE_NOTES_FILE")" ]; then
+    echo "更新记录文件为空：$NOTES_INPUT" >&2
+    exit 1
+  fi
+  echo "==> 使用指定的更新记录文件：$NOTES_INPUT"
+else
+  generate_release_notes "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
+fi
+
+if [ "$PACKAGE_PREVIEW" = "1" ]; then
+  print_release_notes_preview "$NEXT_VERSION" "$RELEASE_NOTES_FILE" "$RELEASE_DATE"
+  echo "==> 仅预览模式（--preview）：未构建、未修改任何文件。"
+  exit 0
+fi
+
+confirm_release_notes "$NEXT_VERSION" "$RELEASE_NOTES_FILE" "$RELEASE_DATE"
+
+GO_BIN="$(find_go)"
+NPM_BIN="$(find_npm)"
+NODE_BIN="$(find_node)"
+HOST_GOOS="$(env -u GOOS -u GOARCH "$GO_BIN" env GOOS)"
+HOST_GOARCH="$(env -u GOOS -u GOARCH "$GO_BIN" env GOARCH)"
+
+if [ "${#TARGET_INPUTS[@]}" -eq 0 ]; then
+  if [ -n "${GOOS:-}" ] || [ -n "${GOARCH:-}" ]; then
+    TARGET_INPUTS+=("${GOOS:-$HOST_GOOS}/${GOARCH:-$HOST_GOARCH}")
+  else
+    TARGET_INPUTS=("all")
+  fi
+fi
 
 T_GOOS=()
 T_GOARCH=()
@@ -649,17 +946,8 @@ if [ "${#T_LABEL[@]}" -eq 0 ]; then
   exit 1
 fi
 
-WORK_DIR="$(mktemp -d)"
-cleanup() {
-  rm -rf "$WORK_DIR"
-}
-trap cleanup EXIT
-
-RELEASE_NOTES_FILE="$WORK_DIR/release_notes.txt"
-CHANGELOG_STAGE_FILE="$WORK_DIR/update.md"
-generate_release_notes "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
-update_changelog_markdown "$CHANGELOG_STAGE_FILE" "$NEXT_VERSION" "$RELEASE_NOTES_FILE" "$(date +%F)"
-echo "==> 已生成历史更新记录：$CHANGELOG_FILE"
+update_changelog_markdown "$CHANGELOG_STAGE_FILE" "$NEXT_VERSION" "$RELEASE_NOTES_FILE" "$RELEASE_DATE"
+echo "==> 已生成历史更新记录（打包完成后写入 $CHANGELOG_FILE 和 $DIST_DIR/update.md）"
 
 echo "==> 构建前端（npm ci + build）"
 (
@@ -675,8 +963,6 @@ mkdir -p "$BUILD_ROOT" "$PKG_ROOT_BASE"
 
 PKG_NAME="minihomemusic"
 SHA_FILES=()
-HOST_LINK_TARGET=""
-BUILT_RAW=()
 BUILT_ARCHIVES=()
 
 for ((i = 0; i < ${#T_LABEL[@]}; i++)); do
@@ -706,10 +992,8 @@ for ((i = 0; i < ${#T_LABEL[@]}; i++)); do
 
   ARTIFACT_BASE="${PKG_NAME}-v${NEXT_VERSION}-${TARGET_LABEL}"
   if [ "$TARGET_OS" = "windows" ]; then
-    BIN_ARTIFACT="$DIST_DIR/${ARTIFACT_BASE}.exe"
     ARCHIVE_ARTIFACT="$DIST_DIR/${ARTIFACT_BASE}.zip"
   else
-    BIN_ARTIFACT="$DIST_DIR/${ARTIFACT_BASE}"
     ARCHIVE_ARTIFACT="$DIST_DIR/${ARTIFACT_BASE}.tar.gz"
   fi
 
@@ -762,17 +1046,22 @@ for ((i = 0; i < ${#T_LABEL[@]}; i++)); do
     tar -C "$PKG_PARENT" -czf "$ARCHIVE_PATH" "$PKG_NAME"
   fi
 
-  cp "$BUILD_BIN" "$BIN_ARTIFACT"
-  chmod 0755 "$BIN_ARTIFACT"
   cp "$ARCHIVE_PATH" "$ARCHIVE_ARTIFACT"
-  SHA_FILES+=("$(basename "$BIN_ARTIFACT")" "$(basename "$ARCHIVE_ARTIFACT")")
-  BUILT_RAW+=("$BIN_ARTIFACT")
+  SHA_FILES+=("$(basename "$ARCHIVE_ARTIFACT")")
   BUILT_ARCHIVES+=("$ARCHIVE_ARTIFACT")
-
-  if [ "$TARGET_OS" = "$HOST_GOOS" ] && [ "$TARGET_ARCH" = "$HOST_GOARCH" ]; then
-    HOST_LINK_TARGET="$(basename "$BIN_ARTIFACT")"
-  fi
 done
+
+# Only deployment archives, JSON and markdown are kept; standalone executables
+# are intermediate build artifacts and are removed from dist/.
+shopt -s nullglob
+for existing in "$DIST_DIR"/minihomemusic-v*; do
+  case "${existing##*/}" in
+    *.tar.gz|*.zip|*.json|*.md) ;;
+    *) rm -f "$existing" ;;
+  esac
+done
+shopt -u nullglob
+rm -f "$DIST_DIR/minihomemusic"
 
 if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1; then
   SHA_TMP="$DIST_DIR/SHA256SUMS.tmp"
@@ -787,11 +1076,8 @@ if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || 
   mv "$SHA_TMP" "$DIST_DIR/SHA256SUMS"
 fi
 
-if [ -n "$HOST_LINK_TARGET" ]; then
-  ln -sfn "$HOST_LINK_TARGET" "$DIST_DIR/minihomemusic"
-fi
-
 cp "$CHANGELOG_STAGE_FILE" "$CHANGELOG_FILE"
+cp "$CHANGELOG_STAGE_FILE" "$DIST_DIR/update.md"
 update_release_index "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 
 printf '%s\n' "$NEXT_VERSION" > "$VERSION_FILE.tmp"
@@ -802,14 +1088,11 @@ finalize_git_release "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 echo "打包完成："
 echo "  版本：${NEXT_VERSION}（下次打包将递增为最后一组数字 +1）"
 echo "  语音插件：发布包内置入 examples/voice-plugins/$VOICE_PLUGIN_NAME"
-echo "  更新记录：$CHANGELOG_FILE（已内置到每个发布包）"
-for ((i = 0; i < ${#BUILT_RAW[@]}; i++)); do
-  echo "  二进制：${BUILT_RAW[$i]}"
-  echo "  压缩包：${BUILT_ARCHIVES[$i]}"
+echo "  更新记录：$CHANGELOG_FILE（已内置到每个发布包，并复制到 $DIST_DIR/update.md）"
+for ((i = 0; i < ${#BUILT_ARCHIVES[@]}; i++)); do
+  echo "  部署包：${BUILT_ARCHIVES[$i]}"
 done
-if [ -n "$HOST_LINK_TARGET" ]; then
-  echo "  最新链接：${DIST_DIR}/minihomemusic -> ${HOST_LINK_TARGET}"
-fi
+echo "  （不保留独立可执行文件，仅保留部署压缩包、updates.json、update.md 与 SHA256SUMS）"
 echo "  校验值：${DIST_DIR}/SHA256SUMS"
 echo "  更新索引：${DIST_DIR}/updates.json"
 echo "  版本文件：${VERSION_FILE}"

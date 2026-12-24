@@ -1,84 +1,49 @@
 {
   "name": "MiniHomeMusic",
   "latest_version": "1.0.33",
-  "updated_at": "2026-12-24T14:24:53.124Z",
+  "updated_at": "2026-12-24T14:37:10.168Z",
   "versions": [
     {
       "version": "1.0.33",
       "tag_name": "v1.0.33",
       "name": "v1.0.33",
-      "published_at": "2026-12-24T14:24:53.124Z",
-      "notes": "- 语音插件功能进一步完善，提升语音控制与交互体验\n- 历史记录功能完善，记录查看与回放更稳定\n- 完善升级支持，版本更新更顺畅\n- 新增对 Home Assistant 插件的集成支持\n- 整理整体架构，模块间解耦，提升稳定性与可维护性\n- 优化安装与打包流程\n- 更新许可协议",
+      "published_at": "2026-12-24T14:37:10.168Z",
+      "notes": "**新增功能**\n- 发布包内置 Home Assistant 语音插件，填写 Home Assistant 地址和长期访问令牌后，可通过“打开客厅灯”“把主卧空调调到 26 度”“查询客厅灯状态”“家里有哪些设备”等口令控制智能家居。\n- 语音插件可声明 `userVariables` 配置项；保存脚本后，插件详情会新增「插件配置」标签页并生成对应输入框，脚本可用 `ctx.config` 读取配置值。\n- 语音插件支持 `configActions` 配置操作和 `matchQuery` 动态匹配：在 Home Assistant 插件中，可在详情页刷新设备列表、保存设备别名，并让插件按当前配置和口令判断是否命中指令。\n- 插件详情页新增「语音指令」标签页，优先展示“可以说”的示例口令，并将指令标识和匹配规则折叠显示；详情页也能展示插件提供的分组帮助说明。\n- 「系统设置 → 关于」新增历史版本更新记录，可读取安装包里的 `update.md`，查看历次版本的更新内容。\n\n**改进与优化**\n- 语音插件匹配或执行失败时，会返回具体错误提示；匹配和配置操作还增加了超时与取消处理。\n- 升级检查支持解析版本索引和发布清单并选择最新版本，在版本索引包含当前版本条目时显示当前版本对应的更新说明。\n- 小爱音箱使用的音频流令牌不再作为浏览器登录凭证；浏览器播放、播放器控制和事件接口统一要求登录会话与 CSRF 校验，令牌无效或过期时返回明确的未授权响应。\n- 发布包新增 `update.md` 历史更新记录和 Home Assistant 示例插件，安装后可直接在应用内查看更新记录，并从安装目录获取示例插件。\n\n**许可协议**\n- 项目许可证变更为 MIT + NO CLAUDE License（MITNC-1.0），在 MIT 风格条款基础上排除了 Anthropic 及其关联方等指定主体，并明确该协议属于源代码可用许可，并非 OSI 开源许可。",
       "assets": [
         {
-          "name": "minihomemusic-v1.0.33-linux-amd64",
-          "size": 17399992,
-          "sha256": "26e4d93e8595c158440fc8bd48787521bd94321c5b322c1d82c40043e49a8f19"
-        },
-        {
           "name": "minihomemusic-v1.0.33-linux-amd64.tar.gz",
-          "size": 6623762,
-          "sha256": "c654196bdfa4bc7ed624b70ddc998640c6b4f1f2d752f168a39dc8945ee9c46c"
-        },
-        {
-          "name": "minihomemusic-v1.0.33-linux-arm64",
-          "size": 16515256,
-          "sha256": "b4cd7ae821aa007888a821e57f0975509404df50ba9164249fa5375ff746e659"
+          "size": 7097554,
+          "sha256": "dcee17ea7a426baa077fecc2edda812afeb155bf119fe9daf46ca578a6353cce"
         },
         {
           "name": "minihomemusic-v1.0.33-linux-arm64.tar.gz",
-          "size": 6076670,
-          "sha256": "8cca8a070fcba70660f5d35ea2df3364ddf30401fc5bb7029531bcdd17d1f1d7"
-        },
-        {
-          "name": "minihomemusic-v1.0.33-linux-arm",
-          "size": 16711864,
-          "sha256": "3a4effbda4ff8b9cd0cc0d270f61157e771f10c7b9f026955dc8e2ad8d2d1b7c"
+          "size": 6398990,
+          "sha256": "86d89ee0251d49cc26edda57b8af5b80cc048ddf4dd05fe087a94acecc7fb0dc"
         },
         {
           "name": "minihomemusic-v1.0.33-linux-arm.tar.gz",
-          "size": 6248050,
-          "sha256": "8f4c5564257d669093a27312d3e77e3b806d3797b0f996987e12a81d66527500"
-        },
-        {
-          "name": "minihomemusic-v1.0.33-darwin-amd64",
-          "size": 17759648,
-          "sha256": "bc2892c417da653194c160ce76ee2b937208ebebc4ab9f3e478c3056274c4d9c"
+          "size": 6755788,
+          "sha256": "e4318f19fd00999ddec3671c9aa8ba90899bd0dae295e0854e962445652546ee"
         },
         {
           "name": "minihomemusic-v1.0.33-darwin-amd64.tar.gz",
-          "size": 6725078,
-          "sha256": "6bf7b17226a0f7503799358daf8c98d24b8fde4665f9befb3d4c8b74f7d867fa"
-        },
-        {
-          "name": "minihomemusic-v1.0.33-darwin-arm64",
-          "size": 17006626,
-          "sha256": "aa999ef723f9bebb51558b5b01e3a999c7dc28393e8bea6a5bb5a7cb40ed07c0"
+          "size": 7189925,
+          "sha256": "03da1fd377ba79b645b5d8a93fc555cc54a21a16477503536beffc637d834492"
         },
         {
           "name": "minihomemusic-v1.0.33-darwin-arm64.tar.gz",
-          "size": 6311503,
-          "sha256": "c9333ef023fedcb112be6cb21abbb88d1e77dbec0578d31f170877f5b2e2c2e5"
-        },
-        {
-          "name": "minihomemusic-v1.0.33-windows-amd64.exe",
-          "size": 17818112,
-          "sha256": "6abf09db99a6f0e75bfc0c1d5923cbd49c0faef52cb6f692106e81dc977c92f9"
+          "size": 6631988,
+          "sha256": "2d7bced304c7495f79380e1178ba66e32b38aa2dd8104e6d69a40ddfd723d238"
         },
         {
           "name": "minihomemusic-v1.0.33-windows-amd64.zip",
-          "size": 6732219,
-          "sha256": "0fce95d9558086409a8057ed00a19aecc4fe11520464bc3ccfd91faa823eef79"
-        },
-        {
-          "name": "minihomemusic-v1.0.33-windows-arm64.exe",
-          "size": 16716800,
-          "sha256": "ca8ee5f6e6dc64de9e8a13bfe0f430eb60ed6dc303451f1118efbb50f594fbdb"
+          "size": 7219926,
+          "sha256": "a3deb6f1075bb3f7e9a333adfda5231136950457171defdaa77a1f588024e936"
         },
         {
           "name": "minihomemusic-v1.0.33-windows-arm64.zip",
-          "size": 6103530,
-          "sha256": "f322f0c808e29bff013897a77a3d5913b2720e41fdb46366fc771cee2346ddfa"
+          "size": 6444867,
+          "sha256": "0e593849509484205044b4979063b831deb1f81042ce43fd5e679cc1fa7b5a59"
         }
       ]
     },
