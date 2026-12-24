@@ -119,6 +119,10 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	if len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
 		t.Fatalf("plugin config actions = %+v", info.ConfigActions)
 	}
+	if info.Help == nil || info.Help.Intro == "" || len(info.Help.Sections) != 5 ||
+		info.Help.Sections[0].Title != "首次使用（4 步）" || len(info.Help.Sections[0].Items) != 4 {
+		t.Fatalf("plugin help = %+v", info.Help)
+	}
 	if len(info.Commands) != 7 || len(info.Commands[0].Examples) != 2 || info.Commands[0].Examples[0] != "刷新智能家居设备" {
 		t.Fatalf("plugin command examples = %+v", info.Commands)
 	}

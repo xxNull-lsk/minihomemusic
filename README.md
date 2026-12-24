@@ -136,7 +136,7 @@ sudo ./install.sh
 
 如果当前运行的是还没有网页升级功能的旧版本，下载新发布包解压后重新运行一次 `install.sh` 即可完成升级（参见 [install.md](install.md)）：脚本会自动识别已有安装目录，保留原有配置、音乐、登录令牌、收藏与插件以及服务启动参数，备份当前程序后原子替换；新版本启动失败会自动恢复旧版本，旧版 `setting.json` 也会在首次启动时自动迁移并备份为 `setting.json.bak`。
 
-发布打包请使用仓库根目录的 `./package.sh`：打包时会调用 `opencode` 自动归纳当前版本的更新内容，生成/更新记录各版本更新内容的 JSON 索引 `updates.json`（并复制为 `dist/updates.json`，与升级文件同级），完成后会自动提交当前改动（提交信息即更新内容）并创建本地 tag `v<版本>`。
+发布打包请使用仓库根目录的 `./package.sh`：每个平台的发布包都会带上 Home Assistant 语音插件（`examples/voice-plugins/home-assistant.js`），打包时会调用 `opencode` 自动归纳当前版本的更新内容，生成/更新记录各版本更新内容的 JSON 索引 `updates.json`（并复制为 `dist/updates.json`，与升级文件同级），完成后会自动提交当前改动（提交信息即更新内容）并创建本地 tag `v<版本>`。
 
 ### 用手机当遥控器
 

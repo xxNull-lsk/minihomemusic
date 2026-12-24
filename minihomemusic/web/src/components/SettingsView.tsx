@@ -1418,7 +1418,13 @@ export function SettingsView({
         })
       } else {
         const pluginName = result.plugin_name || result.plugin_id || '语音插件'
-        const command = result.command_id ? `（指令 ${result.command_id}）` : ''
+        const matchedPlugin = voicePlugins.find((plugin) => plugin.id === result.plugin_id)
+        const matchedCommand = matchedPlugin?.commands?.find(
+          (command) => command.id === result.command_id,
+        )
+        const command = result.command_id
+          ? ` · ${matchedCommand?.description || `指令 ${result.command_id}`}`
+          : ''
         const output =
           result.result !== undefined && result.result !== ''
             ? `返回：${result.result}`
@@ -2146,43 +2152,57 @@ export function SettingsView({
           {activeDetailTab === 'commands' ? (
             <div className="voice-plugin-tab-panel" role="tabpanel">
               <section className="voice-plugin-detail-section">
-                <h4>语音指令（{voiceDetailPlugin.commands?.length || 0}）</h4>
+                <h4>能对它说的语音操作（{voiceDetailPlugin.commands?.length || 0}）</h4>
                 {voiceDetailPlugin.commands && voiceDetailPlugin.commands.length > 0 ? (
-                  <ul className="voice-plugin-commands">
-                    {voiceDetailPlugin.commands.map((command, index) => (
-                      <li
-                        className="voice-plugin-command"
-                        key={`${voiceDetailPlugin.id}-${command.id}-${index}`}
-                      >
-                        <div className="voice-plugin-command-title">
-                          <code>{command.id}</code>
-                          {command.description ? <strong>{command.description}</strong> : null}
-                        </div>
-                        {command.examples && command.examples.length > 0 ? (
-                          <div className="voice-plugin-examples">
-                            {command.examples.map((example, exampleIndex) => (
-                              <span
-                                className="voice-plugin-example"
-                                key={`${command.id}-example-${exampleIndex}`}
-                              >
-                                “{example}”
-                              </span>
-                            ))}
+                  <>
+                    <p className="field-hint">
+                      下面每项是一类能听懂的操作。先看“作用”，再把“示例口令”里的任意一句说给小爱音箱；同一项里的绿色标签只是不同说法，任选一句即可。
+                    </p>
+                    <ul className="voice-plugin-commands">
+                      {voiceDetailPlugin.commands.map((command, index) => (
+                        <li
+                          className="voice-plugin-command"
+                          key={`${voiceDetailPlugin.id}-${command.id}-${index}`}
+                        >
+                          <div className="voice-plugin-command-title">
+                            <span className="voice-plugin-command-label">作用</span>
+                            {command.description ? (
+                              <strong>{command.description}</strong>
+                            ) : (
+                              <code>{command.id}</code>
+                            )}
                           </div>
-                        ) : null}
-                        {command.match ? (
-                          <details className="voice-plugin-match-details">
-                            <summary>查看匹配规则</summary>
-                            <div className="voice-plugin-match-rules">
-                              {command.match.split('；').map((rule, ruleIndex) => (
-                                <em key={`${command.id}-rule-${ruleIndex}`}>{rule}</em>
+                          {command.examples && command.examples.length > 0 ? (
+                            <div className="voice-plugin-examples">
+                              <span className="voice-plugin-examples-label">示例口令（任选一句）：</span>
+                              {command.examples.map((example, exampleIndex) => (
+                                <span
+                                  className="voice-plugin-example"
+                                  key={`${command.id}-example-${exampleIndex}`}
+                                >
+                                  {example}
+                                </span>
                               ))}
                             </div>
+                          ) : null}
+                          <details className="voice-plugin-match-details">
+                            <summary>高级：指令标识与匹配规则（一般不用看）</summary>
+                            <div className="voice-plugin-command-meta">
+                              <span>指令标识：</span>
+                              <code>{command.id}</code>
+                            </div>
+                            {command.match ? (
+                              <div className="voice-plugin-match-rules">
+                                {command.match.split('；').map((rule, ruleIndex) => (
+                                  <em key={`${command.id}-rule-${ruleIndex}`}>{rule}</em>
+                                ))}
+                              </div>
+                            ) : null}
                           </details>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 ) : (
                   <p className="field-hint">该插件未声明语音指令。</p>
                 )}
@@ -2194,23 +2214,39 @@ export function SettingsView({
             <div className="voice-plugin-tab-panel" role="tabpanel">
               <section className="voice-plugin-detail-section">
                 <h4>配置帮助</h4>
-                <div className="voice-plugin-help-body">
-                  handler 内可用字段与方法：<code>ctx.rawQuery</code>、<code>ctx.query</code>、
-                  <code>ctx.arg</code>、<code>ctx.device</code>（did / device_id / name / hardware）、
-                  <code>ctx.plugin</code>（id / name）、<code>ctx.config</code>（用户在插件配置中保存的值，
-                  别名 <code>ctx.variables</code>）、<code>ctx.exec(program, args?, options?)</code>、
-                  <code>ctx.execShell(command, options?)</code>、
-                  <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
-                  <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
-                  脚本顶层可通过 <code>userVariables</code> 声明配置项（<code>key</code>、
-                  <code>name</code>、<code>hint</code>、<code>type</code> 支持 text / password / textarea，
-                  <code>group</code> 用于分组显示），通过 <code>timeout_ms</code> 配置执行超时时间
-                  （默认 30 秒，最大 5 分钟）。命令可提供 <code>examples</code> 示例口令，在“语音指令”
-                  标签页中展示。脚本可导出 <code>matchQuery(ctx, query)</code> 实现基于配置的动态口令匹配，
-                  返回 <code>{'{id, arg?, match?}'}</code> 或 <code>null</code>。
-                  内置语音口令与 AI 推荐主题唤醒命令优先级更高；已启用的语音插件按安装顺序匹配，
-                  首个命中即执行。脚本在服务端以当前用户权限运行，请只安装可信脚本。
-                </div>
+                {voiceDetailPlugin.help ? (
+                  <>
+                    {voiceDetailPlugin.help.intro ? (
+                      <p className="voice-plugin-help-intro">{voiceDetailPlugin.help.intro}</p>
+                    ) : null}
+                    {voiceDetailPlugin.help.sections?.map((section, sectionIndex) => (
+                      <section
+                        className="voice-plugin-help-section"
+                        key={`${voiceDetailPlugin.id}-help-${sectionIndex}`}
+                      >
+                        {section.title ? <h5>{section.title}</h5> : null}
+                        {section.items && section.items.length > 0 ? (
+                          <ul>
+                            {section.items.map((item, itemIndex) => (
+                              <li key={`${voiceDetailPlugin.id}-help-${sectionIndex}-${itemIndex}`}>
+                                {item}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </section>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {voiceDetailPlugin.description ? (
+                      <p className="voice-plugin-help-intro">{voiceDetailPlugin.description}</p>
+                    ) : null}
+                    <p className="field-hint">
+                      该插件没有提供详细使用说明，可以先查看“基本信息”“插件配置”和“语音指令”标签页。
+                    </p>
+                  </>
+                )}
               </section>
             </div>
           ) : null}
@@ -3724,7 +3760,8 @@ export function SettingsView({
                   <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
                   <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
                   脚本顶层可用 <code>userVariables</code> 声明配置项，通过
-                  <code>timeout_ms</code> 配置执行超时时间。
+                  <code>timeout_ms</code> 配置执行超时时间，通过 <code>help</code> 提供插件详情页的
+                  “配置帮助”内容。
                 </div>
               </details>
               {voiceEditorError ? (

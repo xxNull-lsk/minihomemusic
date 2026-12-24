@@ -129,7 +129,7 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 在 `minihomemusic/` 目录下同样可以使用 `make package`（可带 `TARGETS=...`）、`make package-all` 或 `make package-host`。脚本会按目标平台选择归档格式：Windows 输出 `.zip`，Linux / macOS 输出 `.tar.gz`。产物包括：
 
 - `dist/minihomemusic-v<版本>-<平台>`：Linux / macOS 可直接运行的单一二进制；Windows 为 `dist/minihomemusic-v<版本>-windows-<架构>.exe`
-- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
+- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、内置的 Home Assistant 语音插件 `examples/voice-plugins/home-assistant.js`、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
 - `dist/minihomemusic`：若本次打包包含当前宿主平台，则指向该平台的最新二进制的符号链接
 - `dist/SHA256SUMS`：本次生成的全部二进制与压缩包的校验值
 - 仓库根目录 `updates.json` 与 `dist/updates.json`：在线升级 JSON 索引，记录每个版本的更新内容（`notes`）、发布时间与各平台升级文件（`name` / `size` / `sha256`）；升级文件与 `dist/updates.json` 位于同一目录，索引中的资源可直接填写同级文件名
@@ -143,7 +143,7 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 
 交叉编译统一使用 `CGO_ENABLED=0`，Go 产物为静态单文件；构建前端只需要执行一次。Windows 压缩包需要系统提供 `zip` 或 `python3`，Linux / macOS 压缩包使用系统自带的 `tar`。
 
-> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。
+> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。打包前会检查 `examples/voice-plugins/home-assistant.js` 是否存在并强制复制进每个平台发布包，缺失时直接中止打包。
 
 每次成功打包后，版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），版本号保存在仓库根目录的 `VERSION` 文件中；`make build` 也会使用该版本号。
 
@@ -498,7 +498,8 @@ module.exports = {
   ```
 - 配置操作 `configActions`：脚本可在顶层声明供插件详情页面调用的配置辅助函数，例如 `configActions: { list_devices(ctx) { return [{entity_id, name, domain, state, controllable}]; } }`。插件声明 `list_devices` 后，详情页面会展示“设备列表”，支持搜索、刷新设备，并可直接在设备行填写别名后点击“保存别名”；别名按 `{"entity_id": "别名"}` 写入 `aliases` 配置项（同时兼容旧的 `{"别名": "entity_id"}` 格式）。配置操作与命令使用相同的 `ctx` 辅助方法（`ctx.http`、`ctx.config` 等），执行受插件 `timeout_ms` 限制。
 - 动态匹配 `matchQuery(ctx, query)`：可选顶层函数。声明后该插件自行根据 `ctx.config` 和规范化口令进行匹配，返回 `{id, arg?, match?}` 时执行对应指令，返回 `null` 时视为未命中（不再回退到静态 `match`），适合根据用户配置动态生成口令规则。
-- 指令示例 `examples`：命令对象可声明 `examples: ["示例口令"]`，会在详情页面“语音指令”标签页以标签形式展示；未提供时仍展示匹配规则。原正则/前缀匹配规则会折叠在“查看匹配规则”中，便于普通用户先看示例。
+- 指令示例 `examples`：命令对象可声明 `examples: ["示例口令"]`，会在详情页面“语音指令”标签页以“可以说”示例口令的形式展示；内部指令标识和原正则/前缀匹配规则折叠在“查看指令标识与匹配规则”中，便于普通用户先看能说的口令。
+- 使用说明 `help`：脚本顶层可声明 `help: { intro: "简介", sections: [{ title: "小节标题", items: ["说明一", "说明二"] }] }`，会在详情页面“配置帮助”标签页展示面向普通用户的使用步骤、常见问题与安全提示；未声明时显示插件简介和通用提示。脚本开发接口说明只在编辑插件时的“脚本接口说明”中查看。`intro` 与每项说明均为纯文本，最多 12 个小节、每节 20 项。
 - `ctx.exec(program, args?, options?)`：不经过 Shell 直接运行外部程序。`args` 为字符串数组（默认 `[]`）；`options` 支持 `{timeout_ms?, cwd?, env?}`（`timeout_ms` 默认 15000，最大 300000；`env` 对象会合并进继承的环境变量）。返回 `{exit_code, stdout, stderr}`；非零退出码会正常返回（通过 `exit_code` 判断），启动失败或超时会抛出异常；`stdout` / `stderr` 各自上限 1MB。
 - `ctx.execShell(command, options?)`：使用 `sh -c`（Unix）或 `cmd /C`（Windows）执行命令，返回值和 `options` 约定与 `ctx.exec` 相同。
 - `ctx.http.request(options)`：`options` 支持 `{url, method?, headers?, body?, json?, timeout_ms?}`。默认 `GET`；`json` 会序列化为 JSON 并设置 `Content-Type: application/json`；`timeout_ms` 默认 15000，最大 300000；响应体大小有限制。返回 `{status, ok, headers, body}`；网络错误或超时会抛出异常，HTTP 4xx / 5xx 不会抛出（请检查 `res.ok` / `res.status`）。
@@ -513,7 +514,7 @@ module.exports = {
 1. 在 Home Assistant 的“个人资料 → 安全 → 长期访问令牌”中创建令牌。
 2. 在“系统设置 → 语音插件”中上传或粘贴脚本并启用，点击“详情 / 配置”，进入详情页面的“插件配置”标签页。在“连接配置”分组填写“Home Assistant 地址”“长期访问令牌”，在“语音指令关键词”分组按需修改打开 / 关闭 / 调节 / 查询关键词与刷新、设备列表口令（用逗号分隔），点击“保存插件配置”（配置值保存在服务端 `voice_plugins.json`）。
 3. 保存配置后详情页面中的“设备列表”会自动加载 Home Assistant 设备 / 实体，支持搜索和点击“刷新设备列表”；可以直接在设备右侧输入别名并点击“保存别名”，之后即可用该别名进行语音控制（别名保存在 `aliases` 配置项，格式 `{"entity_id": "别名"}`，也兼容旧格式）。
-4. 在详情页面的“语音指令”标签页可查看每条指令的示例口令与折叠的匹配规则；在“测试语音指令”里输入口令测试，无需小爱音箱。
+4. 在详情页面的“配置帮助”标签页查看首次配置步骤、常用说法与常见问题；在“语音指令”标签页查看每条指令可说的示例口令及折叠的指令标识与匹配规则；在“测试语音指令”里输入口令测试，无需小爱音箱。
 
 支持的口令示例：
 

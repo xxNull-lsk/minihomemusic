@@ -308,12 +308,23 @@ export interface VoicePluginVariable {
   group?: string
 }
 
+export interface VoicePluginHelpSection {
+  title?: string
+  items?: string[]
+}
+
+export interface VoicePluginHelp {
+  intro?: string
+  sections?: VoicePluginHelpSection[]
+}
+
 export interface VoicePluginInfo {
   id: string
   name: string
   version?: string
   author?: string
   description?: string
+  help?: VoicePluginHelp
   file_name?: string
   enabled: boolean
   commands: VoicePluginCommandInfo[]

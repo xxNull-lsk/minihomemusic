@@ -63,6 +63,18 @@ type UserVariable struct {
 	Group string `json:"group,omitempty"`
 }
 
+// HelpSection is one titled group of user-facing help items.
+type HelpSection struct {
+	Title string   `json:"title"`
+	Items []string `json:"items,omitempty"`
+}
+
+// HelpInfo is optional user-facing documentation supplied by a plugin.
+type HelpInfo struct {
+	Intro    string        `json:"intro,omitempty"`
+	Sections []HelpSection `json:"sections,omitempty"`
+}
+
 // PluginInfo is the public metadata of an installed voice plugin.
 type PluginInfo struct {
 	ID             string            `json:"id"`
@@ -70,6 +82,7 @@ type PluginInfo struct {
 	Version        string            `json:"version,omitempty"`
 	Author         string            `json:"author,omitempty"`
 	Description    string            `json:"description,omitempty"`
+	Help           *HelpInfo         `json:"help,omitempty"`
 	FileName       string            `json:"file_name,omitempty"`
 	Enabled        bool              `json:"enabled"`
 	Commands       []CommandInfo     `json:"commands"`
@@ -320,6 +333,7 @@ func (m *Manager) infoLocked(rec *pluginRecord, rt *pluginRuntime) PluginInfo {
 			info.Version = rt.meta.Version
 			info.Author = rt.meta.Author
 			info.Description = rt.meta.Description
+			info.Help = rt.meta.Help
 			info.Commands = append(info.Commands, rt.meta.Commands...)
 			if len(rt.meta.Variables) > 0 {
 				info.Variables = append([]UserVariable(nil), rt.meta.Variables...)

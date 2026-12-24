@@ -6,6 +6,8 @@ APP_DIR="$ROOT_DIR/minihomemusic"
 DIST_DIR="$ROOT_DIR/dist"
 VERSION_FILE="$ROOT_DIR/VERSION"
 ALL_TARGETS="linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
+VOICE_PLUGIN_NAME="home-assistant.js"
+VOICE_PLUGIN_SRC="$APP_DIR/examples/voice-plugins/$VOICE_PLUGIN_NAME"
 
 usage() {
   cat <<'EOF'
@@ -99,6 +101,24 @@ sha256_of() {
     openssl dgst -sha256 "$1" | awk '{print $NF}'
   else
     return 1
+  fi
+}
+
+stage_package_examples() {
+  local pkg_dir="$1"
+  if [ ! -f "$VOICE_PLUGIN_SRC" ]; then
+    echo "未找到 Home Assistant 语音插件：$VOICE_PLUGIN_SRC" >&2
+    exit 1
+  fi
+  if [ -d "$APP_DIR/examples" ]; then
+    cp -R "$APP_DIR/examples" "$pkg_dir/examples"
+  fi
+  mkdir -p "$pkg_dir/examples/voice-plugins"
+  cp "$VOICE_PLUGIN_SRC" "$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME"
+  chmod 0644 "$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME"
+  if [ ! -f "$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME" ]; then
+    echo "复制 Home Assistant 语音插件失败：$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME" >&2
+    exit 1
   fi
 }
 
@@ -498,9 +518,7 @@ for ((i = 0; i < ${#T_LABEL[@]}; i++)); do
   chmod 0755 "$PKG_DIR/$BIN_NAME"
   cp "$APP_DIR/config.example.json" "$PKG_DIR/config.example.json"
   cp "$APP_DIR/README.md" "$PKG_DIR/README.md"
-  if [ -d "$APP_DIR/examples" ]; then
-    cp -R "$APP_DIR/examples" "$PKG_DIR/examples"
-  fi
+  stage_package_examples "$PKG_DIR"
   cp "$ROOT_DIR/LICENSE" "$PKG_DIR/LICENSE"
   if [ -f "$ROOT_DIR/install.md" ]; then
     cp "$ROOT_DIR/install.md" "$PKG_DIR/install.md"
@@ -580,6 +598,7 @@ finalize_git_release "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 
 echo "打包完成："
 echo "  版本：${NEXT_VERSION}（下次打包将递增为最后一组数字 +1）"
+echo "  语音插件：发布包内置入 examples/voice-plugins/$VOICE_PLUGIN_NAME"
 for ((i = 0; i < ${#BUILT_RAW[@]}; i++)); do
   echo "  二进制：${BUILT_RAW[$i]}"
   echo "  压缩包：${BUILT_ARCHIVES[$i]}"

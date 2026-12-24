@@ -6289,6 +6289,16 @@ input[type='range']:disabled {
   line-height: 1.45;
 }
 
+.voice-plugin-command-label {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--fog-deep);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
 .voice-plugin-command code {
   padding: 1px 6px;
   border-radius: 6px;
@@ -6301,7 +6311,22 @@ input[type='range']:disabled {
 .voice-plugin-examples {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+.voice-plugin-examples-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.voice-plugin-command-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .voice-plugin-example {
@@ -6434,6 +6459,40 @@ input[type='range']:disabled {
   font-size: 12px;
   white-space: pre;
   overflow-x: auto;
+}
+
+.voice-plugin-help-intro {
+  margin: 0 0 14px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.voice-plugin-help-section {
+  margin-top: 14px;
+}
+
+.voice-plugin-help-section h5 {
+  margin: 0 0 7px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.voice-plugin-help-section ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.voice-plugin-help-section li::marker {
+  color: var(--muted);
 }
 
 .voice-plugin-help-body {

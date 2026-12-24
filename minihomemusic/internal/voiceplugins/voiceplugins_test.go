@@ -37,6 +37,13 @@ func TestManagerCRUDPersistenceAndValidation(t *testing.T) {
   version: "1.2.3",
   author: "tester",
   description: "测试描述",
+  help: {
+    intro: "帮助简介",
+    sections: [
+      { title: "使用步骤", items: ["第一步", "第二步"] },
+      { title: "常见问题", items: "单条说明" }
+    ]
+  },
   commands: [
     { id: "hello", description: "打招呼", match: "打个招呼", handler(ctx) { return "hello " + ctx.query; } }
   ]
@@ -54,6 +61,10 @@ func TestManagerCRUDPersistenceAndValidation(t *testing.T) {
 	if len(info.Commands) != 1 || info.Commands[0].ID != "hello" || info.Commands[0].Description != "打招呼" ||
 		!strings.Contains(info.Commands[0].Match, "打个招呼") {
 		t.Fatalf("commands = %+v", info.Commands)
+	}
+	if info.Help == nil || info.Help.Intro != "帮助简介" || len(info.Help.Sections) != 2 ||
+		len(info.Help.Sections[0].Items) != 2 || info.Help.Sections[1].Items[0] != "单条说明" {
+		t.Fatalf("help = %+v", info.Help)
 	}
 	scriptPath := m.scriptPath(info.ID)
 	if st, err := os.Stat(scriptPath); err != nil || st.Mode().Perm() != 0o600 {

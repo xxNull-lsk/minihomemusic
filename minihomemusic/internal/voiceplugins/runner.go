@@ -32,6 +32,7 @@ type pluginMeta struct {
 	Version       string
 	Author        string
 	Description   string
+	Help          *HelpInfo
 	Timeout       time.Duration
 	Variables     []UserVariable
 	ConfigActions []string
@@ -193,6 +194,7 @@ var exports = module.exports;
 		meta.Timeout = clampDuration(time.Duration(timeoutMS)*time.Millisecond, 100*time.Millisecond, maxTimeout)
 	}
 	meta.Variables = parseUserVariables(defObj)
+	meta.Help = parseHelp(defObj)
 	configActions, actionNames, err := compileConfigActions(defObj)
 	if err != nil {
 		return nil, err
@@ -275,6 +277,97 @@ func compileConfigActions(defObj *goja.Object) (map[string]goja.Callable, []stri
 	}
 	sort.Strings(names)
 	return actions, names, nil
+}
+
+const (
+	maxHelpSections   = 12
+	maxHelpItems      = 20
+	maxHelpTextRunes  = 2000
+	maxHelpIntroRunes = 3000
+)
+
+func parseHelp(defObj *goja.Object) *HelpInfo {
+	if defObj == nil {
+		return nil
+	}
+	raw := defObj.Get("help")
+	if isNullish(raw) {
+		return nil
+	}
+	obj, ok := raw.(*goja.Object)
+	if !ok || obj.ClassName() != "Object" {
+		return nil
+	}
+	help := &HelpInfo{Intro: limitHelpText(jsStringProp(obj, "intro"), maxHelpIntroRunes)}
+	sectionsVal := obj.Get("sections")
+	sectionsObj, ok := sectionsVal.(*goja.Object)
+	if !ok || sectionsObj.ClassName() != "Array" {
+		if help.Intro == "" {
+			return nil
+		}
+		return help
+	}
+	length := int(sectionsObj.Get("length").ToInteger())
+	for i := 0; i < length && len(help.Sections) < maxHelpSections; i++ {
+		item, ok := sectionsObj.Get(strconv.Itoa(i)).(*goja.Object)
+		if !ok || item.ClassName() != "Object" {
+			continue
+		}
+		section := HelpSection{
+			Title: limitHelpText(jsStringProp(item, "title"), 120),
+			Items: parseHelpItems(item.Get("items")),
+		}
+		if section.Title == "" && len(section.Items) == 0 {
+			continue
+		}
+		help.Sections = append(help.Sections, section)
+	}
+	if help.Intro == "" && len(help.Sections) == 0 {
+		return nil
+	}
+	return help
+}
+
+func parseHelpItems(raw goja.Value) []string {
+	if isNullish(raw) {
+		return nil
+	}
+	out := make([]string, 0)
+	if obj, ok := raw.(*goja.Object); ok {
+		if obj.ClassName() == "Array" {
+			length := int(obj.Get("length").ToInteger())
+			for i := 0; i < length && len(out) < maxHelpItems; i++ {
+				if text := limitHelpText(jsStringValue(obj.Get(strconv.Itoa(i))), maxHelpTextRunes); text != "" {
+					out = append(out, text)
+				}
+			}
+			return out
+		}
+	}
+	if text := limitHelpText(jsStringValue(raw), maxHelpTextRunes); text != "" {
+		return []string{text}
+	}
+	return nil
+}
+
+func jsStringValue(value goja.Value) string {
+	if isNullish(value) {
+		return ""
+	}
+	s, _ := value.Export().(string)
+	return strings.TrimSpace(s)
+}
+
+func limitHelpText(value string, maxRunes int) string {
+	s := strings.TrimSpace(value)
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	return s
 }
 
 func parseUserVariables(defObj *goja.Object) []UserVariable {
