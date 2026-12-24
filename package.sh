@@ -201,6 +201,8 @@ generate_release_notes() {
     diffstat="$(git -C "$ROOT_DIR" diff --stat 2>/dev/null | head -n 40 || true)"
   fi
   if [ "${PACKAGE_OPENCODE:-1}" != "0" ] && opencode_bin="$(command -v "${OPENCODE:-opencode}" 2>/dev/null)"; then
+    # 在隔离目录中调用 opencode，禁用全局重型 MCP，并使用不带工具的 summary 子代理，
+    # 避免小上下文模型因系统提示和工具定义占满上下文而触发 compaction 超限。
     local opencode_dir="$WORK_DIR/opencode"
     mkdir -p "$opencode_dir/.opencode"
     cat > "$opencode_dir/.opencode/opencode.json" <<'JSON'
@@ -209,6 +211,13 @@ generate_release_notes() {
     "rea": {
       "type": "local",
       "command": ["true"],
+      "enabled": false,
+      "disabled": true
+    },
+    "opencode_console": {
+      "type": "remote",
+      "url": "https://opencode.ai/console/mcp",
+      "enabled": false,
       "disabled": true
     }
   }
@@ -231,7 +240,7 @@ ${changes:-（无）}
 ${diffstat:-（无）}
 EOF
 )"
-    local -a opencode_cmd=("$opencode_bin" run --auto --title "release-v${version}" "$prompt")
+    local -a opencode_cmd=("$opencode_bin" run --auto --agent summary --title "release-v${version}" "$prompt")
     echo "==> 调用 opencode 生成 v${version} 的更新内容"
     printf '    工作目录：%s\n' "$opencode_dir"
     printf '    执行命令：'
