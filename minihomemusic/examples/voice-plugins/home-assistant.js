@@ -488,6 +488,18 @@ function resolveEntities(ctx, rawName, includeAllDomains) {
   return [matches[0].entity];
 }
 
+function ensureAvailable(entities) {
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
+    if (entity.state === "unavailable") {
+      throw new Error(
+        "设备“" + entity.name + "”（" + entity.entity_id + "）在 Home Assistant 中当前不可用（unavailable），" +
+        "请检查设备电源、米家 / Home Assistant 集成连接后重试"
+      );
+    }
+  }
+}
+
 function callService(ctx, domain, service, data) {
   haRequest(
     ctx,
@@ -521,6 +533,7 @@ function serviceForToggle(entity, on) {
 }
 
 function toggleEntities(ctx, entities, on) {
+  ensureAvailable(entities);
   const groups = {};
   const order = [];
   for (let i = 0; i < entities.length; i++) {
@@ -568,6 +581,7 @@ function setBrightness(ctx, rawName, rawValue) {
     throw new Error("亮度百分比应在 0 到 100 之间");
   }
   const entities = resolveEntities(ctx, rawName, false);
+  ensureAvailable(entities);
   const messages = [];
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
@@ -594,6 +608,7 @@ function setTemperature(ctx, rawName, rawValue) {
     throw new Error("温度数值无效：" + rawValue);
   }
   const entities = resolveEntities(ctx, rawName, false);
+  ensureAvailable(entities);
   const messages = [];
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
@@ -873,7 +888,8 @@ module.exports = {
           "语音没反应或提示找不到设备：先在“设备列表”点击“刷新设备列表”，再确认插件已启用、设备别名填写正确。",
           "提示认证失败：长期访问令牌可能已失效，请在 Home Assistant 重新创建一个令牌并保存插件配置。",
           "Home Assistant 里新增、改名或删除了设备：对小爱音箱说“刷新智能家居设备”，或在“设备列表”点击“刷新设备列表”。",
-          "无法连接 Home Assistant：确认当前的电脑或服务器能打开填写的地址和端口，地址需要以 http:// 或 https:// 开头。"
+          "无法连接 Home Assistant：确认当前的电脑或服务器能打开填写的地址和端口，地址需要以 http:// 或 https:// 开头。",
+          "提示设备当前不可用（unavailable）：设备在 Home Assistant 中已离线，Home Assistant 收到指令也不会执行操作或写日志；请检查设备电源、米家 / Home Assistant 集成连接后重试。"
         ]
       },
       {

@@ -379,6 +379,74 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	}
 }
 
+func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
+	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	if err != nil {
+		t.Fatalf("read example plugin: %v", err)
+	}
+
+	const token = "test-ha-token-123"
+	var mu sync.Mutex
+	serviceCalls := 0
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"Unauthorized"}`)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/states":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `[{"entity_id":"light.offline_lamp","state":"unavailable","attributes":{"friendly_name":"离线灯"}}]`)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/services/"):
+			mu.Lock()
+			serviceCalls++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fixture.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m, err := New(t.TempDir(), "", logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	info, err := m.Save("ha-offline", "home-assistant.js", string(scriptBytes), nil)
+	if err != nil {
+		t.Fatalf("Save plugin: %v", err)
+	}
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+	}); err != nil {
+		t.Fatalf("SetVariables: %v", err)
+	}
+
+	// State queries still describe unavailable devices.
+	query := runWithManager(t, m, "查询离线灯状态")
+	if query.Error != "" || !strings.Contains(query.Result, "不可用") {
+		t.Fatalf("query unavailable result = %+v", query)
+	}
+
+	// Control commands must not report success while Home Assistant keeps the entity unavailable.
+	for _, command := range []string{"打开离线灯", "关闭离线灯", "把离线灯亮度调到50%"} {
+		res := runWithManager(t, m, command)
+		if res.Error == "" || !strings.Contains(res.Error, "不可用（unavailable）") || !strings.Contains(res.Error, "light.offline_lamp") {
+			t.Fatalf("%q result = %+v", command, res)
+		}
+	}
+	mu.Lock()
+	calls := serviceCalls
+	mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("service calls = %d, want 0 for unavailable entities", calls)
+	}
+}
+
 func runWithManager(t *testing.T, m *Manager, query string) ExecResult {
 	t.Helper()
 	res, err := m.Run(context.Background(), query, DeviceInfo{DID: "did-1", Name: "测试音箱"}, RunOptions{})
