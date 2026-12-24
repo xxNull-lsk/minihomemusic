@@ -2227,6 +2227,81 @@ section[hidden] {
   flex-shrink: 0;
 }
 
+.changelog-panel {
+  margin-top: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(250, 251, 247, 0.75);
+}
+
+.changelog-panel .field-error,
+.changelog-panel .field-hint {
+  margin: 12px 0 0;
+}
+
+.changelog-content {
+  max-height: 420px;
+  overflow: auto;
+  margin-top: 14px;
+  padding: 4px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper-strong);
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.changelog-version {
+  margin: 16px 0 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.changelog-version:first-child {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.changelog-subtitle {
+  margin: 12px 0 4px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.changelog-paragraph {
+  margin: 5px 0;
+}
+
+.changelog-item {
+  position: relative;
+  margin: 5px 0;
+  padding-left: 14px;
+}
+
+.changelog-item::before {
+  content: '•';
+  position: absolute;
+  left: 2px;
+  color: var(--muted);
+}
+
+.changelog-content code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--fog-deep);
+  color: var(--ink-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
 .about-actions {
   display: flex;
   flex-wrap: wrap;

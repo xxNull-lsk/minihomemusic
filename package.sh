@@ -5,9 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$ROOT_DIR/minihomemusic"
 DIST_DIR="$ROOT_DIR/dist"
 VERSION_FILE="$ROOT_DIR/VERSION"
+CHANGELOG_FILE="$ROOT_DIR/update.md"
 ALL_TARGETS="linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
 VOICE_PLUGIN_NAME="home-assistant.js"
 VOICE_PLUGIN_SRC="$APP_DIR/examples/voice-plugins/$VOICE_PLUGIN_NAME"
+
+warn() {
+  printf '警告：%s\n' "$*" >&2
+}
 
 usage() {
   cat <<'EOF'
@@ -39,7 +44,9 @@ usage() {
   1. 调用 opencode 归纳当前版本的更新内容；
   2. 生成/更新仓库根目录的 updates.json 并复制到 dist/updates.json
      （升级文件与 JSON 位于同一目录，JSON 记录每个版本的更新内容）；
-  3. 更新 VERSION，提交当前改动（提交信息为更新内容）并创建本地 tag v<版本>。
+  3. 生成/更新仓库根目录的 update.md，按历史版本记录所有版本的更新内容，
+     并随发布包一起携带、安装到安装目录、在 Web 设置页“关于”中查看；
+  4. 更新 VERSION，提交当前改动（提交信息为更新内容）并创建本地 tag v<版本>。
 
 环境变量:
   PACKAGE_SKIP_GIT=1    跳过自动提交和本地 tag（仅用于本地验证）
@@ -192,21 +199,25 @@ generate_release_notes() {
 - 不要修改仓库中的任何文件。
 EOF
 )"
+    local -a opencode_cmd=("$opencode_bin" run --auto --title "release-v${version}" "$prompt")
     echo "==> 调用 opencode 生成 v${version} 的更新内容"
-    if notes="$(cd "$ROOT_DIR" && "$opencode_bin" run --auto --title "release-v${version}" "$prompt" 2>"$WORK_DIR/opencode.log")"; then
+    printf '    执行命令：'
+    printf '%q ' "${opencode_cmd[@]}"
+    printf '\n'
+    if notes="$(cd "$ROOT_DIR" && "${opencode_cmd[@]}" 2>"$WORK_DIR/opencode.log")"; then
       notes="$(printf '%s\n' "$notes" | clean_release_notes)"
     else
       if [ -s "$WORK_DIR/opencode.log" ]; then
         warn "opencode 调用失败：$(tail -n 3 "$WORK_DIR/opencode.log" | tr '\n' ' ')"
       else
-        warn "opencode 调用失败"
+        warn "opencode 调用失败（执行命令：$(printf '%q ' "${opencode_cmd[@]}")）"
       fi
       notes=""
     fi
   elif [ "${PACKAGE_OPENCODE:-1}" = "0" ]; then
     warn "已按 PACKAGE_OPENCODE=0 跳过 opencode，使用 Git 提交记录生成更新内容"
   else
-    warn "未检测到 opencode，使用 Git 提交记录生成更新内容"
+    warn "未检测到 opencode（尝试的命令：${OPENCODE:-opencode}），使用 Git 提交记录生成更新内容"
   fi
   if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
     if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -224,6 +235,108 @@ EOF
     fi
   fi
   printf '%s\n' "$notes" > "$output_file"
+}
+
+update_changelog_markdown() {
+  local out_file="$1"
+  local version="$2"
+  local notes_file="$3"
+  local date_text="$4"
+  local script="$WORK_DIR/update_changelog.js"
+  cat > "$script" <<'JS'
+const fs = require('fs');
+
+const [outPath, versionArg, notesPath, updatesPath, dateArg, existingPath] = process.argv.slice(2);
+const version = String(versionArg || '').replace(/^v/i, '').trim();
+const notes = fs.readFileSync(notesPath, 'utf8').trim();
+const today = String(dateArg || new Date().toISOString().slice(0, 10)).trim();
+if (!version) {
+  console.error('missing version');
+  process.exit(1);
+}
+
+function parseVersion(value) {
+  return String(value || '')
+    .trim()
+    .replace(/^v/i, '')
+    .split(/[-+]/)[0]
+    .split('.')
+    .map((part) => parseInt(part, 10) || 0);
+}
+
+function cmpVersion(a, b) {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const av = pa[i] || 0;
+    const bv = pb[i] || 0;
+    if (av !== bv) return bv - av;
+  }
+  return String(b).localeCompare(String(a));
+}
+
+function parseChangelog(text) {
+  const entries = new Map();
+  let current = null;
+  const lines = String(text || '').split(/\r?\n/);
+  for (const line of lines) {
+    const match = /^##\s+v?(\d+(?:\.\d+)+)(?:\s*·\s*(.+))?\s*$/.exec(line);
+    if (match) {
+      current = {
+        version: match[1],
+        date: String(match[2] || '').trim(),
+        notes: [],
+      };
+      entries.set(current.version, current);
+      continue;
+    }
+    if (current) current.notes.push(line);
+  }
+  for (const entry of entries.values()) {
+    entry.notes = entry.notes.join('\n').trim();
+  }
+  return entries;
+}
+
+const entries = existingPath && fs.existsSync(existingPath) ? parseChangelog(fs.readFileSync(existingPath, 'utf8')) : new Map();
+
+// Backfill versions recorded in updates.json when update.md is new or missing entries.
+if (updatesPath && fs.existsSync(updatesPath)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(updatesPath, 'utf8'));
+    for (const item of parsed && Array.isArray(parsed.versions) ? parsed.versions : []) {
+      if (!item) continue;
+      const ver = String(item.version || '').replace(/^v/i, '').trim();
+      if (!ver || entries.has(ver) || !String(item.notes || '').trim()) continue;
+      entries.set(ver, {
+        version: ver,
+        date: String(item.published_at || '').slice(0, 10),
+        notes: String(item.notes || '').trim(),
+      });
+    }
+  } catch (err) {
+    // Existing update.md entries are still preserved if updates.json cannot be parsed.
+  }
+}
+
+entries.set(version, { version, date: today, notes });
+
+const sorted = Array.from(entries.values())
+  .filter((entry) => entry.version && entry.notes)
+  .sort((a, b) => cmpVersion(a.version, b.version));
+
+let content = '# 更新记录\n\n';
+content += sorted
+  .map((entry) => `## v${entry.version}${entry.date ? ` · ${entry.date}` : ''}\n\n${entry.notes.trim()}\n`)
+  .join('\n');
+fs.writeFileSync(outPath, content, 'utf8');
+JS
+  "$NODE_BIN" "$script" "$out_file" "$version" "$notes_file" "$ROOT_DIR/updates.json" "$date_text" "$CHANGELOG_FILE"
+  if [ ! -f "$out_file" ]; then
+    echo "生成更新记录失败：$out_file" >&2
+    exit 1
+  fi
 }
 
 update_release_index() {
@@ -458,6 +571,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+RELEASE_NOTES_FILE="$WORK_DIR/release_notes.txt"
+CHANGELOG_STAGE_FILE="$WORK_DIR/update.md"
+generate_release_notes "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
+update_changelog_markdown "$CHANGELOG_STAGE_FILE" "$NEXT_VERSION" "$RELEASE_NOTES_FILE" "$(date +%F)"
+echo "==> 已生成历史更新记录：$CHANGELOG_FILE"
+
 echo "==> 构建前端（npm ci + build）"
 (
   cd "$APP_DIR/web"
@@ -518,6 +637,7 @@ for ((i = 0; i < ${#T_LABEL[@]}; i++)); do
   chmod 0755 "$PKG_DIR/$BIN_NAME"
   cp "$APP_DIR/config.example.json" "$PKG_DIR/config.example.json"
   cp "$APP_DIR/README.md" "$PKG_DIR/README.md"
+  cp "$CHANGELOG_STAGE_FILE" "$PKG_DIR/update.md"
   stage_package_examples "$PKG_DIR"
   cp "$ROOT_DIR/LICENSE" "$PKG_DIR/LICENSE"
   if [ -f "$ROOT_DIR/install.md" ]; then
@@ -587,8 +707,7 @@ if [ -n "$HOST_LINK_TARGET" ]; then
   ln -sfn "$HOST_LINK_TARGET" "$DIST_DIR/minihomemusic"
 fi
 
-RELEASE_NOTES_FILE="$WORK_DIR/release_notes.txt"
-generate_release_notes "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
+cp "$CHANGELOG_STAGE_FILE" "$CHANGELOG_FILE"
 update_release_index "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 
 printf '%s\n' "$NEXT_VERSION" > "$VERSION_FILE.tmp"
@@ -599,6 +718,7 @@ finalize_git_release "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 echo "打包完成："
 echo "  版本：${NEXT_VERSION}（下次打包将递增为最后一组数字 +1）"
 echo "  语音插件：发布包内置入 examples/voice-plugins/$VOICE_PLUGIN_NAME"
+echo "  更新记录：$CHANGELOG_FILE（已内置到每个发布包）"
 for ((i = 0; i < ${#BUILT_RAW[@]}; i++)); do
   echo "  二进制：${BUILT_RAW[$i]}"
   echo "  压缩包：${BUILT_ARCHIVES[$i]}"

@@ -170,6 +170,13 @@ export interface Settings {
   upgrade_url: string
 }
 
+export interface ChangelogResponse {
+  found: boolean
+  content?: string
+  path?: string
+  updated_at?: string
+}
+
 export interface SystemInfo {
   version: string
   port: number

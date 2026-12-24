@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent, FormEvent } from 'react'
+import type { ChangeEvent, FormEvent, ReactNode } from 'react'
 import { api } from '../api'
 import type {
   AIRecommendTheme,
   AuthSessionInfo,
   AuthStatus,
+  ChangelogResponse,
   DevicesPayload,
   HealthResponse,
   LibraryEvent,
@@ -303,6 +304,57 @@ function normalizeVersion(version?: string): string {
   return (version || '').trim().replace(/^v+/i, '')
 }
 
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+  return parts.map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return <code key={index}>{part.slice(1, -1)}</code>
+    }
+    return <span key={index}>{part}</span>
+  })
+}
+
+function renderChangelogContent(content: string): ReactNode[] {
+  const nodes: ReactNode[] = []
+  content.split(/\r?\n/).forEach((rawLine, index) => {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('# ')) return
+    if (line.startsWith('## ')) {
+      nodes.push(
+        <h4 className="changelog-version" key={`line-${index}`}>
+          {renderInlineMarkdown(line.slice(3))}
+        </h4>,
+      )
+      return
+    }
+    if (line.startsWith('### ')) {
+      nodes.push(
+        <h5 className="changelog-subtitle" key={`line-${index}`}>
+          {renderInlineMarkdown(line.slice(4))}
+        </h5>,
+      )
+      return
+    }
+    if (line.startsWith('- ') || line.startsWith('* ')) {
+      nodes.push(
+        <div className="changelog-item" key={`line-${index}`}>
+          {renderInlineMarkdown(line.slice(2))}
+        </div>,
+      )
+      return
+    }
+    nodes.push(
+      <p className="changelog-paragraph" key={`line-${index}`}>
+        {renderInlineMarkdown(line)}
+      </p>,
+    )
+  })
+  return nodes
+}
+
 function upgradePhaseFromState(state: UpdateState): UpgradePhase {
   switch (state) {
     case 'checking':
@@ -425,6 +477,10 @@ export function SettingsView({
   const [updateChecking, setUpdateChecking] = useState(false)
   const [updateCheckResult, setUpdateCheckResult] = useState<UpdateCheckResponse | null>(null)
   const [updateCheckError, setUpdateCheckError] = useState('')
+  const [changelogOpen, setChangelogOpen] = useState(false)
+  const [changelogLoading, setChangelogLoading] = useState(false)
+  const [changelogError, setChangelogError] = useState('')
+  const [changelogData, setChangelogData] = useState<ChangelogResponse | null>(null)
   const [upgrade, setUpgrade] = useState<UpgradeProgress | null>(null)
   const [updateManualRefresh, setUpdateManualRefresh] = useState(false)
   const updateCheckLock = useRef(false)
@@ -1441,6 +1497,35 @@ export function SettingsView({
     } finally {
       setVoiceTestBusy(false)
     }
+  }
+
+  const loadSystemChangelog = async () => {
+    if (changelogLoading) return
+    setChangelogLoading(true)
+    setChangelogError('')
+    try {
+      const result = await api.systemChangelog()
+      setChangelogData(result)
+      setChangelogOpen(true)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '读取更新记录失败'
+      setChangelogError(message)
+      setChangelogOpen(true)
+    } finally {
+      setChangelogLoading(false)
+    }
+  }
+
+  const toggleSystemChangelog = () => {
+    if (changelogOpen) {
+      setChangelogOpen(false)
+      return
+    }
+    if (changelogData) {
+      setChangelogOpen(true)
+      return
+    }
+    void loadSystemChangelog()
   }
 
   const enabledPluginCount = plugins.filter((plugin) => plugin.enabled).length
@@ -3651,6 +3736,34 @@ export function SettingsView({
                 </div>
               ) : null}
             </div>
+          ) : null}
+        </div>
+        <div className="changelog-panel">
+          <div className="update-panel-head">
+            <div>
+              <strong>更新记录</strong>
+              <span>记录所有历史版本的更新内容，读取安装目录下的 update.md。</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={toggleSystemChangelog}
+              disabled={changelogLoading}
+            >
+              {changelogLoading ? '加载中…' : changelogOpen ? '收起更新记录' : '查看更新记录'}
+            </button>
+          </div>
+          {changelogError ? (
+            <p className="field-error" role="alert">
+              {changelogError}
+            </p>
+          ) : null}
+          {changelogOpen ? (
+            changelogData?.found && changelogData.content ? (
+              <div className="changelog-content">{renderChangelogContent(changelogData.content)}</div>
+            ) : changelogData ? (
+              <p className="field-hint">未找到安装目录下的 update.md。</p>
+            ) : null
           ) : null}
         </div>
         <div className="about-actions">

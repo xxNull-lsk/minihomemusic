@@ -807,6 +807,7 @@ rm -f \
   "$PREFIX/config.example.json" \
   "$PREFIX/README.md" \
   "$PREFIX/install.md" \
+  "$PREFIX/update.md" \
   "$PREFIX/LICENSE" \
   "$PREFIX/VERSION" \
   "$PREFIX/minihomemusic.pid" \
@@ -901,7 +902,7 @@ chmod 0755 "$INSTALL_TMP"
 mv -f "$INSTALL_TMP" "$BIN_PATH" || die "替换程序文件失败：$BIN_PATH"
 INSTALL_TMP=""
 rm -f "$BIN_PATH.upgrade.json"
-for doc_name in config.example.json README.md install.md LICENSE VERSION; do
+for doc_name in config.example.json README.md install.md update.md LICENSE VERSION; do
   if doc_src="$(find_source_file "$doc_name")"; then
     cp "$doc_src" "$PREFIX/$doc_name"
   fi

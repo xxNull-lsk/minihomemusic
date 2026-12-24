@@ -3,6 +3,7 @@ import type {
   AuthSessionsResponse,
   AuthStatus,
   Bootstrap,
+  ChangelogResponse,
   DevicesPayload,
   DirectoryListResponse,
   LibraryEvent,
@@ -158,6 +159,7 @@ export const api = {
   applyUpdate: () =>
     request<UpdateStatusResponse>('/api/system/update/apply', { method: 'POST' }),
   updateStatus: () => request<UpdateStatusResponse>('/api/system/update/status'),
+  systemChangelog: () => request<ChangelogResponse>('/api/system/changelog'),
   settings: () => request<SettingsEnvelope>('/api/settings'),
   listDirectories: (path?: string) =>
     request<DirectoryListResponse>(

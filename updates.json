@@ -1,84 +1,84 @@
 {
   "name": "MiniHomeMusic",
   "latest_version": "1.0.32",
-  "updated_at": "2026-12-23T15:36:10.919Z",
+  "updated_at": "2026-12-24T12:39:00.329Z",
   "versions": [
     {
       "version": "1.0.32",
       "tag_name": "v1.0.32",
       "name": "v1.0.32",
-      "published_at": "2026-12-23T15:36:10.919Z",
-      "notes": "**新增功能**\n\n- 在线检查更新与一键升级：可以在「系统设置 → 关于」中查看当前版本、检查并下载与当前系统和 CPU 架构匹配的新版本，并在校验 SHA-256 后自动替换程序并重启服务。\n- 支持自定义升级源：默认使用 GitHub Releases，也可以填写 GitHub Releases 页面或自行搭建的 JSON 版本索引。\n- 完整的升级保护：升级前将当前程序和配置备份为 `minihomemusic.bak`、`setting.json.bak`；如果新版本启动失败，会自动恢复到旧版本。\n- 升级脚本可重复执行：`install.sh` 能识别已有的安装，升级时保留原配置、音乐目录、登录令牌、收藏、插件及启动参数；如果新版本启动失败，也会自动回退到旧版本。\n- 多平台发布与部署：支持 Linux（amd64、arm64、armv7）、macOS（Intel、Apple Silicon）和 Windows（amd64、arm64）；Linux 和 macOS 既支持用安装脚本部署 systemd 或 launchd 服务，也支持以当前用户身份运行。\n- Web 账号与访问安全：首次在局域网创建管理员账号，支持修改用户名和密码、查看并撤销登录会话、退出全部设备；会话 Cookie 和 CSRF 校验用于保护登录态和操作请求；通过 HTTPS 反向代理访问时支持安全 Cookie，以及信任代理的配置。\n- 公网访问限制：登录后可以在公网使用曲库、搜歌、下载、浏览器播放和修改设置；小爱音箱设备接口与语音控制仍然仅限局域网使用，远程访问时不会显示设备信息。\n- 语音插件：可以在「系统设置 → 语音插件」中用 JavaScript（CommonJS）脚本扩展语音指令，支持精确匹配、正则匹配、前缀匹配、同步或异步处理，以及调用外部程序、访问网络接口和写入日志；支持新增、编辑、上传 `.js` 或 `.cjs` 文件、启用或停用、删除，并可直接输入口令测试。\n- 语音指令匹配顺序：先匹配核心语音口令，未命中时匹配 AI 推荐主题唤醒命令，最后按安装顺序执行已启用的语音插件；每个插件脚本都有超时限制。\n- AI 推荐主题信息：记录并显示每个主题的创建时间和最后成功刷新时间，旧配置会自动补全创建时间。\n\n**改进与修复**\n\n- 旧版配置文件在首次启动时自动迁移，并保留新旧版本中未知的配置字段，避免升级后配置丢失。\n- 升级前会检查配置是否有效，如果配置文件损坏，不会继续执行升级。\n- 优化升级过程中的备份、原子替换与失败恢复逻辑，降低升级中断导致程序损坏的风险。\n- 统一语音口令归一化规则，使内置口令、AI 主题命令和语音插件对“小爱同学”“请帮我”等前缀及标点的处理保持一致。\n- 生成发布包时同时输出版本更新索引 `updates.json`，便于离线分发和自建升级源。",
+      "published_at": "2026-12-24T12:39:00.329Z",
+      "notes": "- 完善语音插件\n- 完善语音插件\n- 完善语音插件\n- 完善语音插件\n- 完善语音插件\n- 完善语音插件\n- 整理架构，模块间解耦",
       "assets": [
         {
           "name": "minihomemusic-v1.0.32-linux-amd64",
-          "size": 17309880,
-          "sha256": "b47b0bfdb2ab8c67ca8bf5fa34ffcb7bd1b3d59071b2a1cbdbfc4ee3bf2e2cb0"
+          "size": 17395896,
+          "sha256": "a953809bca2f29b2883ed6c9544c55b35d9db8550c7c575b985e0e77fafc811c"
         },
         {
           "name": "minihomemusic-v1.0.32-linux-amd64.tar.gz",
-          "size": 6579578,
-          "sha256": "4c593eda0c59bed27de5f04716949fe34036f8c9a2fa4ea999c278d550a31ae2"
+          "size": 6619267,
+          "sha256": "806be927cf2034a81fb55a20d1d1e988e4148f736aac96309c3dcb6566034b0a"
         },
         {
           "name": "minihomemusic-v1.0.32-linux-arm64",
-          "size": 16449720,
-          "sha256": "6e831d7a35a48d966801163aa453f389b8e79e12ff67bdd5c5a06afd01340620"
+          "size": 16515256,
+          "sha256": "86c4d9ade8ccaec760e9799a3ae189f914c329cce5d03630988ba7c223dca427"
         },
         {
           "name": "minihomemusic-v1.0.32-linux-arm64.tar.gz",
-          "size": 6034060,
-          "sha256": "4cb3b2939821e99390765deb339244f01082062185fe02812dfa86ace0fc6523"
+          "size": 6072864,
+          "sha256": "96d496e70702b2d911905247dc540db544950c9580b941cd80008fea6da04ce0"
         },
         {
           "name": "minihomemusic-v1.0.32-linux-arm",
           "size": 16646328,
-          "sha256": "ee21acb7d6955521a688cc96f40d179205e914f2caf2a5c92aed12045e6e2e60"
+          "sha256": "9f276d1df6abdefc76b0b536965e865b6d0de95226056edb5002e74f31615702"
         },
         {
           "name": "minihomemusic-v1.0.32-linux-arm.tar.gz",
-          "size": 6206640,
-          "sha256": "974adf3809eec8d28d9584085708b81aa673c0334dd3ec32461d8060ce43a81c"
+          "size": 6243882,
+          "sha256": "8d46fa34310824a175b14fdef047f28e168e6ef3a28a9fc99ee7de38e60681ba"
         },
         {
           "name": "minihomemusic-v1.0.32-darwin-amd64",
-          "size": 17668176,
-          "sha256": "7994ed32a75768023e5675238e198063ca84fe40b72e3a9dff094a0bd030b35a"
+          "size": 17755488,
+          "sha256": "bd09f6a891631eac2be1d79cc21174f063e6a1fd39d817f56f381829325941f3"
         },
         {
           "name": "minihomemusic-v1.0.32-darwin-amd64.tar.gz",
-          "size": 6677207,
-          "sha256": "03386b97e5d636275912c7ac25f1e535be06fa4eeccdbcf4120a5def5452221d"
+          "size": 6720199,
+          "sha256": "24c52fe679e6ef8e302361d86d21239541bbfe2ed0e2a466d7a36bc62bad4d82"
         },
         {
           "name": "minihomemusic-v1.0.32-darwin-arm64",
-          "size": 16906194,
-          "sha256": "b0e05bf178b0627c38924597fb4ac52281c7a06a610813cac0d1b512a4e29e18"
+          "size": 16990050,
+          "sha256": "4f617fb2f67446e6d264f47b810218ceaf47d90c0573d4ebc54828d23e240fcc"
         },
         {
           "name": "minihomemusic-v1.0.32-darwin-arm64.tar.gz",
-          "size": 6266907,
-          "sha256": "e6a349338fe5e68775626ff7574be488e6694253f0a8e08014a0aa0b3c812d72"
+          "size": 6303091,
+          "sha256": "556874f9da3bcc768bf9000c1347fdad5bfdd926f0653b1fc89ec4753f23cc7a"
         },
         {
           "name": "minihomemusic-v1.0.32-windows-amd64.exe",
-          "size": 17726976,
-          "sha256": "517a8066ac0985fb681b92a26abe0fab2a71853e89556a175a2346da96c3b791"
+          "size": 17812992,
+          "sha256": "8c86269a47c8f3ea1bbb72be9038e002c653ea380936a42cb64e311fb42310d8"
         },
         {
           "name": "minihomemusic-v1.0.32-windows-amd64.zip",
-          "size": 6684321,
-          "sha256": "010c4844addd7d8d4cf6a771ef11171a3cf0daab040f13d0d3ea13d4eddfab5e"
+          "size": 6726764,
+          "sha256": "10760628f8ef3f098722bd97baa41f0f0d1f9c900e8ca2e12bad921f121254e2"
         },
         {
           "name": "minihomemusic-v1.0.32-windows-arm64.exe",
-          "size": 16631808,
-          "sha256": "0acb45bad594e20f5ebd52b9b2dc5be57712ba09fb2f21bd12a455c26f5461b5"
+          "size": 16712192,
+          "sha256": "e4c80e946ef3a1e2501c9c0888dea68ffca08884c8fa9da2ae905708a774a04f"
         },
         {
           "name": "minihomemusic-v1.0.32-windows-arm64.zip",
-          "size": 6057247,
-          "sha256": "4fab9a64372ea5ddd257aeb2d88bcfa413dafad629f49a64f4ca70b342e7bf87"
+          "size": 6096167,
+          "sha256": "38d4d13d3cc54b5b7c1de3287ffcb13fe039060aa2ca7daae65c868d1888da45"
         }
       ]
     }

@@ -129,7 +129,7 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 在 `minihomemusic/` 目录下同样可以使用 `make package`（可带 `TARGETS=...`）、`make package-all` 或 `make package-host`。脚本会按目标平台选择归档格式：Windows 输出 `.zip`，Linux / macOS 输出 `.tar.gz`。产物包括：
 
 - `dist/minihomemusic-v<版本>-<平台>`：Linux / macOS 可直接运行的单一二进制；Windows 为 `dist/minihomemusic-v<版本>-windows-<架构>.exe`
-- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、内置的 Home Assistant 语音插件 `examples/voice-plugins/home-assistant.js`、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
+- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、历史更新记录 `update.md`、内置的 Home Assistant 语音插件 `examples/voice-plugins/home-assistant.js`、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
 - `dist/minihomemusic`：若本次打包包含当前宿主平台，则指向该平台的最新二进制的符号链接
 - `dist/SHA256SUMS`：本次生成的全部二进制与压缩包的校验值
 - 仓库根目录 `updates.json` 与 `dist/updates.json`：在线升级 JSON 索引，记录每个版本的更新内容（`notes`）、发布时间与各平台升级文件（`name` / `size` / `sha256`）；升级文件与 `dist/updates.json` 位于同一目录，索引中的资源可直接填写同级文件名
@@ -143,7 +143,7 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 
 交叉编译统一使用 `CGO_ENABLED=0`，Go 产物为静态单文件；构建前端只需要执行一次。Windows 压缩包需要系统提供 `zip` 或 `python3`，Linux / macOS 压缩包使用系统自带的 `tar`。
 
-> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。打包前会检查 `examples/voice-plugins/home-assistant.js` 是否存在并强制复制进每个平台发布包，缺失时直接中止打包。
+> 本地验证打包流程时可设置 `PACKAGE_SKIP_GIT=1` 跳过自动提交和本地 tag；未安装或无法调用 `opencode` 时会回退到 Git 提交记录生成更新内容（也可用 `PACKAGE_OPENCODE=0` 主动跳过 `opencode`）。打包前会检查 `examples/voice-plugins/home-assistant.js` 是否存在并强制复制进每个平台发布包，缺失时直接中止打包；同时把本次更新内容追加到仓库根目录 `update.md`（保留所有历史版本，缺少的历史版本会从 `updates.json` 补齐），并把该文件放进每个发布包。安装脚本会将 `update.md` 安装到安装目录，可在 Web 页面“系统设置 → 关于 → 更新记录”查看。
 
 每次成功打包后，版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），版本号保存在仓库根目录的 `VERSION` 文件中；`make build` 也会使用该版本号。
 
