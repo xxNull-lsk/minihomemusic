@@ -179,6 +179,7 @@ reference/
 .mimusic_deploy.env
 
 # minihomemusic (Go + Node.js rebuild)
+bin/
 minihomemusic/bin/
 minihomemusic/conf/
 minihomemusic/music/

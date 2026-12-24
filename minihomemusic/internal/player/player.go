@@ -113,6 +113,13 @@ func (p *Player) SetStreamURLDecorator(fn func(string) string) {
 	p.mu.Unlock()
 }
 
+// SetSpeaker swaps the speaker output port while keeping player state.
+func (p *Player) SetSpeaker(sp Speaker) {
+	p.mu.Lock()
+	p.speaker = sp
+	p.mu.Unlock()
+}
+
 func (p *Player) SetBaseURL(base string) {
 	if base != "" {
 		p.mu.Lock()

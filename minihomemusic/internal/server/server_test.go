@@ -250,14 +250,18 @@ func assertSpeakerStreamURL(t *testing.T, srv *Server, got, base, streamPath str
 	if err != nil {
 		t.Fatalf("parse expected URL %q: %v", want, err)
 	}
+	wantPath := wantURL.Path
+	if strings.HasPrefix(wantPath, webStreamPrefix) {
+		wantPath = speakerStreamPrefix + strings.TrimPrefix(wantPath, webStreamPrefix)
+	}
 	values := gotURL.Query()
 	if values.Get("st") == "" {
 		t.Fatalf("speaker URL %q has no signed token", got)
 	}
 	values.Del("st")
 	if gotURL.Scheme != wantURL.Scheme || gotURL.Host != wantURL.Host ||
-		gotURL.Path != wantURL.Path || values.Encode() != wantURL.Query().Encode() {
-		t.Fatalf("speaker URL = %q, want base+path %q with signed token", got, want)
+		gotURL.Path != wantPath || values.Encode() != wantURL.Query().Encode() {
+		t.Fatalf("speaker URL = %q, want base+path %q with signed token", got, base+wantPath)
 	}
 	req := httptest.NewRequest(http.MethodGet, got, nil)
 	if !srv.validStreamToken(req) {

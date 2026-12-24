@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	sessionCookieName = "mhm_session"
-	csrfHeaderName    = "X-CSRF-Token"
-	streamTokenTTL    = 24 * time.Hour
+	sessionCookieName   = "mhm_session"
+	csrfHeaderName      = "X-CSRF-Token"
+	streamTokenTTL      = 24 * time.Hour
+	webStreamPrefix     = "/api/stream/"
+	speakerStreamPrefix = "/speaker/stream/"
 )
 
 type authContextKey struct{}
@@ -192,10 +194,11 @@ func isPublicAPIPath(r *http.Request) bool {
 	}
 }
 
-// isPublicRequest also allows requests carrying a valid signed stream token,
-// which lets Xiaomi speakers pull audio without a browser session cookie.
+// isPublicRequest reports unauthenticated web API exceptions (health and
+// login/setup). Speaker stream tokens are handled by their own ingress boundary
+// and are never accepted as a browser Session substitute.
 func (s *Server) isPublicRequest(r *http.Request) bool {
-	return isPublicAPIPath(r) || s.validStreamToken(r)
+	return isPublicAPIPath(r)
 }
 
 func newStreamSecret() ([]byte, error) {
@@ -212,11 +215,23 @@ func (s *Server) signStreamCanonical(canonical string, exp int64) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// decorateSpeakerStreamURL appends an expiring HMAC token to local stream URLs
-// handed to speakers. Browser playback keeps using session cookies.
+func isSpeakerStreamPath(path string) bool {
+	return strings.HasPrefix(path, speakerStreamPrefix)
+}
+
+// decorateSpeakerStreamURL moves a local stream URL onto the dedicated
+// speaker ingress route and appends an expiring HMAC token. Browser playback
+// keeps using the web route with session cookies.
 func (s *Server) decorateSpeakerStreamURL(raw string) string {
 	parsed, err := url.Parse(raw)
-	if err != nil || !strings.HasPrefix(parsed.Path, "/api/stream/") {
+	if err != nil {
+		return raw
+	}
+	switch {
+	case strings.HasPrefix(parsed.Path, webStreamPrefix):
+		parsed.Path = speakerStreamPrefix + strings.TrimPrefix(parsed.Path, webStreamPrefix)
+	case strings.HasPrefix(parsed.Path, speakerStreamPrefix):
+	default:
 		return raw
 	}
 	values := parsed.Query()
@@ -232,7 +247,7 @@ func (s *Server) validStreamToken(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	if !strings.HasPrefix(r.URL.Path, "/api/stream/") {
+	if !strings.HasPrefix(r.URL.Path, speakerStreamPrefix) {
 		return false
 	}
 	st := r.URL.Query().Get("st")
