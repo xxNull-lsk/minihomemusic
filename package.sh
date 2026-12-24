@@ -287,6 +287,8 @@ update_changelog_markdown() {
   local script="$WORK_DIR/update_changelog.js"
   cat > "$script" <<'JS'
 const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
 
 const [outPath, versionArg, notesPath, updatesPath, dateArg, existingPath] = process.argv.slice(2);
 const version = String(versionArg || '').replace(/^v/i, '').trim();
@@ -360,6 +362,46 @@ if (updatesPath && fs.existsSync(updatesPath)) {
   } catch (err) {
     // Existing update.md entries are still preserved if updates.json cannot be parsed.
   }
+}
+
+// Prefer annotated Git tags as the authoritative release notes for every tagged version.
+const repoRoot = updatesPath ? path.dirname(path.resolve(updatesPath)) : process.cwd();
+function gitOutput(args) {
+  return execFileSync('git', ['-C', repoRoot, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 8 << 20,
+  }).trim();
+}
+try {
+  const tags = gitOutput(['tag', '--list', 'v*']).split(/\r?\n/).filter(Boolean);
+  for (const tag of tags) {
+    const tagVersion = tag.replace(/^v/i, '').trim();
+    if (!/^\d+(?:\.\d+)+$/.test(tagVersion)) continue;
+    let tagNotes = '';
+    try {
+      tagNotes = gitOutput(['for-each-ref', `refs/tags/${tag}`, '--format=%(contents)']).trim();
+    } catch (err) {
+      tagNotes = '';
+    }
+    if (!tagNotes) continue;
+    let tagDate = '';
+    try {
+      tagDate = gitOutput(['for-each-ref', `refs/tags/${tag}`, '--format=%(taggerdate:short)']).trim();
+    } catch (err) {
+      tagDate = '';
+    }
+    if (!tagDate) {
+      try {
+        tagDate = gitOutput(['log', '-1', '--format=%cs', `${tag}^{commit}`]).trim();
+      } catch (err) {
+        tagDate = '';
+      }
+    }
+    entries.set(tagVersion, { version: tagVersion, date: tagDate, notes: tagNotes });
+  }
+} catch (err) {
+  // Git or tags may be unavailable; keep existing/updates.json history.
 }
 
 entries.set(version, { version, date: today, notes });
