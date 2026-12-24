@@ -420,7 +420,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 ### 语音插件
 
-MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。列表仅展示名称、版本、状态与简要说明；点击“详情 / 配置”打开弹窗查看插件信息、完整语音指令、脚本接口帮助和配置项，编辑脚本与删除插件也在详情弹窗中操作。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。
+MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。列表仅展示名称、版本、状态与简要说明；点击“详情 / 配置”进入独立详情页面，查看插件信息、完整语音指令、脚本接口帮助和配置项，编辑脚本与删除插件也在详情页面中操作。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。
 
 脚本使用 CommonJS 格式（`module.exports = {...}` 或 `exports...`），示例如下：
 
@@ -496,7 +496,7 @@ module.exports = {
     commands: [{ match: "查询配置", handler(ctx) { return ctx.config.apiUrl || "未配置"; } }]
   };
   ```
-- 配置操作 `configActions`：脚本可在顶层声明供插件详情弹窗调用的配置辅助函数，例如 `configActions: { list_devices(ctx) { return [{entity_id, name, domain, state, controllable}]; } }`。插件声明 `list_devices` 后，详情弹窗会展示“设备列表”，支持搜索、刷新设备，并可直接在设备行填写别名后点击“保存别名”；别名按 `{"entity_id": "别名"}` 写入 `aliases` 配置项（同时兼容旧的 `{"别名": "entity_id"}` 格式）。配置操作与命令使用相同的 `ctx` 辅助方法（`ctx.http`、`ctx.config` 等），执行受插件 `timeout_ms` 限制。
+- 配置操作 `configActions`：脚本可在顶层声明供插件详情页面调用的配置辅助函数，例如 `configActions: { list_devices(ctx) { return [{entity_id, name, domain, state, controllable}]; } }`。插件声明 `list_devices` 后，详情页面会展示“设备列表”，支持搜索、刷新设备，并可直接在设备行填写别名后点击“保存别名”；别名按 `{"entity_id": "别名"}` 写入 `aliases` 配置项（同时兼容旧的 `{"别名": "entity_id"}` 格式）。配置操作与命令使用相同的 `ctx` 辅助方法（`ctx.http`、`ctx.config` 等），执行受插件 `timeout_ms` 限制。
 - `ctx.exec(program, args?, options?)`：不经过 Shell 直接运行外部程序。`args` 为字符串数组（默认 `[]`）；`options` 支持 `{timeout_ms?, cwd?, env?}`（`timeout_ms` 默认 15000，最大 300000；`env` 对象会合并进继承的环境变量）。返回 `{exit_code, stdout, stderr}`；非零退出码会正常返回（通过 `exit_code` 判断），启动失败或超时会抛出异常；`stdout` / `stderr` 各自上限 1MB。
 - `ctx.execShell(command, options?)`：使用 `sh -c`（Unix）或 `cmd /C`（Windows）执行命令，返回值和 `options` 约定与 `ctx.exec` 相同。
 - `ctx.http.request(options)`：`options` 支持 `{url, method?, headers?, body?, json?, timeout_ms?}`。默认 `GET`；`json` 会序列化为 JSON 并设置 `Content-Type: application/json`；`timeout_ms` 默认 15000，最大 300000；响应体大小有限制。返回 `{status, ok, headers, body}`；网络错误或超时会抛出异常，HTTP 4xx / 5xx 不会抛出（请检查 `res.ok` / `res.status`）。
@@ -510,7 +510,7 @@ module.exports = {
 
 1. 在 Home Assistant 的“个人资料 → 安全 → 长期访问令牌”中创建令牌。
 2. 在“系统设置 → 语音插件”中上传或粘贴脚本并启用，点击“详情 / 配置”。插件通过 `userVariables` 声明了配置项，在弹窗中填写“Home Assistant 地址”“长期访问令牌”并点击“保存插件配置”（配置值保存在服务端 `voice_plugins.json`）。
-3. 保存配置后弹窗内的“设备列表”会自动加载 Home Assistant 设备 / 实体，支持搜索和刷新；可以直接在设备右侧输入别名并点击“保存别名”，之后即可用该别名进行语音控制（别名保存在 `aliases` 配置项，格式 `{"entity_id": "别名"}`，也兼容旧格式）。
+3. 保存配置后详情页面中的“设备列表”会自动加载 Home Assistant 设备 / 实体，支持搜索和刷新；可以直接在设备右侧输入别名并点击“保存别名”，之后即可用该别名进行语音控制（别名保存在 `aliases` 配置项，格式 `{"entity_id": "别名"}`，也兼容旧格式）。
 4. 在同一页面的“测试语音指令”里输入下方口令测试，无需小爱音箱。
 
 支持的口令示例：
