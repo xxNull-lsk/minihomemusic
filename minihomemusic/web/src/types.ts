@@ -297,6 +297,7 @@ export interface VoicePluginCommandInfo {
   id: string
   description?: string
   match?: string
+  examples?: string[]
 }
 
 export interface VoicePluginVariable {
@@ -304,6 +305,7 @@ export interface VoicePluginVariable {
   name?: string
   hint?: string
   type?: string
+  group?: string
 }
 
 export interface VoicePluginInfo {

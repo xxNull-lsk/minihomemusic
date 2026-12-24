@@ -110,12 +110,17 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	if info.Name != "Home Assistant 语音控制" || len(info.Commands) != 7 {
 		t.Fatalf("plugin info = %+v", info)
 	}
-	if len(info.Variables) != 3 || info.Variables[0].Key != "baseUrl" || info.Variables[1].Key != "token" ||
-		info.Variables[1].Type != "password" || info.Variables[2].Key != "aliases" || info.Variables[2].Type != "textarea" {
+	if len(info.Variables) != 8 || info.Variables[0].Key != "baseUrl" || info.Variables[0].Group != "连接配置" ||
+		info.Variables[1].Key != "token" || info.Variables[1].Type != "password" ||
+		info.Variables[2].Key != "onWords" || info.Variables[2].Group != "语音指令关键词" ||
+		info.Variables[7].Key != "deviceListCommands" {
 		t.Fatalf("plugin variables = %+v", info.Variables)
 	}
 	if len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
 		t.Fatalf("plugin config actions = %+v", info.ConfigActions)
+	}
+	if len(info.Commands) != 7 || len(info.Commands[0].Examples) != 2 || info.Commands[0].Examples[0] != "刷新智能家居设备" {
+		t.Fatalf("plugin command examples = %+v", info.Commands)
 	}
 	if res := runWithManager(t, m, "打开客厅灯"); res.Error == "" || !strings.Contains(res.Error, "长期访问令牌") {
 		t.Fatalf("unconfigured plugin result = %+v", res)
@@ -174,7 +179,7 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 		t.Fatalf("reload manager: %v", err)
 	}
 	reloadedInfo, ok := reloaded.Get(info.ID)
-	if !ok || reloadedInfo.VariableValues["token"] != token || len(reloadedInfo.Variables) != 3 {
+	if !ok || reloadedInfo.VariableValues["token"] != token || len(reloadedInfo.Variables) != 8 {
 		t.Fatalf("reloaded plugin = %+v, %v", reloadedInfo, ok)
 	}
 	m = reloaded
@@ -319,10 +324,49 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	if res := run("打开不存在的设备"); res.Error == "" || !strings.Contains(res.Error, "没有找到名为“不存在的设备”的设备") {
 		t.Fatalf("missing device result = %+v", res)
 	}
+
+	// Voice command keywords are configurable; configured values replace defaults.
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl":            fixture.URL,
+		"token":              token,
+		"aliases":            `{"light.living_room": "客厅大灯"}`,
+		"onWords":            "点亮,启动一下",
+		"offWords":           "熄灭",
+		"setWords":           "调为",
+		"queryWords":         "看看",
+		"refreshCommands":    "同步家居",
+		"deviceListCommands": "列出家居设备",
+	}); err != nil {
+		t.Fatalf("set custom keywords: %v", err)
+	}
+	if res := run("点亮客厅大灯"); res.Error != "" || res.Result != "已打开客厅灯" {
+		t.Fatalf("custom on word result = %+v", res)
+	}
+	if call := lastCall(); call.Domain != "light" || call.Service != "turn_on" || call.Body["entity_id"] != "light.living_room" {
+		t.Fatalf("custom on word call = %+v", call)
+	}
+	if res := run("熄灭客厅大灯"); res.Error != "" || res.Result != "已关闭客厅灯" {
+		t.Fatalf("custom off word result = %+v", res)
+	}
+	if unmatched, err := m.Run(context.Background(), "打开客厅大灯", DeviceInfo{DID: "did-1", Name: "测试音箱"}, RunOptions{}); err != nil || unmatched.Matched {
+		t.Fatalf("removed default on word still matched: %+v, %v", unmatched, err)
+	}
+	if res := run("把客厅灯亮度调为70%"); res.Error != "" || res.Result != "已将客厅灯亮度调至70%" {
+		t.Fatalf("custom set word result = %+v", res)
+	}
+	if res := run("看看客厅大灯状态"); res.Error != "" || !strings.Contains(res.Result, "客厅灯当前状态") {
+		t.Fatalf("custom query word result = %+v", res)
+	}
+	if res := run("列出家居设备"); res.Error != "" || !strings.Contains(res.Result, "共找到 5 个可控设备") {
+		t.Fatalf("custom device list command result = %+v", res)
+	}
+	if res := run("同步家居"); res.Error != "" || !strings.Contains(res.Result, "已刷新 Home Assistant 设备") {
+		t.Fatalf("custom refresh command result = %+v", res)
+	}
+
 	if _, err := m.SetVariables(info.ID, map[string]string{
 		"baseUrl": fixture.URL,
 		"token":   "wrong-token",
-		"aliases": `{"全部灯": ["light.living_room", "switch.coffee_machine"]}`,
 	}); err != nil {
 		t.Fatalf("set wrong token: %v", err)
 	}

@@ -1173,7 +1173,8 @@ export function SettingsView({
   }
 
   const handleSaveVoicePluginVariables = (plugin: VoicePluginInfo) => {
-    const values: Record<string, string> = {}
+    // 保留未在 userVariables 中声明的配置（例如设备列表保存的 aliases）。
+    const values: Record<string, string> = { ...(plugin.variable_values || {}) }
     for (const variable of plugin.variables || []) {
       values[variable.key] = voicePluginVariableValue(plugin, variable.key)
     }
@@ -1277,7 +1278,7 @@ export function SettingsView({
       const alias = (voiceAliasDrafts[device.entity_id] || '').trim()
       if (alias) aliasMap[device.entity_id] = alias
     }
-    const values: Record<string, string> = {}
+    const values: Record<string, string> = { ...(plugin.variable_values || {}) }
     for (const variable of plugin.variables || []) {
       values[variable.key] = plugin.variable_values?.[variable.key] || ''
     }
@@ -1454,6 +1455,22 @@ export function SettingsView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceDetailPluginId, voiceDetailCanListDevices, voiceDetailBaseUrl, voiceDetailToken])
 
+  const voiceDetailConfigVariables = (voiceDetailPlugin?.variables || []).filter(
+    (variable) => !(voiceDetailCanListDevices && variable.key === 'aliases'),
+  )
+  const voiceDetailVariableGroups: Array<{
+    name: string
+    variables: typeof voiceDetailConfigVariables
+  }> = []
+  for (const variable of voiceDetailConfigVariables) {
+    const groupName = (variable.group || '').trim()
+    let group = voiceDetailVariableGroups.find((item) => item.name === groupName)
+    if (!group) {
+      group = { name: groupName, variables: [] }
+      voiceDetailVariableGroups.push(group)
+    }
+    group.variables.push(variable)
+  }
   const voiceDeviceKeyword = voiceDeviceFilter.trim().toLowerCase()
   const filteredVoiceDevices = voiceDeviceKeyword
     ? voiceDevices.filter((device) => {
@@ -1847,7 +1864,7 @@ export function SettingsView({
 
   if (voiceDetailPlugin) {
     const hasConfigTab = Boolean(
-      voiceDetailPlugin.variables?.length || voiceDetailPlugin.config_actions?.length,
+      voiceDetailConfigVariables.length || voiceDetailPlugin.config_actions?.length,
     )
     const activeDetailTab =
       voiceDetailTab === 'config' && !hasConfigTab ? 'basic' : voiceDetailTab
@@ -1966,51 +1983,57 @@ export function SettingsView({
 
           {activeDetailTab === 'config' && hasConfigTab ? (
             <div className="voice-plugin-tab-panel" role="tabpanel">
-              {voiceDetailPlugin.variables && voiceDetailPlugin.variables.length > 0 ? (
+              {voiceDetailConfigVariables.length > 0 ? (
                 <section className="voice-plugin-detail-section">
                   <h4>插件配置</h4>
                   <p className="field-hint">
                     保存后，配置值会在执行语音指令时通过 ctx.config 传入脚本。
                   </p>
-                  <div className="form-grid">
-                    {voiceDetailPlugin.variables.map((variable) => (
-                      <label className="field" key={variable.key}>
-                        <span>{variable.name || variable.key}</span>
-                        {variable.type === 'textarea' ? (
-                          <textarea
-                            rows={3}
-                            value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
-                            onChange={(event) =>
-                              handleVoicePluginVariableChange(
-                                voiceDetailPlugin,
-                                variable.key,
-                                event.target.value,
-                              )
-                            }
-                            placeholder={variable.hint || variable.key}
-                            spellCheck={false}
-                            disabled={Boolean(voicePluginBusy)}
-                          />
-                        ) : (
-                          <input
-                            type={variable.type === 'password' ? 'password' : 'text'}
-                            autoComplete="off"
-                            value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
-                            onChange={(event) =>
-                              handleVoicePluginVariableChange(
-                                voiceDetailPlugin,
-                                variable.key,
-                                event.target.value,
-                              )
-                            }
-                            placeholder={variable.hint || variable.key}
-                            spellCheck={false}
-                            disabled={Boolean(voicePluginBusy)}
-                          />
-                        )}
-                      </label>
-                    ))}
-                  </div>
+                  {voiceDetailVariableGroups.map((group, groupIndex) => (
+                    <div className="voice-plugin-config-group" key={group.name || `group-${groupIndex}`}>
+                      {group.name ? <h5>{group.name}</h5> : null}
+                      <div className="form-grid">
+                        {group.variables.map((variable) => (
+                          <label className="field" key={variable.key}>
+                            <span>{variable.name || variable.key}</span>
+                            {variable.type === 'textarea' ? (
+                              <textarea
+                                rows={3}
+                                value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
+                                onChange={(event) =>
+                                  handleVoicePluginVariableChange(
+                                    voiceDetailPlugin,
+                                    variable.key,
+                                    event.target.value,
+                                  )
+                                }
+                                placeholder={variable.hint || variable.key}
+                                spellCheck={false}
+                                disabled={Boolean(voicePluginBusy)}
+                              />
+                            ) : (
+                              <input
+                                type={variable.type === 'password' ? 'password' : 'text'}
+                                autoComplete="off"
+                                value={voicePluginVariableValue(voiceDetailPlugin, variable.key)}
+                                onChange={(event) =>
+                                  handleVoicePluginVariableChange(
+                                    voiceDetailPlugin,
+                                    variable.key,
+                                    event.target.value,
+                                  )
+                                }
+                                placeholder={variable.hint || variable.key}
+                                spellCheck={false}
+                                disabled={Boolean(voicePluginBusy)}
+                              />
+                            )}
+                            {variable.hint ? <small>{variable.hint}</small> : null}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                   <div className="voice-plugin-detail-save">
                     <button
                       type="button"
@@ -2042,7 +2065,7 @@ export function SettingsView({
                         size={15}
                         className={voiceDevicesLoading ? 'spin' : undefined}
                       />
-                      {voiceDevicesLoading ? '加载中…' : '刷新设备'}
+                      {voiceDevicesLoading ? '加载中…' : '刷新设备列表'}
                     </button>
                   </div>
                   {voiceDevicesError ? (
@@ -2112,7 +2135,7 @@ export function SettingsView({
                     </>
                   ) : !voiceDevicesLoading && !voiceDevicesError ? (
                     <p className="field-hint">
-                      暂无设备。请先填写并保存 Home Assistant 地址与长期访问令牌，然后点击“刷新设备”。
+                      暂无设备。请先填写并保存 Home Assistant 地址与长期访问令牌，然后点击“刷新设备列表”。
                     </p>
                   ) : null}
                 </section>
@@ -2131,9 +2154,32 @@ export function SettingsView({
                         className="voice-plugin-command"
                         key={`${voiceDetailPlugin.id}-${command.id}-${index}`}
                       >
-                        <code>{command.id}</code>
-                        {command.description ? <span>{command.description}</span> : null}
-                        {command.match ? <em>{command.match}</em> : null}
+                        <div className="voice-plugin-command-title">
+                          <code>{command.id}</code>
+                          {command.description ? <strong>{command.description}</strong> : null}
+                        </div>
+                        {command.examples && command.examples.length > 0 ? (
+                          <div className="voice-plugin-examples">
+                            {command.examples.map((example, exampleIndex) => (
+                              <span
+                                className="voice-plugin-example"
+                                key={`${command.id}-example-${exampleIndex}`}
+                              >
+                                “{example}”
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {command.match ? (
+                          <details className="voice-plugin-match-details">
+                            <summary>查看匹配规则</summary>
+                            <div className="voice-plugin-match-rules">
+                              {command.match.split('；').map((rule, ruleIndex) => (
+                                <em key={`${command.id}-rule-${ruleIndex}`}>{rule}</em>
+                              ))}
+                            </div>
+                          </details>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
@@ -2157,8 +2203,11 @@ export function SettingsView({
                   <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
                   <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
                   脚本顶层可通过 <code>userVariables</code> 声明配置项（<code>key</code>、
-                  <code>name</code>、<code>hint</code>、<code>type</code> 支持 text / password / textarea），
-                  通过 <code>timeout_ms</code> 配置执行超时时间（默认 30 秒，最大 5 分钟）。
+                  <code>name</code>、<code>hint</code>、<code>type</code> 支持 text / password / textarea，
+                  <code>group</code> 用于分组显示），通过 <code>timeout_ms</code> 配置执行超时时间
+                  （默认 30 秒，最大 5 分钟）。命令可提供 <code>examples</code> 示例口令，在“语音指令”
+                  标签页中展示。脚本可导出 <code>matchQuery(ctx, query)</code> 实现基于配置的动态口令匹配，
+                  返回 <code>{'{id, arg?, match?}'}</code> 或 <code>null</code>。
                   内置语音口令与 AI 推荐主题唤醒命令优先级更高；已启用的语音插件按安装顺序匹配，
                   首个命中即执行。脚本在服务端以当前用户权限运行，请只安装可信脚本。
                 </div>

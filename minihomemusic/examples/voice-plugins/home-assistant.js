@@ -2,9 +2,9 @@
 //
 // 使用步骤：
 // 1. 在 Home Assistant 中：个人资料 → 安全 → 长期访问令牌，创建一个令牌。
-// 2. 在 MiniHomeMusic「系统设置 → 语音插件」中上传或粘贴本脚本，进入“详情 / 配置”页面后填写
-//    “Home Assistant 地址”和“长期访问令牌”并保存；保存后设备列表会自动加载，可直接在
-//    设备列表中给设备起别名并点击“保存别名”。
+// 2. 在 MiniHomeMusic「系统设置 → 语音插件」中上传或粘贴本脚本，进入“详情 / 配置”页面填写
+//    “Home Assistant 地址”和“长期访问令牌”并保存；保存后可在“设备列表”中点击“刷新设备列表”
+//    加载设备，并直接在设备列表中给设备起别名后点击“保存别名”。
 // 3. 在同一页面的“测试语音指令”里输入“打开客厅灯”测试，无需小爱音箱。
 //
 // 支持的口令示例：
@@ -23,9 +23,16 @@ const DEFAULTS = {
   baseUrl: "http://homeassistant.local:8123",
   // 长期访问令牌（Long-Lived Access Token），建议在界面配置项中填写
   token: "",
-  // 设备别名 JSON，推荐格式 {"entity_id": "别名"}，例如 {"light.living_room":"客厅灯"}；
-  // 也兼容旧格式 {"别名": "entity_id"} 或 {"别名": ["entity_id1", "entity_id2"]}
+  // 设备别名由详情页面的“设备列表 / 保存别名”写入，格式 {"entity_id": "别名"}，
+  // 例如 {"light.living_room":"客厅灯"}；也兼容旧格式 {"别名": "entity_id"} 或数组
   aliases: "",
+  // 可在界面“语音指令关键词”中修改的默认口令关键词（用逗号分隔）
+  onWords: "打开,开启,启动,开",
+  offWords: "关闭,关掉,关上,停用,关",
+  setWords: "调到,调成,调节到,设置为,设为",
+  queryWords: "查询,查看,看看,检查",
+  refreshCommands: "刷新智能家居,刷新智能家居设备,刷新HomeAssistant,刷新HomeAssistant设备,刷新HA设备",
+  deviceListCommands: "家里有哪些设备,智能家居设备,智能家居设备列表,查看智能家居设备,查看家里设备",
   // 设备列表缓存时间（毫秒）；语音控制前会按需读取一次 /api/states
   cache_ttl_ms: 30000,
   // 单次 Home Assistant HTTP 请求超时（毫秒）
@@ -130,7 +137,7 @@ function configuredAliases(ctx) {
     try {
       data = JSON.parse(raw);
     } catch (_) {
-      throw new Error("设备别名配置不是有效 JSON，请检查插件配置中的 aliases 字段");
+      throw new Error("设备别名配置不是有效 JSON，请重新在设备列表中保存别名");
     }
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("设备别名配置必须是 JSON 对象，例如 {\"客厅灯\":\"light.living_room\"}");
@@ -697,30 +704,198 @@ function listDevicesForConfig(ctx) {
   return devices;
 }
 
+function splitWordList(raw) {
+  const out = [];
+  const seen = {};
+  const parts = String(raw || "").split(/[,，、\n]/);
+  for (let i = 0; i < parts.length; i++) {
+    const word = String(parts[i] || "").trim();
+    if (!word) {
+      continue;
+    }
+    const key = word.toLowerCase();
+    if (seen[key]) {
+      continue;
+    }
+    seen[key] = true;
+    out.push(word);
+  }
+  out.sort(function (a, b) {
+    return b.length - a.length;
+  });
+  return out;
+}
+
+function configuredWords(ctx, key, fallback) {
+  const primary = splitWordList(configString(ctx, key, ""));
+  if (primary.length > 0) {
+    return primary;
+  }
+  return splitWordList(fallback);
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function wordsPattern(words) {
+  return words.map(escapeRegExp).join("|");
+}
+
+function matchPrefixArg(words, query) {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (query.length > word.length && query.indexOf(word) === 0) {
+      return query.slice(word.length).trim();
+    }
+  }
+  return "";
+}
+
+function matchDynamicQuery(ctx, query) {
+  const q = String(query || "").trim();
+  if (!q) {
+    return null;
+  }
+  const refreshCommands = configuredWords(ctx, "refreshCommands", DEFAULTS.refreshCommands);
+  for (let i = 0; i < refreshCommands.length; i++) {
+    if (q === refreshCommands[i]) {
+      return { id: "refresh" };
+    }
+  }
+  const deviceListCommands = configuredWords(ctx, "deviceListCommands", DEFAULTS.deviceListCommands);
+  for (let i = 0; i < deviceListCommands.length; i++) {
+    if (q === deviceListCommands[i]) {
+      return { id: "devices" };
+    }
+  }
+
+  const onWords = configuredWords(ctx, "onWords", DEFAULTS.onWords);
+  const onArg = matchPrefixArg(onWords, q);
+  if (onArg) {
+    return { id: "turn_on", arg: onArg, match: [q, onArg] };
+  }
+  const offWords = configuredWords(ctx, "offWords", DEFAULTS.offWords);
+  const offArg = matchPrefixArg(offWords, q);
+  if (offArg) {
+    return { id: "turn_off", arg: offArg, match: [q, offArg] };
+  }
+
+  const setPattern = wordsPattern(configuredWords(ctx, "setWords", DEFAULTS.setWords));
+  const queryPattern = wordsPattern(configuredWords(ctx, "queryWords", DEFAULTS.queryWords));
+  let m = new RegExp(
+    "^(?:把)?(.+?)(?:的)?(?:温度)?(?:" + setPattern + ")([零〇一二两三四五六七八九十百\\d.]+)\\s*(?:度|℃)$"
+  ).exec(q);
+  if (m) {
+    return { id: "set_temperature", arg: m[1], match: [q, m[1], m[2]] };
+  }
+  m = new RegExp(
+    "^(?:把)?(.+?)(?:的)?温度(?:" + setPattern + ")([零〇一二两三四五六七八九十百\\d.]+)$"
+  ).exec(q);
+  if (m) {
+    return { id: "set_temperature", arg: m[1], match: [q, m[1], m[2]] };
+  }
+
+  m = new RegExp(
+    "^(?:把)?(.+?)(?:的)?(?:亮度)?(?:" + setPattern + ")([零〇一二两三四五六七八九十百\\d]+)\\s*(?:%|％)$"
+  ).exec(q);
+  if (m) {
+    return { id: "set_brightness", arg: m[1], match: [q, m[1], m[2]] };
+  }
+  m = new RegExp(
+    "^(?:把)?(.+?)(?:的)?(?:亮度)?(?:" + setPattern + ")?百分之([零〇一二两三四五六七八九十百\\d]+)$"
+  ).exec(q);
+  if (m) {
+    return { id: "set_brightness", arg: m[1], match: [q, m[1], m[2]] };
+  }
+  m = new RegExp(
+    "^(?:把)?(.+?)(?:的)?亮度(?:" + setPattern + ")?([零〇一二两三四五六七八九十百\\d]+)\\s*(?:%|％)?$"
+  ).exec(q);
+  if (m) {
+    return { id: "set_brightness", arg: m[1], match: [q, m[1], m[2]] };
+  }
+
+  m = new RegExp("^(?:" + queryPattern + ")(.+?)(?:的)?(?:状态|情况|怎么样了|状态怎么样)$").exec(q);
+  if (m) {
+    return { id: "query_state", arg: m[1], match: [q, m[1]] };
+  }
+  m = /^(.+?)(?:的)?(?:状态|情况|怎么样了)$/.exec(q);
+  if (m) {
+    return { id: "query_state", arg: m[1], match: [q, m[1]] };
+  }
+  m = new RegExp("^(?:" + queryPattern + ")(.+?(?:温度|湿度|亮度|电量))$").exec(q);
+  if (m) {
+    return { id: "query_state", arg: m[1], match: [q, m[1]] };
+  }
+  m = /^(.+?)(?:是多少|多少|几度)$/.exec(q);
+  if (m) {
+    return { id: "query_state", arg: m[1], match: [q, m[1]] };
+  }
+  return null;
+}
+
 module.exports = {
   name: "Home Assistant 语音控制",
   version: "1.0.0",
   author: "MiniHomeMusic",
-  description: "通过 Home Assistant REST API 查询和控制智能家居设备，支持开关、亮度、温度与状态查询",
+  description: "通过 Home Assistant REST API 查询和控制智能家居设备，支持开关、亮度、温度与状态查询，并可自定义语音指令关键词",
   timeout_ms: 20000,
   userVariables: [
     {
       key: "baseUrl",
       name: "Home Assistant 地址",
       hint: "例如 http://192.168.1.10:8123",
-      type: "text"
+      type: "text",
+      group: "连接配置"
     },
     {
       key: "token",
       name: "长期访问令牌",
       hint: "Home Assistant 个人资料 → 安全 → 长期访问令牌",
-      type: "password"
+      type: "password",
+      group: "连接配置"
     },
     {
-      key: "aliases",
-      name: "设备别名（JSON，可选）",
-      hint: "推荐在设备列表中直接设置，例如 {\"light.living_room\":\"客厅灯\"}",
-      type: "textarea"
+      key: "onWords",
+      name: "打开设备关键词",
+      hint: "用逗号分隔，默认：打开,开启,启动,开",
+      type: "text",
+      group: "语音指令关键词"
+    },
+    {
+      key: "offWords",
+      name: "关闭设备关键词",
+      hint: "用逗号分隔，默认：关闭,关掉,关上,停用,关",
+      type: "text",
+      group: "语音指令关键词"
+    },
+    {
+      key: "setWords",
+      name: "调节关键词",
+      hint: "用于亮度/温度，默认：调到,调成,调节到,设置为,设为",
+      type: "text",
+      group: "语音指令关键词"
+    },
+    {
+      key: "queryWords",
+      name: "查询关键词",
+      hint: "用逗号分隔，默认：查询,查看,看看,检查",
+      type: "text",
+      group: "语音指令关键词"
+    },
+    {
+      key: "refreshCommands",
+      name: "刷新设备口令",
+      hint: "用逗号分隔完整口令，默认：刷新智能家居,刷新HA设备",
+      type: "text",
+      group: "语音指令关键词"
+    },
+    {
+      key: "deviceListCommands",
+      name: "设备列表口令",
+      hint: "用逗号分隔完整口令，默认：家里有哪些设备,智能家居设备",
+      type: "text",
+      group: "语音指令关键词"
     }
   ],
   configActions: {
@@ -728,11 +903,15 @@ module.exports = {
       return listDevicesForConfig(ctx);
     }
   },
+  matchQuery(ctx, query) {
+    return matchDynamicQuery(ctx, query);
+  },
   commands: [
     {
       id: "refresh",
       description: "刷新 Home Assistant 设备缓存",
       match: ["刷新智能家居", "刷新智能家居设备", "刷新HomeAssistant", "刷新HomeAssistant设备", "刷新HA设备"],
+      examples: ["刷新智能家居设备", "刷新HA设备"],
       handler(ctx) {
         return refreshDevices(ctx);
       }
@@ -741,6 +920,7 @@ module.exports = {
       id: "devices",
       description: "列出可控的 Home Assistant 设备",
       match: ["家里有哪些设备", "智能家居设备", "智能家居设备列表", "查看智能家居设备", "查看家里设备"],
+      examples: ["家里有哪些设备", "智能家居设备列表"],
       handler(ctx) {
         return listDevices(ctx);
       }
@@ -752,6 +932,7 @@ module.exports = {
         /^(?:把)?(.+?)(?:的)?(?:温度)?(?:调到|调成|调节到|设置为|设为)([零〇一二两三四五六七八九十百\d.]+)\s*(?:度|℃)$/,
         /^(?:把)?(.+?)(?:的)?温度(?:调到|调成|设置为|设为)([零〇一二两三四五六七八九十百\d.]+)$/
       ],
+      examples: ["把主卧空调调到26度", "主卧空调温度设为25.5"],
       handler(ctx, match) {
         return setTemperature(ctx, match[1], match[2]);
       }
@@ -764,6 +945,7 @@ module.exports = {
         /^(?:把)?(.+?)(?:的)?(?:亮度)?(?:调到|调成|调节到|设置为|设为)?百分之([零〇一二两三四五六七八九十百\d]+)$/,
         /^(?:把)?(.+?)(?:的)?亮度(?:调到|调成|设置为|设为)?([零〇一二两三四五六七八九十百\d]+)\s*(?:%|％)?$/
       ],
+      examples: ["把客厅灯亮度调到60%", "客厅灯亮度百分之四十五"],
       handler(ctx, match) {
         return setBrightness(ctx, match[1], match[2]);
       }
@@ -772,6 +954,7 @@ module.exports = {
       id: "turn_on",
       description: "打开设备，例如：打开客厅灯",
       match: [/^(?:打开|开启|启动)(.+)$/, /^开(.+)$/],
+      examples: ["打开客厅灯", "开启咖啡机"],
       handler(ctx, match) {
         const entities = resolveEntities(ctx, match[1], false);
         return toggleEntities(ctx, entities, true);
@@ -781,6 +964,7 @@ module.exports = {
       id: "turn_off",
       description: "关闭设备，例如：关闭客厅灯",
       match: [/^(?:关闭|关掉|关上|停用)(.+)$/, /^关(.+)$/],
+      examples: ["关闭客厅灯", "关掉客厅窗帘"],
       handler(ctx, match) {
         const entities = resolveEntities(ctx, match[1], false);
         return toggleEntities(ctx, entities, false);
@@ -795,6 +979,7 @@ module.exports = {
         /^(?:查询|查看|看看|检查)(.+?(?:温度|湿度|亮度|电量))$/,
         /^(.+?)(?:是多少|多少|几度)$/
       ],
+      examples: ["查询客厅灯状态", "客厅温度多少", "主卧空调怎么样了"],
       handler(ctx, match) {
         // 查询状态时强制读取最新实体状态，避免 30 秒缓存导致刚操作完看到旧状态。
         fetchStates(ctx, true);

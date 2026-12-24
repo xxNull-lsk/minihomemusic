@@ -47,18 +47,20 @@ type DeviceInfo struct {
 
 // CommandInfo describes one voice command exported by a plugin.
 type CommandInfo struct {
-	ID          string `json:"id"`
-	Description string `json:"description,omitempty"`
-	Match       string `json:"match,omitempty"`
+	ID          string   `json:"id"`
+	Description string   `json:"description,omitempty"`
+	Match       string   `json:"match,omitempty"`
+	Examples    []string `json:"examples,omitempty"`
 }
 
 // UserVariable describes one plugin-defined configuration variable exposed
 // through ctx.config when a command executes.
 type UserVariable struct {
-	Key  string `json:"key"`
-	Name string `json:"name,omitempty"`
-	Hint string `json:"hint,omitempty"`
-	Type string `json:"type,omitempty"`
+	Key   string `json:"key"`
+	Name  string `json:"name,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+	Type  string `json:"type,omitempty"`
+	Group string `json:"group,omitempty"`
 }
 
 // PluginInfo is the public metadata of an installed voice plugin.
@@ -704,15 +706,67 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 			continue
 		}
 		rt.mu.Lock()
+		timeout := rt.meta.Timeout
+		if timeout <= 0 {
+			timeout = defaultTimeout
+		}
+		if rt.matcher != nil {
+			execCtx, cancel := context.WithTimeout(ctx, timeout)
+			cmdID, arg, matchArgs, matched, matchErr := matchDynamicQuery(m, rt, rt.matcher, execCtx, rawQuery, normalized, device)
+			if matchErr != nil {
+				cancel()
+				rt.mu.Unlock()
+				return ExecResult{
+					Matched:    true,
+					PluginID:   rt.pluginID,
+					PluginName: rt.meta.Name,
+					Error:      fmt.Sprintf("语音插件「%s」匹配失败: %s", rt.meta.Name, matchErr.Error()),
+				}, nil
+			}
+			if matched {
+				var cmd *compiledCommand
+				for i := range rt.commands {
+					if rt.commands[i].ID == cmdID {
+						cmd = &rt.commands[i]
+						break
+					}
+				}
+				if cmd == nil {
+					cancel()
+					rt.mu.Unlock()
+					return ExecResult{
+						Matched:    true,
+						PluginID:   rt.pluginID,
+						PluginName: rt.meta.Name,
+						Error:      fmt.Sprintf("语音插件「%s」匹配到未知指令: %s", rt.meta.Name, cmdID),
+					}, nil
+				}
+				result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)
+				cancel()
+				rt.mu.Unlock()
+				res := ExecResult{
+					Matched:    true,
+					PluginID:   rt.pluginID,
+					PluginName: rt.meta.Name,
+					CommandID:  cmd.ID,
+					Result:     result,
+				}
+				if err != nil {
+					res.Result = ""
+					res.Error = fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error())
+				}
+				return res, nil
+			}
+			cancel()
+			rt.mu.Unlock()
+			// Plugins with a dynamic matcher own their full matching logic.
+			continue
+		}
 		for i := range rt.commands {
 			cmd := &rt.commands[i]
 			matched, arg, matchArgs := matchCommand(cmd, normalized)
 			if !matched {
 				continue
-			}
-			timeout := rt.meta.Timeout
-			if timeout <= 0 {
-				timeout = defaultTimeout
 			}
 			execCtx, cancel := context.WithTimeout(ctx, timeout)
 			result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)
