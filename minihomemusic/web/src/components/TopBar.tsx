@@ -51,7 +51,7 @@ export function TopBar({
   const menuRef = useRef<HTMLDivElement>(null)
   const meta = viewMeta[view]
   const currentDevice = activeDevice(player, devices)
-  const effectiveTarget: OutputTarget = lan && player.target === 'speaker' ? 'speaker' : 'browser'
+  const effectiveTarget: OutputTarget = lan && accountBound && player.target === 'speaker' ? 'speaker' : 'browser'
 
   useEffect(() => {
     if (!open) return

@@ -31,7 +31,7 @@ import { IconClose, IconSpeaker } from './icons'
 import { cx } from './utils'
 
 const emptyPlayer: PlayerState = {
-  target: 'speaker',
+  target: 'browser',
   playing: false,
   track: null,
   queue: [],
@@ -611,7 +611,7 @@ function App() {
       const safeIndex = Math.max(0, Math.min(index, queue.length - 1))
       let nextTarget: OutputTarget = base.target
       let did = devices.selected_did || base.device_did || devices.devices[0]?.did || ''
-      if (!isLAN) {
+      if (!isLAN || !bound) {
         nextTarget = 'browser'
         did = ''
       } else if (nextTarget === 'speaker' && !did) {
@@ -633,7 +633,7 @@ function App() {
         handleError(err, '播放失败')
       }
     },
-    [player, devices, showToast, handleError, browserFadeOut, restoreBrowserVolume, isLAN],
+    [player, devices, showToast, handleError, browserFadeOut, restoreBrowserVolume, isLAN, bound],
   )
 
   const handlePlayPause = useCallback(async () => {
@@ -838,6 +838,14 @@ function App() {
   }
 
   const handleTargetChange = async (nextTarget: OutputTarget, deviceDid?: string) => {
+    if (nextTarget === 'speaker' && !bound) {
+      if (isLAN) {
+        setShowOnboarding(true)
+      } else {
+        showToast('info', '小爱音箱仅支持局域网控制')
+      }
+      return
+    }
     if (!isLAN && nextTarget === 'speaker') {
       showToast('info', '小爱音箱仅支持局域网控制')
       return

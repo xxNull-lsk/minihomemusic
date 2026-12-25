@@ -43,7 +43,7 @@ export function HelpView({ settings, onGoLibrary, onOpenVoiceSettings }: HelpVie
             <span>
               {voiceEnabled
                 ? '对已连接的小爱音箱说出下方口令即可控制播放。'
-                : '请到“系统设置 → 账号与音箱”中勾选“启用语音口令”。'}
+                : '请到“系统设置 → 智能音箱”中勾选“启用语音口令”。'}
             </span>
           </div>
         </div>

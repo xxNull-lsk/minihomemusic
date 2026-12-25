@@ -373,7 +373,7 @@ func TestStaticHealthBootstrapAndSystem(t *testing.T) {
 	if boot.Favorites == nil || len(boot.Favorites) != 0 {
 		t.Fatalf("bootstrap favorites = %#v", boot.Favorites)
 	}
-	if boot.Player.Target != player.TargetSpeaker || boot.Player.Mode != player.ModeSequence ||
+	if boot.Player.Target != player.TargetBrowser || boot.Player.Mode != player.ModeSequence ||
 		boot.Player.Volume != 70 || boot.Player.Playing || boot.Player.Track != nil || boot.Player.Queue == nil {
 		t.Fatalf("bootstrap player = %+v", boot.Player)
 	}
@@ -969,7 +969,7 @@ func TestPlayerEndpoints(t *testing.T) {
 	getResp := env.request(http.MethodGet, "/api/player", nil)
 	env.expectStatus(getResp, http.StatusOK)
 	initial := decodeBody[player.State](t, getResp)
-	if initial.Target != player.TargetSpeaker || initial.Mode != player.ModeSequence ||
+	if initial.Target != player.TargetBrowser || initial.Mode != player.ModeSequence ||
 		initial.Volume != 70 || initial.Playing || initial.Track != nil || initial.Queue == nil ||
 		len(initial.Queue) != 0 || initial.PlayToken != 0 {
 		t.Fatalf("initial player state = %+v", initial)

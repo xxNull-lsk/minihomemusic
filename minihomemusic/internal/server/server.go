@@ -138,7 +138,11 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 
 	lib := library.New(cfg.MusicDir(), filepath.Join(cfg.Dir(), "favorites.json"), c.ExcludeDirs)
 	p := player.New(deviceAdapter)
-	p.ConfigureDefault(player.TargetSpeaker, c.DeviceDID)
+	defaultTarget := player.TargetBrowser
+	if deviceAdapter.Configured() {
+		defaultTarget = player.TargetSpeaker
+	}
+	p.ConfigureDefault(defaultTarget, c.DeviceDID)
 	if c.Hostname != "" {
 		p.SetBaseURL(c.Hostname)
 	}
@@ -218,6 +222,24 @@ func (s *Server) getDeviceService() speaker.DeviceService {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.devices
+}
+
+// syncDefaultOutputTarget aligns the idle default output with Xiaomi binding:
+// an unbound instance defaults to browser playback; a verified Xiaomi account
+// defaults to the speaker. Active playback is never interrupted.
+func (s *Server) syncDefaultOutputTarget() {
+	if s == nil || s.player == nil {
+		return
+	}
+	target := player.TargetBrowser
+	did := ""
+	if svc := s.getDeviceService(); svc != nil && svc.Configured() {
+		target = player.TargetSpeaker
+		if s.cfg != nil {
+			did = s.cfg.Get().DeviceDID
+		}
+	}
+	s.player.ConfigureDefault(target, did)
 }
 
 func (s *Server) setDeviceService(svc speaker.DeviceService) {

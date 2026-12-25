@@ -146,6 +146,7 @@ func (s *Server) devicesPayload() devicesPayload {
 func (s *Server) refreshDevices(ctx context.Context) (devicesPayload, error) {
 	s.deviceMu.Lock()
 	defer s.deviceMu.Unlock()
+	wasConfigured := s.getDeviceService().Configured()
 	devices, err := s.getDeviceService().RefreshDevices(ctx)
 	if err != nil {
 		s.setDeviceError(err.Error())
@@ -170,6 +171,9 @@ func (s *Server) refreshDevices(ctx context.Context) (devicesPayload, error) {
 		})
 	}
 	s.player.SetDefaultDevice(selected)
+	if !wasConfigured && s.getDeviceService().Configured() {
+		s.syncDefaultOutputTarget()
+	}
 	payload := devicesPayload{Devices: devices, SelectedDID: selected}
 	s.broker.Publish("devices", payload)
 	return payload, nil
@@ -550,8 +554,12 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 		}
 	}
 	if before.Account != after.Account || before.Password != after.Password || before.Cookie != after.Cookie {
+		wasConfigured := s.getDeviceService().Configured()
 		s.getDeviceService().SetCredentials(after.Account, after.Password, after.Cookie)
 		s.setDeviceError("")
+		if wasConfigured != s.getDeviceService().Configured() {
+			s.syncDefaultOutputTarget()
+		}
 		s.broker.Publish("devices", s.devicesPayload())
 	}
 	if before.Hostname != after.Hostname && after.Hostname != "" {
@@ -676,10 +684,14 @@ func (s *Server) handleQRStart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleQRStatus(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	wasConfigured := s.getDeviceService().Configured()
 	status, err := s.getDeviceService().QRStatus(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
+	}
+	if !wasConfigured && s.getDeviceService().Configured() {
+		s.syncDefaultOutputTarget()
 	}
 	s.recordQRAudit(r, id, status)
 	writeJSON(w, http.StatusOK, status)

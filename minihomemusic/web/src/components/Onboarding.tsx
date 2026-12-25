@@ -501,7 +501,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
 
             <div className="onboarding-card-foot">
               <IconCheck size={14} />
-              之后可在「系统设置 → 小米账号与音箱」中刷新设备或切换默认音箱。
+              之后可在「系统设置 → 智能音箱」中刷新设备或切换默认音箱。
             </div>
           </div>
         )}

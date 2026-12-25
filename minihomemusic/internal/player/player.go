@@ -133,14 +133,24 @@ func (p *Player) ConfigureDefault(target, deviceDID string) {
 	if !validTarget(target) {
 		return
 	}
+	changed := false
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.state.Track == nil && !p.state.Playing {
-		p.state.Target = target
-		if did := strings.TrimSpace(deviceDID); did != "" {
-			p.state.DeviceDID = did
+		if p.state.Target != target {
+			p.state.Target = target
+			changed = true
 		}
-		p.state.UpdatedAt = time.Now()
+		if did := strings.TrimSpace(deviceDID); did != "" && p.state.DeviceDID != did {
+			p.state.DeviceDID = did
+			changed = true
+		}
+		if changed {
+			p.state.UpdatedAt = time.Now()
+		}
+	}
+	p.mu.Unlock()
+	if changed {
+		p.broadcast()
 	}
 }
 

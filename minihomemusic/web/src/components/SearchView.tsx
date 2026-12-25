@@ -16,6 +16,58 @@ interface SearchViewProps {
 
 const suggestions = ['周杰伦 晴天', '陈奕迅 十年', '五月天 倔强', '孙燕姿 遇见', '毛不易 平凡的一天']
 
+function providerLabel(track: Track): string {
+  let label = (track.provider || '').trim()
+  if (!label) {
+    const source = (track.source || '').trim()
+    if (source === 'netease') {
+      label = '网易云'
+    } else if (source.startsWith('plugin:')) {
+      label = 'MusicFree 插件'
+    } else {
+      label = source
+    }
+  }
+  if (label === '网易云' && track.plugin_id) {
+    return `${label}（插件）`
+  }
+  return label
+}
+
+function resultSourceKey(track: Track): string {
+  const pluginId = (track.plugin_id || '').trim()
+  if (pluginId) return `plugin:${pluginId}`
+  const source = (track.source || '').trim()
+  if (source) return source
+  return 'netease'
+}
+
+interface ResultSourceOption {
+  key: string
+  label: string
+  count: number
+  plugin: boolean
+}
+
+function collectResultSources(results: Track[]): ResultSourceOption[] {
+  const byKey = new Map<string, ResultSourceOption>()
+  for (const track of results) {
+    const key = resultSourceKey(track)
+    const existing = byKey.get(key)
+    if (existing) {
+      existing.count += 1
+      continue
+    }
+    byKey.set(key, {
+      key,
+      label: providerLabel(track) || key,
+      count: 1,
+      plugin: Boolean(track.plugin_id) || key.startsWith('plugin:'),
+    })
+  }
+  return Array.from(byKey.values())
+}
+
 export function SearchView({
   player,
   favoriteIds,
@@ -27,6 +79,7 @@ export function SearchView({
   const [query, setQuery] = useState('')
   const [submitted, setSubmitted] = useState('')
   const [source, setSource] = useState('all')
+  const [resultSource, setResultSource] = useState('all')
   const [results, setResults] = useState<Track[]>([])
   const [warnings, setWarnings] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
@@ -41,14 +94,25 @@ export function SearchView({
   const [downloadError, setDownloadError] = useState('')
   const requestIdRef = useRef(0)
   const enabledPlugins = plugins.filter((plugin) => plugin.enabled)
-  const sourceOptions = [
-    { value: 'all', label: enabledPlugins.length > 0 ? '全部来源' : '网易云' },
-    { value: 'netease', label: '网易云' },
-    ...enabledPlugins.map((plugin) => ({
-      value: `plugin:${plugin.id}`,
-      label: plugin.name || plugin.platform,
-    })),
-  ]
+  const sourceOptions = enabledPlugins.length > 0
+    ? [
+        { value: 'all', label: '全部来源' },
+        { value: 'netease', label: '网易云' },
+        ...enabledPlugins.map((plugin) => {
+          const name = (plugin.name || plugin.platform || plugin.id).trim()
+          return {
+            value: `plugin:${plugin.id}`,
+            label: name === '网易云' ? `${name}（插件）` : name,
+          }
+        }),
+      ]
+    : [{ value: 'all', label: '网易云' }]
+  const resultSources = collectResultSources(results)
+  const selectedResultSource = resultSources.find((item) => item.key === resultSource)
+  const filteredResults =
+    resultSource !== 'all' && selectedResultSource
+      ? results.filter((track) => resultSourceKey(track) === resultSource)
+      : results
 
   useEffect(() => {
     if (!sourceOptions.some((option) => option.value === source)) {
@@ -66,6 +130,7 @@ export function SearchView({
     setLoading(true)
     setError('')
     setHasSearched(true)
+    setResultSource('all')
     try {
       const response = await api.searchOnline(term, 24, source)
       if (requestId !== requestIdRef.current) return
@@ -223,16 +288,51 @@ export function SearchView({
           <div className="results-head">
             <div>
               <h2>“{submitted}” 的搜索结果</h2>
-              <p>{results.length} 首在线歌曲 · 部分版权受限歌曲可能无法播放</p>
+              <p>
+                {resultSource !== 'all' && selectedResultSource
+                  ? `来源「${selectedResultSource.label}」：${filteredResults.length} / ${results.length} 首`
+                  : `${results.length} 首在线歌曲`}
+                {' · '}部分版权受限歌曲可能无法播放
+              </p>
             </div>
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => onPlayResults(results, 0)}
+              onClick={() => onPlayResults(filteredResults, 0)}
+              disabled={filteredResults.length === 0}
             >
               <IconPlay size={16} />
               播放全部
             </button>
+          </div>
+          <div className="result-source-filter" role="group" aria-label="按来源过滤搜索结果">
+            <span className="result-source-filter-label">来源</span>
+            <button
+              type="button"
+              className={cx('result-source-chip', resultSource === 'all' && 'is-active')}
+              aria-pressed={resultSource === 'all'}
+              onClick={() => setResultSource('all')}
+            >
+              全部
+              <span>{results.length}</span>
+            </button>
+            {resultSources.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={cx(
+                  'result-source-chip',
+                  resultSource === item.key && 'is-active',
+                  item.plugin && 'is-plugin',
+                )}
+                aria-pressed={resultSource === item.key}
+                title={`只看来自「${item.label}」的结果`}
+                onClick={() => setResultSource(item.key)}
+              >
+                {item.label}
+                <span>{item.count}</span>
+              </button>
+            ))}
           </div>
           <div className="track-table online-results" role="table" aria-label="在线搜索结果">
             <div className="track-head" role="row">
@@ -242,20 +342,21 @@ export function SearchView({
               <span role="columnheader">时长</span>
               <span role="columnheader" aria-label="操作" />
             </div>
-            {results.map((track, index) => {
+            {filteredResults.map((track, index) => {
               const active = player.track?.id === track.id
               const isFavorite = favoriteIds.has(track.id)
+              const sourceLabel = providerLabel(track)
               return (
                 <div
                   key={track.id}
                   role="row"
                   tabIndex={0}
                   className={cx('track-row', active && 'is-active', active && player.playing && 'is-playing')}
-                  onClick={() => onPlayResults(results, index)}
+                  onClick={() => onPlayResults(filteredResults, index)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault()
-                      onPlayResults(results, index)
+                      onPlayResults(filteredResults, index)
                     }
                   }}
                   aria-label={`播放 ${track.title}`}
@@ -276,10 +377,17 @@ export function SearchView({
                     <span className="track-copy">
                       <span className="track-title-line">
                         <span className="track-title">{track.title}</span>
+                        {sourceLabel ? (
+                          <span
+                            className={cx('track-source-badge', track.plugin_id && 'is-plugin')}
+                            title={`来源：${sourceLabel}`}
+                          >
+                            来源：{sourceLabel}
+                          </span>
+                        ) : null}
                       </span>
                       <span className="track-artist">
                         {artistOrFallback(track)}
-                        {track.provider ? ` · ${track.provider}` : ''}
                       </span>
                     </span>
                   </span>

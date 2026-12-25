@@ -63,7 +63,7 @@ export interface ThemeActionRequest {
 }
 
 const settingsCategories = [
-  { id: 'account' as const, label: '账号与音箱', icon: IconSpeaker },
+  { id: 'account' as const, label: '智能音箱', icon: IconSpeaker },
   { id: 'security' as const, label: '账号与安全', icon: IconShield },
   { id: 'playback' as const, label: '播放与访问', icon: IconHeadphones },
   { id: 'library' as const, label: '本地曲库', icon: IconLibrary },
@@ -2389,10 +2389,10 @@ export function SettingsView({
       <section className="settings-section" hidden={settingsCategory !== 'account'}>
         <div className="section-heading">
           <div>
-            <h2>小米账号与音箱</h2>
+            <h2>智能音箱</h2>
             <p>登录小米账号后即可发现小爱音箱，并把音乐推送到音箱播放。</p>
           </div>
-          <span className={cx('state-pill', devices.devices.length > 0 && 'is-ok')}>
+          <span className={cx('state-pill', devices.devices.length > 0 ? 'is-ok' : 'is-warn')}>
             {devices.devices.length > 0 ? `${devices.devices.length} 台设备` : '未连接设备'}
           </span>
         </div>

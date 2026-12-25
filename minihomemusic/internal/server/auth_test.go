@@ -18,6 +18,7 @@ import (
 
 	"minihomemusic/internal/auth"
 	"minihomemusic/internal/config"
+	"minihomemusic/internal/player"
 )
 
 func newAuthTestEnv(t *testing.T, configured bool) *testEnv {
@@ -477,8 +478,12 @@ func TestRemoteWebAccessAllowedButDeviceAPIsLANOnly(t *testing.T) {
 		}
 	}
 
+	// Simulate a bound speaker output so the remote speaker restrictions are
+	// exercised (an unbound instance now defaults to browser playback).
+	env.srv.player.ConfigureDefault(player.TargetSpeaker, "")
+
 	// Speaker playback and controls are blocked remotely, both switching and
-	// state-based mutations. The default player target is speaker.
+	// state-based mutations.
 	targetResp := env.doRequest(http.MethodPost, "/api/player/target", map[string]string{"target": "speaker"}, remoteOpts)
 	env.expectStatus(targetResp, http.StatusForbidden)
 	playResp := env.doRequest(http.MethodPost, "/api/player/play", map[string]any{
