@@ -3,12 +3,12 @@ package server
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"reflect"
 	"strings"
 
 	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
+	"minihomemusic/internal/redact"
 )
 
 func (s *Server) auditSettingsChanges(r *http.Request, before, after config.Config) {
@@ -25,7 +25,7 @@ func (s *Server) auditSettingsChanges(r *http.Request, before, after config.Conf
 			},
 		})
 	}
-	recordSensitive := func(label string) {
+	recordSensitive := func(label string, oldSet, newSet bool) {
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypeSettings,
 			Action:  "settings_update",
@@ -34,6 +34,8 @@ func (s *Server) auditSettingsChanges(r *http.Request, before, after config.Conf
 			Meta: map[string]any{
 				"field":   label,
 				"changed": true,
+				"old_set": oldSet,
+				"new_set": newSet,
 			},
 		})
 	}
@@ -56,37 +58,58 @@ func (s *Server) auditSettingsChanges(r *http.Request, before, after config.Conf
 
 	recordIfChanged("小米账号", before.Account, after.Account, nil)
 	if before.Password != after.Password {
-		recordSensitive("小米账号密码")
+		recordSensitive("小米账号密码", before.Password != "", after.Password != "")
 	}
 	if before.Cookie != after.Cookie {
-		recordSensitive("小米 Cookie")
+		recordSensitive("小米 Cookie", before.Cookie != "", after.Cookie != "")
 	}
-	recordIfChanged("主机地址", before.Hostname, after.Hostname, nil)
+	recordIfChanged("主机地址", before.Hostname, after.Hostname, redact.URL)
 	recordIfChanged("音乐目录", before.MusicPath, after.MusicPath, nil)
 	recordIfChanged("默认小爱音箱", before.DeviceDID, after.DeviceDID, nil)
-	recordIfChanged("代理地址", before.Proxy, after.Proxy, redactURLPassword)
+	recordIfChanged("代理地址", before.Proxy, after.Proxy, redact.URL)
 	recordIfChanged("排除目录", strings.Join(before.ExcludeDirs, ", "), strings.Join(after.ExcludeDirs, ", "), nil)
 	recordIfChanged("默认在线音源", before.OnlineSource, after.OnlineSource, nil)
-	recordIfChanged("插件列表地址", before.PluginListURL, after.PluginListURL, nil)
-	recordIfChanged("升级服务器地址", before.UpgradeURL, after.UpgradeURL, nil)
+	recordIfChanged("插件列表地址", before.PluginListURL, after.PluginListURL, redact.URL)
+	recordIfChanged("升级服务器地址", before.UpgradeURL, after.UpgradeURL, redact.URL)
 	recordBool("启用语音口令", before.VoiceEnabled, after.VoiceEnabled)
 	recordBool("播放淡入淡出", before.FadeEnabled, after.FadeEnabled)
 	recordIfChanged("歌单起始模式", before.PlaylistStartMode, after.PlaylistStartMode, nil)
 	recordIfChanged("歌单播放模式", before.PlaylistPlayMode, after.PlaylistPlayMode, nil)
 	recordBool("启用 AI 选歌", before.AISelectEnabled, after.AISelectEnabled)
-	recordIfChanged("AI 服务地址", before.AIAPIURL, after.AIAPIURL, nil)
+	recordIfChanged("AI 服务地址", before.AIAPIURL, after.AIAPIURL, redact.URL)
 	if before.AIAPIKey != after.AIAPIKey {
-		recordSensitive("AI API Key")
+		recordSensitive("AI API Key", before.AIAPIKey != "", after.AIAPIKey != "")
 	}
 	recordIfChanged("AI 模型", before.AIModel, after.AIModel, nil)
 	if !reflect.DeepEqual(before.AIRecommendThemes, after.AIRecommendThemes) {
+		oldNames := make([]string, 0, len(before.AIRecommendThemes))
+		oldIDs := make(map[string]config.AIRecommendTheme, len(before.AIRecommendThemes))
+		for _, theme := range before.AIRecommendThemes {
+			name := strings.TrimSpace(theme.Name)
+			if name == "" {
+				name = theme.ID
+			}
+			oldNames = append(oldNames, name)
+			oldIDs[theme.ID] = theme
+		}
 		names := make([]string, 0, len(after.AIRecommendThemes))
+		changedIDs := make([]string, 0)
+		seenIDs := make(map[string]struct{}, len(after.AIRecommendThemes))
 		for _, theme := range after.AIRecommendThemes {
 			name := strings.TrimSpace(theme.Name)
 			if name == "" {
 				name = theme.ID
 			}
 			names = append(names, name)
+			seenIDs[theme.ID] = struct{}{}
+			if prev, ok := oldIDs[theme.ID]; !ok || !reflect.DeepEqual(prev, theme) {
+				changedIDs = append(changedIDs, theme.ID)
+			}
+		}
+		for id := range oldIDs {
+			if _, ok := seenIDs[id]; !ok {
+				changedIDs = append(changedIDs, id)
+			}
 		}
 		summary := fmt.Sprintf("%d 个", len(after.AIRecommendThemes))
 		if len(names) > 0 {
@@ -98,10 +121,12 @@ func (s *Server) auditSettingsChanges(r *http.Request, before, after config.Conf
 			Status:  auditlog.StatusSuccess,
 			Message: "修改设置：AI 推荐主题 = " + summary,
 			Meta: map[string]any{
-				"field":     "AI 推荐主题",
-				"old_count": len(before.AIRecommendThemes),
-				"new_count": len(after.AIRecommendThemes),
-				"themes":    names,
+				"field":       "AI 推荐主题",
+				"old_count":   len(before.AIRecommendThemes),
+				"new_count":   len(after.AIRecommendThemes),
+				"old_themes":  oldNames,
+				"themes":      names,
+				"changed_ids": changedIDs,
 			},
 		})
 	}
@@ -147,21 +172,4 @@ func displaySettingValue(value string) string {
 		return string(runes[:160]) + "…"
 	}
 	return value
-}
-
-// redactURLPassword hides credentials embedded in proxy URLs.
-func redactURLPassword(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return raw
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.User == nil {
-		return raw
-	}
-	if _, hasPassword := parsed.User.Password(); hasPassword {
-		parsed.User = url.UserPassword(parsed.User.Username(), "***")
-		return parsed.String()
-	}
-	return raw
 }

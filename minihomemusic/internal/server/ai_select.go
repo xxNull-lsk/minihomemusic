@@ -17,6 +17,7 @@ import (
 
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/model"
+	"minihomemusic/internal/redact"
 )
 
 const aiSelectionCandidateLimit = 10
@@ -58,7 +59,7 @@ func aiHTTPClient(cfg config.Config) (*http.Client, error) {
 	if proxy := strings.TrimSpace(cfg.Proxy); proxy != "" {
 		u, err := url.Parse(proxy)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			return nil, fmt.Errorf("代理地址无效: %q", proxy)
+			return nil, errors.New("代理地址格式无效（示例：http://127.0.0.1:7890）")
 		}
 		transport.Proxy = http.ProxyURL(u)
 	}
@@ -254,22 +255,17 @@ func (s *Server) callAIChat(ctx context.Context, cfg config.Config, systemPrompt
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("请求 AI 接口失败: %w", err)
+		return "", fmt.Errorf("请求 AI 接口失败: %s", redact.Text(err.Error()))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return "", fmt.Errorf("读取 AI 响应失败: %w", err)
+		return "", fmt.Errorf("读取 AI 响应失败: %s", redact.Text(err.Error()))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		message := strings.TrimSpace(string(data))
-		if len([]rune(message)) > 200 {
-			message = string([]rune(message)[:200]) + "…"
-		}
-		if message == "" {
-			message = http.StatusText(resp.StatusCode)
-		}
-		return "", fmt.Errorf("AI 接口返回 HTTP %d: %s", resp.StatusCode, message)
+		// Do not copy the raw upstream body into logs or audit entries: it may
+		// echo request details or provider-side credentials.
+		return "", fmt.Errorf("AI 接口返回 HTTP %d（响应 %d 字节）", resp.StatusCode, len(data))
 	}
 	var parsed struct {
 		Choices []struct {

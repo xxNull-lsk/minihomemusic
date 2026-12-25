@@ -13,6 +13,8 @@ import (
 	"github.com/andybalholm/cascadia"
 	"github.com/dop251/goja"
 	"golang.org/x/net/html"
+
+	"minihomemusic/internal/redact"
 )
 
 type compiledMeta struct {
@@ -370,7 +372,7 @@ func (r *Runner) Call(ctx context.Context, method string, args ...any) (any, err
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("插件执行超时或已取消: %w", ctx.Err())
 		}
-		return nil, cleanJSError(err)
+		return nil, r.sanitizeError(cleanJSError(err))
 	}
 	if obj, ok := ret.(*goja.Object); ok {
 		if p, ok := obj.Export().(*goja.Promise); ok {
@@ -381,7 +383,7 @@ func (r *Runner) Call(ctx context.Context, method string, args ...any) (any, err
 			}
 			result, promiseErr := promiseResult(p)
 			if promiseErr != nil {
-				return nil, promiseErr
+				return nil, r.sanitizeError(promiseErr)
 			}
 			if result == nil {
 				return nil, nil
@@ -416,6 +418,17 @@ func (r *Runner) runInterruptible(ctx context.Context, fn func() (goja.Value, er
 	<-stopped
 	r.vm.ClearInterrupt()
 	return value, err
+}
+
+func (r *Runner) sanitizeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := redact.Text(err.Error())
+	if r.host != nil {
+		text = redact.ReplaceValues(text, r.host.variablesFor(r.pluginID))
+	}
+	return errors.New(text)
 }
 
 func cleanJSError(err error) error {
@@ -482,6 +495,10 @@ func (r *Runner) registerNativeHelpers() {
 			parts = append(parts, arg.String())
 		}
 		message := strings.TrimSpace(strings.Join(parts, " "))
+		message = redact.Text(message)
+		if r.host != nil {
+			message = redact.ReplaceValues(message, r.host.variablesFor(r.pluginID))
+		}
 		if len([]rune(message)) > 300 {
 			message = string([]rune(message)[:300]) + "…"
 		}

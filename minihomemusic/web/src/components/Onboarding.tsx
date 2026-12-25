@@ -130,6 +130,11 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
     setError('')
     try {
       const envelope = await api.updateSettings({ music_path: resolvedMusicPath })
+      try {
+        await api.dismissBindingPrompt()
+      } catch {
+        // 即使记录引导状态失败也先进入主界面，下次登录仍可重新提示。
+      }
       setSavedEnvelope(envelope)
       onSkip(envelope)
     } catch (err) {

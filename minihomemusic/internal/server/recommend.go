@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/library"
 	"minihomemusic/internal/model"
@@ -527,6 +528,17 @@ func (s *Server) handleRecommendRefresh(w http.ResponseWriter, r *http.Request) 
 		result, err = s.refreshAllSmartRecommendations(ctx, "manual")
 	}
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "recommend_refresh",
+			Status:  auditlog.StatusFailure,
+			Message: "刷新智能推荐失败：" + err.Error(),
+			Meta: map[string]any{
+				"trigger":  "manual",
+				"theme_id": strings.TrimSpace(body.ThemeID),
+				"error":    err.Error(),
+			},
+		})
 		status := http.StatusBadGateway
 		if strings.Contains(err.Error(), "请先在系统设置") || strings.Contains(err.Error(), "曲库不可用") || strings.Contains(err.Error(), "主题不存在") {
 			status = http.StatusBadRequest
@@ -534,6 +546,41 @@ func (s *Server) handleRecommendRefresh(w http.ResponseWriter, r *http.Request) 
 		writeError(w, status, err.Error())
 		return
 	}
+	meta := map[string]any{
+		"trigger":  "manual",
+		"theme_id": result.ThemeID,
+		"name":     result.ThemeName,
+		"total":    result.Total,
+		"added":    result.Added,
+		"skipped":  result.Skipped,
+		"failed":   result.Failed,
+		"message":  result.Message,
+	}
+	if strings.TrimSpace(body.ThemeID) == "" {
+		names := make([]string, 0, len(result.Themes))
+		for _, theme := range result.Themes {
+			names = append(names, theme.ThemeName)
+		}
+		meta["themes"] = names
+	}
+	if len(result.Errors) > 0 {
+		meta["errors"] = result.Errors
+	}
+	status := auditlog.StatusSuccess
+	if result.Failed > 0 && result.Added == 0 && result.Total == 0 {
+		status = auditlog.StatusFailure
+	}
+	message := fmt.Sprintf("刷新智能推荐完成：新增 %d 首，跳过 %d 首，失败 %d 首", result.Added, result.Skipped, result.Failed)
+	if result.ThemeName != "" {
+		message = fmt.Sprintf("刷新智能推荐主题「%s」完成：新增 %d 首，跳过 %d 首，失败 %d 首", result.ThemeName, result.Added, result.Skipped, result.Failed)
+	}
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "recommend_refresh",
+		Status:  status,
+		Message: message,
+		Meta:    meta,
+	})
 	writeJSON(w, http.StatusOK, result)
 }
 

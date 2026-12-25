@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minihomemusic/internal/redact"
 )
 
 const (
@@ -158,6 +160,7 @@ func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return nil, err
 	}
+	_ = os.Chmod(abs, 0o700)
 	m := &Manager{
 		dir:            abs,
 		indexPath:      filepath.Join(abs, "voice_plugins.json"),
@@ -192,7 +195,7 @@ func (m *Manager) SetProxy(proxy string) error {
 	if proxy != "" {
 		u, err := url.Parse(proxy)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			return fmt.Errorf("代理地址无效: %q", proxy)
+			return errors.New("代理地址格式无效（示例：http://127.0.0.1:7890）")
 		}
 		transport.Proxy = http.ProxyURL(u)
 	}
@@ -220,6 +223,7 @@ func (m *Manager) load() error {
 	if err != nil {
 		return fmt.Errorf("读取语音插件索引失败: %w", err)
 	}
+	_ = os.Chmod(m.indexPath, 0o600)
 	var idx indexFile
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return fmt.Errorf("解析语音插件索引失败: %w", err)
@@ -250,6 +254,7 @@ func (m *Manager) load() error {
 			rec.VariableValues = map[string]string{}
 		}
 		m.records = append(m.records, rec)
+		_ = os.Chmod(m.scriptPath(rec.ID), 0o600)
 		rt := m.loadRuntime(rec)
 		if rt.compileErr != nil {
 			m.logger.Warn("加载语音插件脚本失败",
@@ -270,7 +275,7 @@ func (m *Manager) loadRuntime(rec *pluginRecord) *pluginRuntime {
 		}
 	}
 	fallback := fallbackPluginName(rec.FileName, rec.ID)
-	rt, compileErr := compilePluginRuntime(rec.ID, fallback, string(script), m.logger)
+	rt, compileErr := compilePluginRuntime(rec.ID, fallback, string(script), m.logger, cloneStringMap(rec.VariableValues))
 	if compileErr != nil {
 		return rt
 	}
@@ -448,7 +453,11 @@ func (m *Manager) Save(id, fileName, script string, enabled *bool) (PluginInfo, 
 		}
 	}
 	fallback := fallbackPluginName(nextFileName, id)
-	rt, compileErr := compilePluginRuntime(id, fallback, script, m.logger)
+	values := map[string]string{}
+	if previous != nil {
+		values = cloneStringMap(previous.VariableValues)
+	}
+	rt, compileErr := compilePluginRuntime(id, fallback, script, m.logger, values)
 	if compileErr != nil {
 		return PluginInfo{}, compileErr
 	}
@@ -576,7 +585,7 @@ func (m *Manager) RunConfigAction(ctx context.Context, id, action string, params
 		return nil, ErrPluginNotFound
 	}
 	if rt.compileErr != nil {
-		return nil, fmt.Errorf("语音插件加载失败: %w", rt.compileErr)
+		return nil, errors.New(m.sanitizePluginError(id, "语音插件加载失败: "+rt.compileErr.Error()))
 	}
 	if rt.vm == nil {
 		return nil, errors.New("语音插件运行环境不可用")
@@ -589,7 +598,14 @@ func (m *Manager) RunConfigAction(ctx context.Context, id, action string, params
 	defer rt.mu.Unlock()
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return executeConfigAction(m, rt, action, runCtx, params)
+	result, err := executeConfigAction(m, rt, action, runCtx, params)
+	if err != nil {
+		if errors.Is(err, ErrConfigActionNotFound) {
+			return nil, ErrConfigActionNotFound
+		}
+		return nil, errors.New(m.sanitizePluginError(id, err.Error()))
+	}
+	return result, nil
 }
 
 func (m *Manager) variablesFor(id string) map[string]string {
@@ -601,6 +617,10 @@ func (m *Manager) variablesFor(id string) map[string]string {
 		}
 	}
 	return map[string]string{}
+}
+
+func (m *Manager) sanitizePluginError(id, text string) string {
+	return redact.Text(redact.ReplaceValues(text, m.variablesFor(id)))
 }
 
 func cloneStringMap(in map[string]string) map[string]string {
@@ -749,7 +769,7 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 					Matched:    true,
 					PluginID:   rt.pluginID,
 					PluginName: rt.meta.Name,
-					Error:      fmt.Sprintf("语音插件「%s」匹配失败: %s", rt.meta.Name, matchErr.Error()),
+					Error:      m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」匹配失败: %s", rt.meta.Name, matchErr.Error())),
 				}, nil
 			}
 			if matched {
@@ -767,7 +787,7 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 						Matched:    true,
 						PluginID:   rt.pluginID,
 						PluginName: rt.meta.Name,
-						Error:      fmt.Sprintf("语音插件「%s」匹配到未知指令: %s", rt.meta.Name, cmdID),
+						Error:      m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」匹配到未知指令: %s", rt.meta.Name, cmdID)),
 					}, nil
 				}
 				result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)
@@ -782,7 +802,7 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 				}
 				if err != nil {
 					res.Result = ""
-					res.Error = fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error())
+					res.Error = m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error()))
 				}
 				return res, nil
 			}
@@ -810,7 +830,7 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 			}
 			if err != nil {
 				res.Result = ""
-				res.Error = fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error())
+				res.Error = m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error()))
 			}
 			return res, nil
 		}

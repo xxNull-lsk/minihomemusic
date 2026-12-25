@@ -132,6 +132,7 @@ export interface PlayPayload {
 
 export interface AuditLogQuery {
   type?: string
+  status?: string
   from?: string
   to?: string
   q?: string
@@ -142,6 +143,7 @@ export interface AuditLogQuery {
 function auditQueryString(params: AuditLogQuery): string {
   const search = new URLSearchParams()
   if (params.type) search.set('type', params.type)
+  if (params.status) search.set('status', params.status)
   if (params.from) search.set('from', params.from)
   if (params.to) search.set('to', params.to)
   const keyword = params.q?.trim()
@@ -177,6 +179,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   bootstrap: () => request<Bootstrap>('/api/bootstrap'),
+  dismissBindingPrompt: () =>
+    request<{ ok: boolean; binding_prompt_seen: boolean }>('/api/onboarding/dismiss', {
+      method: 'POST',
+    }),
   health: () => request<HealthResponse>('/api/health'),
   checkUpdate: () => request<UpdateCheckResponse>('/api/system/update/check'),
   applyUpdate: () =>
@@ -192,6 +198,7 @@ export const api = {
   ) => {
     const search = new URLSearchParams()
     if (params.type) search.set('type', params.type)
+    if (params.status) search.set('status', params.status)
     if (params.from) search.set('from', params.from)
     if (params.to) search.set('to', params.to)
     const keyword = params.q?.trim()

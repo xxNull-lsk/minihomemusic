@@ -65,9 +65,12 @@ type Server struct {
 	updateMgr    *updater.Manager
 	audit        *auditlog.Store
 
-	playbackAuditMu   sync.Mutex
-	lastPlaybackToken int64
-	qrAudit           sync.Map
+	playbackAuditMu        sync.Mutex
+	lastPlaybackToken      int64
+	playbackTriggerMu      sync.Mutex
+	playbackTrigger        string
+	playbackTriggerRequest *http.Request
+	qrAudit                sync.Map
 
 	sessions     *auth.Manager
 	loginLimiter *auth.Limiter
@@ -172,6 +175,9 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		streamSecret: streamSecret,
 	}
 	lib.SetOnChange(s.publishLibrary)
+	updateMgr.SetEventHook(func(event string, status updater.Status) {
+		s.recordUpdateEvent(event, status)
+	})
 	p.SetOnUpdate(func(state player.State) {
 		s.broker.Publish("player", state)
 		s.auditPlaybackState(state)
@@ -240,7 +246,7 @@ func (s *Server) setSpeakerController(ctrl speaker.SpeakerController) {
 // StartBackground kicks off the initial library scan and, when credentials or
 // a saved token exist, a single device refresh.
 func (s *Server) StartBackground(ctx context.Context) {
-	s.startScan(s.getLibrary())
+	s.startScan(s.getLibrary(), "startup")
 	go s.voiceLoop(ctx)
 	go s.aiRecommendLoop(ctx)
 	c := s.cfg.Get()
@@ -254,13 +260,38 @@ func (s *Server) StartBackground(ctx context.Context) {
 	go func() {
 		refreshCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
-		if _, err := s.refreshDevices(refreshCtx); err != nil && ctx.Err() == nil {
+		previousDID := s.cfg.Get().DeviceDID
+		payload, err := s.refreshDevices(refreshCtx)
+		if err != nil && ctx.Err() == nil {
 			s.logger.Info("启动时刷新小米设备未成功", "err", err)
+			s.recordAudit(nil, auditlog.Entry{
+				Type:    auditlog.TypeSettings,
+				Action:  "device_refresh",
+				Status:  auditlog.StatusFailure,
+				Message: "启动时刷新小米设备失败：" + err.Error(),
+				Meta:    map[string]any{"trigger": "startup", "error": err.Error()},
+			})
+			return
+		}
+		if err == nil && ctx.Err() == nil {
+			s.recordAudit(nil, auditlog.Entry{
+				Type:    auditlog.TypeSettings,
+				Action:  "device_refresh",
+				Status:  auditlog.StatusSuccess,
+				Message: fmt.Sprintf("启动时刷新小米设备：发现 %d 台", len(payload.Devices)),
+				Meta: map[string]any{
+					"trigger":               "startup",
+					"count":                 len(payload.Devices),
+					"selected_did":          payload.SelectedDID,
+					"previous_selected_did": previousDID,
+					"auto_selected":         previousDID != payload.SelectedDID,
+				},
+			})
 		}
 	}()
 }
 
-func (s *Server) startScan(lib *library.Library) {
+func (s *Server) startScan(lib *library.Library, trigger string) {
 	s.scanMu.Lock()
 	if s.scanCancel != nil {
 		s.scanCancel()
@@ -271,9 +302,38 @@ func (s *Server) startScan(lib *library.Library) {
 
 	go func() {
 		defer cancel()
-		if err := lib.Scan(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, library.ErrScanInProgress) {
-			s.logger.Warn("扫描音乐库失败", "err", err)
+		started := time.Now()
+		if err := lib.Scan(ctx); err != nil {
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, library.ErrScanInProgress) {
+				s.logger.Warn("扫描音乐库失败", "err", err)
+				s.recordAudit(nil, auditlog.Entry{
+					Type:    auditlog.TypeSystem,
+					Action:  "library_scan",
+					Status:  auditlog.StatusFailure,
+					Message: "扫描音乐库失败：" + err.Error(),
+					Meta: map[string]any{
+						"trigger":     trigger,
+						"music_path":  lib.MusicDir(),
+						"error":       err.Error(),
+						"duration_ms": time.Since(started).Milliseconds(),
+					},
+				})
+			}
+			return
 		}
+		status := lib.Status()
+		s.recordAudit(nil, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "library_scan",
+			Status:  auditlog.StatusSuccess,
+			Message: fmt.Sprintf("音乐库扫描完成，共 %d 首歌曲", status.Tracks),
+			Meta: map[string]any{
+				"trigger":     trigger,
+				"music_path":  lib.MusicDir(),
+				"tracks":      status.Tracks,
+				"duration_ms": time.Since(started).Milliseconds(),
+			},
+		})
 	}()
 }
 
@@ -314,6 +374,7 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/sessions", s.handleAuthSessions)
 	mux.HandleFunc("POST /api/auth/sessions/revoke", s.handleAuthSessionRevoke)
 	mux.HandleFunc("PUT /api/auth/account", s.handleAuthAccountUpdate)
+	mux.HandleFunc("POST /api/onboarding/dismiss", s.handleOnboardingDismiss)
 
 	// Meta & realtime
 	mux.HandleFunc("GET /api/health", s.handleHealth)

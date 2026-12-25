@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"minihomemusic/internal/auditlog"
+	"minihomemusic/internal/config"
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/speaker"
 )
@@ -72,6 +74,11 @@ func TestAuditIntegrationAuthLoginEvents(t *testing.T) {
 	if success.Actor != "admin" || success.IP == "" {
 		t.Fatalf("login success entry = %+v", success)
 	}
+
+	failures := fetchAudit(t, env, "type=auth&status=failure")
+	if failures.Total != 1 || failures.Entries[0].Action != "login" {
+		t.Fatalf("login failure status filter = %+v", failures)
+	}
 }
 
 func TestAuditIntegrationSettingsAndBindingEvents(t *testing.T) {
@@ -126,7 +133,9 @@ func TestAuditIntegrationSettingsAndBindingEvents(t *testing.T) {
 	proxyEntry, found := findAudit(result.Entries, func(e auditlog.Entry) bool {
 		return e.Action == "settings_update" && e.Meta["field"] == "代理地址"
 	})
-	if !found || !strings.Contains(fmt.Sprint(proxyEntry.Meta["new"]), "proxyuser:") {
+	if !found || !strings.Contains(fmt.Sprint(proxyEntry.Meta["new"]), "127.0.0.1:8888") ||
+		strings.Contains(fmt.Sprint(proxyEntry), "proxyuser") ||
+		strings.Contains(fmt.Sprint(proxyEntry), "ProxySecret") {
 		t.Fatalf("proxy entry = %+v (found=%v)", proxyEntry, found)
 	}
 
@@ -179,6 +188,9 @@ func TestAuditIntegrationPlaybackEvents(t *testing.T) {
 	}
 	if playEntry.Meta["target"] != "browser" {
 		t.Fatalf("play target meta = %+v", playEntry.Meta)
+	}
+	if playEntry.Meta["trigger"] != "manual" || playEntry.Actor != "admin" || playEntry.IP == "" {
+		t.Fatalf("play trigger/actor meta = %+v", playEntry)
 	}
 	if _, hasStream := playEntry.Meta["stream_url"]; hasStream {
 		t.Fatalf("play entry should not contain stream_url: %+v", playEntry.Meta)
@@ -274,6 +286,7 @@ func TestAuditIntegrationPluginEvents(t *testing.T) {
   platform: "审计测试音源",
   version: "1.0.0",
   author: "tester",
+  description: "用于插件测试",
   supportedSearchType: ["music"],
   async search(query, page, type) { return { isEnd: true, data: [] }; },
   async getMediaSource(item, quality) { return { url: "http://example.invalid/audio.mp3" }; }
@@ -302,6 +315,9 @@ func TestAuditIntegrationPluginEvents(t *testing.T) {
 
 	script := `module.exports = {
   name: "审计语音插件",
+  version: "2.0.0",
+  author: "tester",
+  description: "用于审计测试",
   commands: [
     { id: "hello", description: "测试", match: "审计测试", handler() { return "ok"; } }
   ]
@@ -355,6 +371,59 @@ func TestAuditIntegrationPluginEvents(t *testing.T) {
 			t.Fatalf("plugin audit entry missing actor/ip: %+v", entry)
 		}
 	}
+	installEntry, found := findAudit(result.Entries, func(e auditlog.Entry) bool {
+		return e.Action == "install" && e.Status == auditlog.StatusSuccess && e.Meta["plugin_id"] == plugin.ID
+	})
+	if !found {
+		t.Fatalf("install entry missing: %+v", result.Entries)
+	}
+	if installEntry.Meta["name"] != "审计测试音源" ||
+		installEntry.Meta["platform"] != "审计测试音源" ||
+		installEntry.Meta["version"] != "1.0.0" ||
+		installEntry.Meta["author"] != "tester" ||
+		installEntry.Meta["description"] != "用于插件测试" ||
+		installEntry.Meta["url"] != fixture.URL+"/demo.js" ||
+		installEntry.Meta["enabled"] != true ||
+		!strings.Contains(fmt.Sprint(installEntry.Meta["methods"]), "search") ||
+		!strings.Contains(fmt.Sprint(installEntry.Meta["methods"]), "getMediaSource") ||
+		!strings.Contains(installEntry.Message, "v1.0.0") {
+		t.Fatalf("install entry details = %+v", installEntry)
+	}
+
+	voiceRemove, found := findAudit(result.Entries, func(e auditlog.Entry) bool {
+		return e.Action == "voice_remove" && e.Status == auditlog.StatusSuccess && e.Meta["plugin_id"] == voicePlugin.ID
+	})
+	if !found {
+		t.Fatalf("voice_remove entry missing details: %+v", result.Entries)
+	}
+	voiceSave, found := findAudit(result.Entries, func(e auditlog.Entry) bool {
+		return e.Action == "voice_save" && e.Status == auditlog.StatusSuccess && e.Meta["plugin_id"] == voicePlugin.ID
+	})
+	if !found {
+		t.Fatalf("voice_save entry missing: %+v", result.Entries)
+	}
+	if voiceSave.Meta["name"] != "审计语音插件" ||
+		voiceSave.Meta["version"] != "2.0.0" ||
+		voiceSave.Meta["author"] != "tester" ||
+		voiceSave.Meta["description"] != "用于审计测试" ||
+		voiceSave.Meta["file_name"] != "audit-demo.js" ||
+		voiceSave.Meta["enabled"] != true ||
+		fmt.Sprint(voiceSave.Meta["commands"]) != "1" ||
+		!strings.Contains(fmt.Sprint(voiceSave.Meta["command_ids"]), "hello") {
+		t.Fatalf("voice_save entry details = %+v", voiceSave)
+	}
+
+	if voiceRemove.Meta["name"] != "审计语音插件" ||
+		voiceRemove.Meta["version"] != "2.0.0" ||
+		voiceRemove.Meta["author"] != "tester" ||
+		voiceRemove.Meta["description"] != "用于审计测试" ||
+		voiceRemove.Meta["file_name"] != "audit-demo.js" ||
+		voiceRemove.Meta["enabled"] != false ||
+		fmt.Sprint(voiceRemove.Meta["commands"]) != "1" ||
+		!strings.Contains(voiceRemove.Message, "审计语音插件") ||
+		!strings.Contains(voiceRemove.Message, voicePlugin.ID) {
+		t.Fatalf("voice_remove entry details = %+v", voiceRemove)
+	}
 
 	jsonResp := env.request(http.MethodGet, "/api/logs/audit/export?format=json&type=plugin", nil)
 	env.expectStatus(jsonResp, http.StatusOK)
@@ -372,6 +441,104 @@ func TestAuditIntegrationPluginEvents(t *testing.T) {
 		if entry.Type != auditlog.TypePlugin {
 			t.Fatalf("export included non-plugin entry: %+v", entry)
 		}
+	}
+}
+
+func TestAuditIntegrationStartupAndShutdownEvents(t *testing.T) {
+	env := newTestEnv(t)
+	env.srv.RecordSystemEvent("startup", auditlog.StatusSuccess,
+		"MiniHomeMusic 已启动（vtest-version，监听 127.0.0.1:8090）",
+		map[string]any{
+			"version":     "test-version",
+			"addr":        "127.0.0.1:8090",
+			"web":         "http://localhost:8090",
+			"config_path": env.cfgPath,
+			"music_path":  env.musicDir,
+		})
+	env.srv.RecordSystemEvent("shutdown", auditlog.StatusInfo, "MiniHomeMusic 已停止",
+		map[string]any{"version": "test-version"})
+
+	result := fetchAudit(t, env, "type=system&q=启动")
+	if result.Total != 1 {
+		t.Fatalf("startup audit result = %+v", result)
+	}
+	startup := result.Entries[0]
+	if startup.Action != "startup" || startup.Status != auditlog.StatusSuccess ||
+		!strings.Contains(startup.Message, "已启动") ||
+		startup.Meta["version"] != "test-version" ||
+		startup.Meta["addr"] != "127.0.0.1:8090" ||
+		startup.Meta["web"] != "http://localhost:8090" {
+		t.Fatalf("startup audit entry = %+v", startup)
+	}
+	shutdown := fetchAudit(t, env, "type=system&q=已停止")
+	if shutdown.Total != 1 || shutdown.Entries[0].Action != "shutdown" || shutdown.Entries[0].Status != auditlog.StatusInfo {
+		t.Fatalf("shutdown audit result = %+v", shutdown)
+	}
+}
+
+func TestOnboardingDismissPersistsPromptSeen(t *testing.T) {
+	env := newTestEnv(t)
+	bootstrap := decodeBody[struct {
+		BindingPromptSeen bool `json:"binding_prompt_seen"`
+	}](t, env.request(http.MethodGet, "/api/bootstrap", nil))
+	if bootstrap.BindingPromptSeen {
+		t.Fatal("binding_prompt_seen should start false")
+	}
+
+	unauthorized := env.doRequest(http.MethodPost, "/api/onboarding/dismiss", nil, requestOptions{noAuth: true, noCSRF: true})
+	env.expectStatus(unauthorized, http.StatusUnauthorized)
+
+	dismiss := env.request(http.MethodPost, "/api/onboarding/dismiss", nil)
+	env.expectStatus(dismiss, http.StatusOK)
+	payload := decodeBody[struct {
+		OK                bool `json:"ok"`
+		BindingPromptSeen bool `json:"binding_prompt_seen"`
+	}](t, dismiss)
+	if !payload.OK || !payload.BindingPromptSeen {
+		t.Fatalf("dismiss payload = %+v", payload)
+	}
+
+	bootstrap = decodeBody[struct {
+		BindingPromptSeen bool `json:"binding_prompt_seen"`
+	}](t, env.request(http.MethodGet, "/api/bootstrap", nil))
+	if !bootstrap.BindingPromptSeen {
+		t.Fatal("binding_prompt_seen should be true after dismiss")
+	}
+	if !env.store.Get().BindingPromptSeen {
+		t.Fatal("store should persist BindingPromptSeen")
+	}
+	reloaded, err := config.Load(env.cfgPath)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if !reloaded.Get().BindingPromptSeen {
+		t.Fatal("binding_prompt_seen was not persisted to setting.json")
+	}
+	entries := fetchAudit(t, env, "type=system&q=绑定")
+	if entries.Total != 1 || entries.Entries[0].Action != "onboarding_dismiss" {
+		t.Fatalf("onboarding dismiss audit = %+v", entries)
+	}
+}
+
+func TestLegacyConfigSkipsBindingPrompt(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/setting.json"
+	if err := os.WriteFile(path, []byte(`{"web_username":"admin","web_password_hash":"hash","music_path":"`+dir+`/music"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if !store.Get().BindingPromptSeen {
+		t.Fatal("legacy config should mark BindingPromptSeen to avoid re-prompting after upgrade")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"binding_prompt_seen": true`) {
+		t.Fatalf("migrated config missing binding_prompt_seen: %s", raw)
 	}
 }
 

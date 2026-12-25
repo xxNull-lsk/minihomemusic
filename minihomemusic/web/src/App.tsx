@@ -59,6 +59,7 @@ function App() {
   const [booting, setBooting] = useState(true)
   const [bootError, setBootError] = useState('')
   const [bound, setBound] = useState(false)
+  const [bindingPromptSeen, setBindingPromptSeen] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [showVoiceGuide, setShowVoiceGuide] = useState(false)
   const [version, setVersion] = useState('')
@@ -216,6 +217,7 @@ function App() {
     cancelAudioFade()
     setAuthStatus(null)
     setBound(false)
+    setBindingPromptSeen(false)
     setShowOnboarding(false)
     setShowVoiceGuide(false)
     setVersion('')
@@ -252,7 +254,9 @@ function App() {
       }
       setVersion(data.version)
       setBound(Boolean(data.bound))
-      setShowOnboarding(lan && !data.bound)
+      const promptSeen = Boolean(data.binding_prompt_seen)
+      setBindingPromptSeen(promptSeen)
+      setShowOnboarding(lan && !data.bound && !promptSeen)
       setSettings(data.settings)
       setSystem(data.system)
       setDevices(data.devices)
@@ -912,7 +916,10 @@ function App() {
     setSystem(envelope.system)
     if (typeof envelope.bound === 'boolean') {
       setBound(envelope.bound)
-      if (envelope.bound) setShowOnboarding(false)
+      if (envelope.bound) {
+        setBindingPromptSeen(true)
+        setShowOnboarding(false)
+      }
     }
   }
 
@@ -934,8 +941,10 @@ function App() {
     setSystem(envelope.system)
     setDevices(payload)
     setBound(true)
+    setBindingPromptSeen(true)
     setShowOnboarding(false)
     setView('library')
+    void api.dismissBindingPrompt().catch(() => undefined)
 
     if (payload.devices.length > 0) {
       showToast('success', `小米账号已绑定，发现 ${payload.devices.length} 台小爱音箱`)
@@ -951,9 +960,11 @@ function App() {
     }
     if (sessionBound || envelope?.bound) {
       setBound(true)
+      setBindingPromptSeen(true)
     } else if (envelope && typeof envelope.bound === 'boolean') {
       setBound(false)
     }
+    setBindingPromptSeen(true)
     setShowOnboarding(false)
     setView('library')
   }
@@ -961,6 +972,7 @@ function App() {
   const handleDevicesRefreshed = (payload: DevicesPayload) => {
     setDevices(payload)
     setBound(true)
+    setBindingPromptSeen(true)
     if (payload.selected_did) {
       setSettings((prev) =>
         prev && prev.device_did !== payload.selected_did
@@ -1099,7 +1111,7 @@ function App() {
           }}
         />
         <div className="main-scroll">
-          {!bound && isLAN && view !== 'settings' ? (
+          {!bound && isLAN && !bindingPromptSeen && view !== 'settings' ? (
             <div className="account-banner" role="region" aria-label="绑定小米账号提示">
               <span className="account-banner-icon" aria-hidden="true">
                 <IconSpeaker size={20} />

@@ -454,14 +454,14 @@ func TestAIRecommendThemeTimestamps(t *testing.T) {
 
 	themePayload := func(extra map[string]any) map[string]any {
 		payload := map[string]any{
-			"id":                "hot",
-			"name":              "热门歌曲",
-			"directory":         "智能推荐/热门歌曲",
-			"schedule_time":     "08:00",
-			"schedule_mode":     "daily",
-			"voice_command":     "刷新热门歌曲",
-			"count":             1,
-			"schedule_enabled":  false,
+			"id":               "hot",
+			"name":             "热门歌曲",
+			"directory":        "智能推荐/热门歌曲",
+			"schedule_time":    "08:00",
+			"schedule_mode":    "daily",
+			"voice_command":    "刷新热门歌曲",
+			"count":            1,
+			"schedule_enabled": false,
 		}
 		for key, value := range extra {
 			payload[key] = value

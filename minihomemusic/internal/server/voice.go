@@ -335,7 +335,80 @@ func safeDownloadBaseName(track model.Track) string {
 // autoDownloadVoiceTrack searches the online source for query, downloads the
 // best matching playable result into the dedicated auto-download folder and
 // indexes it in the local library.
-func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (model.Track, bool, error) {
+func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (track model.Track, downloaded bool, err error) {
+	started := time.Now()
+	var (
+		builtin         []model.Track
+		builtinErr      error
+		pluginTracks    []model.Track
+		pluginErrs      []plugins.PluginSearchError
+		candidateCount  int
+		attemptCount    int
+		attemptFailures []string
+		successPath     string
+		aiEnabled       bool
+		aiSelected      string
+		aiError         string
+	)
+	defer func() {
+		if err == nil && !downloaded {
+			return
+		}
+		status := auditlog.StatusSuccess
+		message := ""
+		meta := map[string]any{
+			"trigger":         "voice",
+			"query":           query,
+			"builtin_count":   len(builtin),
+			"plugin_count":    len(pluginTracks),
+			"candidate_count": candidateCount,
+			"attempts":        attemptCount,
+			"duration_ms":     time.Since(started).Milliseconds(),
+			"ai_selection":    aiEnabled,
+		}
+		if builtinErr != nil {
+			meta["builtin_error"] = builtinErr.Error()
+		}
+		if len(pluginErrs) > 0 {
+			names := make([]string, 0, len(pluginErrs))
+			for _, item := range pluginErrs {
+				names = append(names, item.PluginName+": "+item.Error)
+			}
+			meta["plugin_errors"] = names
+		}
+		if aiSelected != "" {
+			meta["ai_selected"] = aiSelected
+		}
+		if aiError != "" {
+			meta["ai_error"] = aiError
+		}
+		if len(attemptFailures) > 0 {
+			meta["failed_attempts"] = attemptFailures
+		}
+		if err != nil {
+			status = auditlog.StatusFailure
+			message = fmt.Sprintf("自动搜索下载失败：%s（%s）", query, err.Error())
+			meta["error"] = err.Error()
+		} else {
+			message = fmt.Sprintf("自动搜索下载完成：%s", trackTitle(&track))
+			meta["track_id"] = track.ID
+			meta["title"] = track.Title
+			meta["artist"] = track.Artist
+			meta["source"] = track.Provider
+			meta["plugin_id"] = track.PluginID
+			meta["remote_id"] = track.RemoteID
+			meta["playlist"] = track.PlaylistName
+			meta["path"] = successPath
+		}
+		s.recordAudit(nil, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "auto_download",
+			Status:  status,
+			Message: message,
+			Meta:    meta,
+		})
+	}()
+
 	lib := s.getLibrary()
 	if lib == nil {
 		return model.Track{}, false, errors.New("曲库不可用")
@@ -357,13 +430,7 @@ func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (mode
 	}
 
 	s.logger.Info("曲库未找到匹配歌曲，开始在线搜索", "query", query)
-	var (
-		builtin      []model.Track
-		builtinErr   error
-		pluginTracks []model.Track
-		pluginErrs   []plugins.PluginSearchError
-		wg           sync.WaitGroup
-	)
+	var wg sync.WaitGroup
 	if svc != nil {
 		wg.Add(1)
 		go func() {
@@ -402,6 +469,7 @@ func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (mode
 		merged = interleaveTracks(lists, voiceAutoDownloadLimit*2)
 	}
 	candidates := rankVoiceOnlineTracks(query, merged)
+	candidateCount = len(candidates)
 	if len(candidates) == 0 {
 		if lastErr != nil {
 			return model.Track{}, false, fmt.Errorf("曲库中没有找到“%s”的匹配歌曲，在线搜索失败: %w", query, lastErr)
@@ -409,6 +477,7 @@ func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (mode
 		return model.Track{}, false, fmt.Errorf("曲库和在线搜索都没有找到与“%s”匹配的歌曲", query)
 	}
 	if aiCfg := s.cfg.Get(); aiCfg.AISelectEnabled {
+		aiEnabled = true
 		aiCandidates := candidates
 		if len(aiCandidates) > aiSelectionCandidateLimit {
 			aiCandidates = aiCandidates[:aiSelectionCandidateLimit]
@@ -417,12 +486,15 @@ func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (mode
 		aiIndex, aiReason, aiErr := s.selectTrackWithAI(ctx, aiCfg, query, aiCandidates)
 		switch {
 		case aiErr != nil:
+			aiError = aiErr.Error()
 			s.logger.Warn("AI 自动选歌失败，回退到本地匹配排序", "query", query, "error", aiErr.Error())
 		case aiIndex < 0:
+			aiError = aiReason
 			s.logger.Info("AI 自动选歌未找到匹配歌曲", "query", query, "reason", aiReason)
 			return model.Track{}, false, fmt.Errorf("AI 未在搜索结果中选出与“%s”匹配的歌曲", query)
 		default:
 			selected := candidates[aiIndex]
+			aiSelected = selected.Title + " - " + selected.Artist
 			selectedProvider := selected.Provider
 			if selectedProvider == "" {
 				selectedProvider = selected.Source
@@ -453,6 +525,7 @@ func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (mode
 			break
 		}
 		attempts++
+		attemptCount++
 		sourceLabel := candidate.Provider
 		if sourceLabel == "" {
 			sourceLabel = candidate.Source
@@ -481,6 +554,7 @@ func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (mode
 			downloadErr = errors.New("在线音乐服务不可用")
 		}
 		if downloadErr != nil {
+			attemptFailures = append(attemptFailures, fmt.Sprintf("%s - %s [%s]: %v", candidate.Title, candidate.Artist, sourceLabel, downloadErr))
 			lastErr = downloadErr
 			s.logger.Warn("在线歌曲下载失败",
 				"query", query,
@@ -493,21 +567,26 @@ func (s *Server) autoDownloadVoiceTrack(ctx context.Context, query string) (mode
 			)
 			continue
 		}
-		track, refreshErr := lib.RefreshFile(path)
+		indexedTrack, refreshErr := lib.RefreshFile(path)
 		if refreshErr != nil {
+			attemptFailures = append(attemptFailures, fmt.Sprintf("%s - %s [%s]: 加入曲库失败: %v", candidate.Title, candidate.Artist, sourceLabel, refreshErr))
 			lastErr = refreshErr
 			s.logger.Warn("将下载歌曲加入曲库失败", "path", path, "error", refreshErr.Error())
 			continue
 		}
+		successPath = path
 		s.logger.Info("在线歌曲下载完成",
 			"query", query,
-			"track_id", track.ID,
-			"title", track.Title,
-			"artist", track.Artist,
-			"playlist", track.PlaylistName,
+			"track_id", indexedTrack.ID,
+			"title", indexedTrack.Title,
+			"artist", indexedTrack.Artist,
+			"source", sourceLabel,
+			"playlist", indexedTrack.PlaylistName,
 			"path", path,
+			"attempts", attemptCount,
+			"duration_ms", time.Since(started).Milliseconds(),
 		)
-		return track, true, nil
+		return indexedTrack, true, nil
 	}
 	if ctx.Err() != nil {
 		return model.Track{}, false, ctx.Err()
@@ -611,13 +690,15 @@ func (s *Server) playOnSpeaker(ctx context.Context, device model.Device, queue [
 	stopCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	_ = s.getSpeakerController().Stop(stopCtx, device.DID)
 	cancel()
-	_, err := s.player.Play(ctx, player.PlayRequest{
-		Track:     &queue[index],
-		Queue:     queue,
-		Index:     &index,
-		Target:    player.TargetSpeaker,
-		DeviceDID: device.DID,
-		BaseURL:   baseURL,
+	_, err := s.withPlaybackAudit(nil, "voice", func() (player.State, error) {
+		return s.player.Play(ctx, player.PlayRequest{
+			Track:     &queue[index],
+			Queue:     queue,
+			Index:     &index,
+			Target:    player.TargetSpeaker,
+			DeviceDID: device.DID,
+			BaseURL:   baseURL,
+		})
 	})
 	return err
 }
@@ -734,6 +815,7 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 	}
 	auditQuery := strings.TrimSpace(query)
 	auditArg := ""
+	var pluginInfo voicePluginRunInfo
 	defer func() {
 		status := auditlog.StatusSuccess
 		var message string
@@ -765,6 +847,18 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 		if err != nil {
 			meta["error"] = err.Error()
 		}
+		if intent == "voice_plugin" {
+			meta["matched"] = true
+			if pluginInfo.ID != "" {
+				meta["plugin_id"] = pluginInfo.ID
+			}
+			if pluginInfo.Name != "" {
+				meta["plugin_name"] = pluginInfo.Name
+			}
+			if pluginInfo.CommandID != "" {
+				meta["command_id"] = pluginInfo.CommandID
+			}
+		}
 		s.recordAudit(auditInfo.r, auditlog.Entry{
 			Type:    auditlog.TypeVoice,
 			Action:  "voice_command",
@@ -785,7 +879,8 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 		}
 	}
 	if intent == "" {
-		if result, pluginErr, matched := s.runVoicePluginQuery(ctx, device, query); matched {
+		if result, pluginErr, matched, info := s.runVoicePluginQuery(ctx, device, query); matched {
+			pluginInfo = info
 			return "voice_plugin", result, pluginErr
 		}
 	}
@@ -929,12 +1024,14 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 		if err != nil {
 			return intent, "", err
 		}
+		s.auditPlaybackControl(auditInfo.r, "pause", "暂停播放", state)
 		return intent, fmt.Sprintf("暂停播放: playing=%v", state.Playing), nil
 	case "resume":
 		state, err := s.player.Resume(ctx)
 		if err != nil {
 			return intent, "", err
 		}
+		s.auditPlaybackControl(auditInfo.r, "resume", "继续播放", state)
 		return intent, fmt.Sprintf("继续播放: playing=%v", state.Playing), nil
 	case "stop":
 		beforeState := s.player.State()
@@ -954,6 +1051,7 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 				return intent, "", fmt.Errorf("停止小爱音箱失败: %w", stopErr)
 			}
 		}
+		s.auditPlaybackControl(auditInfo.r, "stop", "停止播放", state)
 		return intent, fmt.Sprintf("停止播放: playing=%v", state.Playing), nil
 	case "mode":
 		state, err := s.player.SetMode(arg)

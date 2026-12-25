@@ -228,16 +228,17 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		playerState.DeviceDID = ""
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":      s.version,
-		"bound":        s.getDeviceService().Configured(),
-		"settings":     settings,
-		"system":       s.systemInfo(),
-		"devices":      devices,
-		"access":       map[string]any{"lan": lan},
-		"library":      libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()},
-		"favorites":    favorites,
-		"player":       playerState,
-		"capabilities": map[string]any{"online_sources": []string{online.SourceNetease}, "musicfree_plugins": true},
+		"version":             s.version,
+		"bound":               s.getDeviceService().Configured(),
+		"binding_prompt_seen": c.BindingPromptSeen,
+		"settings":            settings,
+		"system":              s.systemInfo(),
+		"devices":             devices,
+		"access":              map[string]any{"lan": lan},
+		"library":             libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()},
+		"favorites":           favorites,
+		"player":              playerState,
+		"capabilities":        map[string]any{"online_sources": []string{online.SourceNetease}, "musicfree_plugins": true},
 	})
 }
 
@@ -458,6 +459,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 					"error": migrateErr.Error(),
 				},
 			})
+			s.auditSettingsChanges(r, before, updated)
 			writeError(w, http.StatusInternalServerError, "配置已保存，但迁移旧音乐目录文件失败: "+migrateErr.Error())
 			return
 		}
@@ -488,6 +490,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			Message: "配置已保存但应用设置失败：" + err.Error(),
 			Meta:    map[string]any{"error": err.Error()},
 		})
+		s.auditSettingsChanges(r, before, updated)
 		writeError(w, http.StatusInternalServerError, "配置已保存，但应用部分设置失败: "+err.Error())
 		return
 	}
@@ -520,7 +523,7 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 		newLib := library.New(s.cfg.MusicDir(), filepath.Join(s.cfg.Dir(), "favorites.json"), after.ExcludeDirs)
 		newLib.SetOnChange(s.publishLibrary)
 		s.setLibrary(newLib)
-		s.startScan(newLib)
+		s.startScan(newLib, "config_change")
 	}
 	if before.Proxy != after.Proxy {
 		svc, err := online.New(after.Proxy)
@@ -568,6 +571,7 @@ func (s *Server) handleDevicesGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDevicesRefresh(w http.ResponseWriter, r *http.Request) {
+	previousDID := s.cfg.Get().DeviceDID
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	payload, err := s.refreshDevices(ctx)
@@ -586,14 +590,26 @@ func (s *Server) handleDevicesRefresh(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
+	devicesMeta := make([]map[string]any, 0, len(payload.Devices))
+	for _, device := range payload.Devices {
+		devicesMeta = append(devicesMeta, map[string]any{
+			"did":      device.DID,
+			"name":     device.Name,
+			"hardware": device.Hardware,
+			"online":   device.Online,
+		})
+	}
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypeSettings,
 		Action:  "device_refresh",
 		Status:  auditlog.StatusSuccess,
 		Message: fmt.Sprintf("刷新小米设备：发现 %d 台", len(payload.Devices)),
 		Meta: map[string]any{
-			"count":        len(payload.Devices),
-			"selected_did": payload.SelectedDID,
+			"count":                 len(payload.Devices),
+			"selected_did":          payload.SelectedDID,
+			"previous_selected_did": previousDID,
+			"auto_selected":         previousDID != payload.SelectedDID,
+			"devices":               devicesMeta,
 		},
 	})
 	writeJSON(w, http.StatusOK, payload)
@@ -650,7 +666,10 @@ func (s *Server) handleQRStart(w http.ResponseWriter, r *http.Request) {
 		Action:  "xiaomi_qr_start",
 		Status:  auditlog.StatusSuccess,
 		Message: "生成米家登录二维码",
-		Meta:    map[string]any{"expires_in": result.ExpiresIn},
+		Meta: map[string]any{
+			"session_id": result.ID,
+			"expires_in": result.ExpiresIn,
+		},
 	})
 	writeJSON(w, http.StatusOK, result)
 }
@@ -689,6 +708,9 @@ func (s *Server) recordQRAudit(r *http.Request, id string, status speaker.QRStat
 	case "authenticated":
 		entry.Status = auditlog.StatusSuccess
 		entry.Message = "米家扫码登录成功，已绑定小米账号"
+		if account := strings.TrimSpace(s.cfg.Get().Account); account != "" {
+			entry.Meta["account"] = account
+		}
 	case "expired":
 		entry.Status = auditlog.StatusInfo
 		entry.Message = "米家登录二维码已过期"
@@ -771,10 +793,24 @@ func (s *Server) handleLibraryTracks(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLibraryRefresh(w http.ResponseWriter, r *http.Request) {
 	lib := s.getLibrary()
 	if lib.Status().Scanning {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "library_refresh",
+			Status:  auditlog.StatusInfo,
+			Message: "曲库正在扫描中，已忽略重复刷新请求",
+			Meta:    map[string]any{"scanning": true, "tracks": lib.Status().Tracks},
+		})
 		writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "status": lib.Status()})
 		return
 	}
-	s.startScan(lib)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "library_refresh",
+		Status:  auditlog.StatusInfo,
+		Message: "请求刷新音乐库",
+		Meta:    map[string]any{"music_path": lib.MusicDir()},
+	})
+	s.startScan(lib, "manual")
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
 }
 
@@ -832,9 +868,39 @@ func (s *Server) handleFavoriteToggle(w http.ResponseWriter, r *http.Request) {
 	}
 	favorites, err := s.getLibrary().SetFavorite(track, body.Favorite)
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "favorite",
+			Status:  auditlog.StatusFailure,
+			Message: "更新收藏失败：" + auditTrackLabel(&track),
+			Meta: map[string]any{
+				"track_id": track.ID,
+				"title":    track.Title,
+				"artist":   track.Artist,
+				"favorite": body.Favorite,
+				"error":    err.Error(),
+			},
+		})
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	action := "取消收藏"
+	if body.Favorite {
+		action = "加入收藏"
+	}
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "favorite",
+		Status:  auditlog.StatusSuccess,
+		Message: action + "：" + auditTrackLabel(&track),
+		Meta: map[string]any{
+			"track_id": track.ID,
+			"title":    track.Title,
+			"artist":   track.Artist,
+			"source":   track.Source,
+			"favorite": body.Favorite,
+		},
+	})
 	if favorites == nil {
 		favorites = []model.Track{}
 	}
@@ -943,6 +1009,20 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	results, warnings, err := s.searchTracks(r.Context(), source, query, limit)
 	if err != nil {
+		s.logger.Warn("在线搜索歌曲失败", "query", query, "source", source, "error", err.Error())
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "online_search",
+			Status:  auditlog.StatusFailure,
+			Message: fmt.Sprintf("在线搜索“%s”（%s）失败：%s", query, source, err.Error()),
+			Meta: map[string]any{
+				"query":    query,
+				"source":   source,
+				"limit":    limit,
+				"warnings": warnings,
+				"error":    err.Error(),
+			},
+		})
 		status := http.StatusBadGateway
 		if strings.Contains(err.Error(), "不支持的在线音源") {
 			status = http.StatusBadRequest
@@ -955,6 +1035,33 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if results == nil {
 		results = []model.Track{}
 	}
+	s.logger.Info("在线搜索歌曲", "query", query, "source", source, "results", len(results), "warnings", len(warnings))
+	message := fmt.Sprintf("在线搜索“%s”（%s）：找到 %d 首歌曲", query, source, len(results))
+	if len(warnings) > 0 {
+		message += fmt.Sprintf("，%d 个来源失败", len(warnings))
+	}
+	meta := map[string]any{
+		"query":         query,
+		"source":        source,
+		"limit":         limit,
+		"result_count":  len(results),
+		"warning_count": len(warnings),
+	}
+	if len(results) > 0 {
+		meta["first_title"] = results[0].Title
+		meta["first_artist"] = results[0].Artist
+		meta["first_source"] = results[0].Provider
+	}
+	if len(warnings) > 0 {
+		meta["warnings"] = warnings
+	}
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "online_search",
+		Status:  auditlog.StatusSuccess,
+		Message: message,
+		Meta:    meta,
+	})
 	payload := map[string]any{
 		"query":   query,
 		"source":  source,
@@ -1182,13 +1289,15 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, err := s.player.Play(r.Context(), player.PlayRequest{
-		Track:     &selected,
-		Queue:     queue,
-		Index:     &selectedIndex,
-		Target:    target,
-		DeviceDID: did,
-		BaseURL:   s.requestBaseURL(r),
+	result, err := s.withPlaybackAudit(r, "manual", func() (player.State, error) {
+		return s.player.Play(r.Context(), player.PlayRequest{
+			Track:     &selected,
+			Queue:     queue,
+			Index:     &selectedIndex,
+			Target:    target,
+			DeviceDID: did,
+			BaseURL:   s.requestBaseURL(r),
+		})
 	})
 	if err != nil {
 		s.auditPlaybackFailure(r, "play", "播放", err, &selected, target)
@@ -1259,7 +1368,14 @@ func (s *Server) handlePlayerNext(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	state, err := s.player.Next(ctx, body.Auto)
+	state, err := s.withPlaybackAudit(r, func() string {
+		if body.Auto {
+			return "auto_next"
+		}
+		return "next"
+	}(), func() (player.State, error) {
+		return s.player.Next(ctx, body.Auto)
+	})
 	if err != nil {
 		s.auditPlaybackFailure(r, "next", "下一首", err, s.player.State().Track, s.player.State().Target)
 		writeError(w, http.StatusBadGateway, err.Error())
@@ -1274,7 +1390,9 @@ func (s *Server) handlePlayerPrev(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	state, err := s.player.Previous(ctx)
+	state, err := s.withPlaybackAudit(r, "prev", func() (player.State, error) {
+		return s.player.Previous(ctx)
+	})
 	if err != nil {
 		s.auditPlaybackFailure(r, "prev", "上一首", err, s.player.State().Track, s.player.State().Target)
 		writeError(w, http.StatusBadGateway, err.Error())
@@ -1299,6 +1417,16 @@ func (s *Server) handlePlayerMode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypePlayback,
+		Action:  "mode",
+		Status:  auditlog.StatusSuccess,
+		Message: "切换播放模式：" + state.Mode,
+		Meta: map[string]any{
+			"mode":   state.Mode,
+			"target": state.Target,
+		},
+	})
 	writeJSON(w, http.StatusOK, state)
 }
 
@@ -1340,12 +1468,30 @@ func (s *Server) handlePlayerTarget(w http.ResponseWriter, r *http.Request) {
 	if did == "" {
 		did = s.selectedDeviceDID()
 	}
+	previous := s.player.State()
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	state, err := s.player.SetTarget(ctx, body.Target, did, s.requestBaseURL(r))
+	state, err := s.withPlaybackAudit(r, "target_switch", func() (player.State, error) {
+		return s.player.SetTarget(ctx, body.Target, did, s.requestBaseURL(r))
+	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if previous.Target != state.Target || previous.DeviceDID != state.DeviceDID {
+		s.recordAudit(r, auditlog.Entry{
+			Type:   auditlog.TypePlayback,
+			Action: "target_switch",
+			Status: auditlog.StatusSuccess,
+			Message: fmt.Sprintf("切换播放输出：%s → %s",
+				playbackOutputLabel(previous.Target), playbackOutputLabel(state.Target)),
+			Meta: map[string]any{
+				"old_target":     previous.Target,
+				"target":         state.Target,
+				"old_device_did": previous.DeviceDID,
+				"device_did":     state.DeviceDID,
+			},
+		})
 	}
 	writeJSON(w, http.StatusOK, state)
 }
@@ -1397,7 +1543,9 @@ func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	state, err := s.player.RemoveFromQueue(ctx, body.Index)
+	state, err := s.withPlaybackAudit(r, "queue_remove", func() (player.State, error) {
+		return s.player.RemoveFromQueue(ctx, body.Index)
+	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1409,9 +1557,20 @@ func (s *Server) handleQueueClear(w http.ResponseWriter, r *http.Request) {
 	if rejectSpeakerControlForRemote(s, w, r) {
 		return
 	}
+	before := s.player.State()
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state := s.player.ClearQueue(ctx)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypePlayback,
+		Action:  "queue_clear",
+		Status:  auditlog.StatusSuccess,
+		Message: fmt.Sprintf("清空播放队列（%d 首）", len(before.Queue)),
+		Meta: map[string]any{
+			"queue_size": len(before.Queue),
+			"target":     state.Target,
+		},
+	})
 	writeJSON(w, http.StatusOK, state)
 }
 

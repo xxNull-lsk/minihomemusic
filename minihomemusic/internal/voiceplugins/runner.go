@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+
+	"minihomemusic/internal/redact"
 )
 
 const (
@@ -94,13 +96,13 @@ func NormalizeQuery(query string) string {
 	return strings.TrimSpace(q)
 }
 
-func compilePluginRuntime(pluginID, fallbackName, script string, logger *slog.Logger) (*pluginRuntime, error) {
+func compilePluginRuntime(pluginID, fallbackName, script string, logger *slog.Logger, values map[string]string) (*pluginRuntime, error) {
 	rt := &pluginRuntime{
 		pluginID:     pluginID,
 		fallbackName: fallbackName,
 		script:       script,
 	}
-	compiled, err := compileScript(pluginID, fallbackName, script, logger)
+	compiled, err := compileScript(pluginID, fallbackName, script, logger, values)
 	if err != nil {
 		rt.compileErr = err
 		return rt, err
@@ -114,13 +116,13 @@ func compilePluginRuntime(pluginID, fallbackName, script string, logger *slog.Lo
 	return rt, nil
 }
 
-func compileScript(pluginID, fallbackName, script string, logger *slog.Logger) (*compiledScript, error) {
+func compileScript(pluginID, fallbackName, script string, logger *slog.Logger, values map[string]string) (*compiledScript, error) {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	vm := goja.New()
 	_ = vm.Set("__vp_log", func(call goja.FunctionCall) goja.Value {
-		msg := formatJSArgs(call.Arguments)
+		msg := redact.Text(redact.ReplaceValues(formatJSArgs(call.Arguments), values))
 		if len(msg) > 2048 {
 			msg = msg[:2048]
 		}
@@ -767,7 +769,7 @@ func buildPluginContext(m *Manager, rt *pluginRuntime, ctx context.Context, rawQ
 	set("http", httpObj)
 
 	logFunc := func(call goja.FunctionCall) goja.Value {
-		msg := formatJSArgs(call.Arguments)
+		msg := redact.Text(redact.ReplaceValues(formatJSArgs(call.Arguments), m.variablesFor(rt.pluginID)))
 		if len(msg) > 2048 {
 			msg = msg[:2048]
 		}

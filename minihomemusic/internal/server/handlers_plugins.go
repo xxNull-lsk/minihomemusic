@@ -17,6 +17,7 @@ import (
 	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/redact"
 )
 
 func sortedVariableKeys(values map[string]string) []string {
@@ -26,6 +27,84 @@ func sortedVariableKeys(values map[string]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// musicFreePluginAuditMeta returns identifying metadata for a MusicFree
+// plugin audit entry. Variable values are intentionally omitted.
+func musicFreePluginAuditMeta(info plugins.PluginInfo, filename string) map[string]any {
+	meta := map[string]any{
+		"plugin_id": info.ID,
+		"name":      info.Name,
+		"platform":  info.Platform,
+		"url":       redact.URL(info.URL),
+		"enabled":   info.Enabled,
+	}
+	if info.Version != "" {
+		meta["version"] = info.Version
+	}
+	if info.Author != "" {
+		meta["author"] = info.Author
+	}
+	if info.Description != "" {
+		meta["description"] = info.Description
+	}
+	if filename != "" {
+		meta["filename"] = filename
+	}
+	if info.UploadName != "" {
+		meta["upload_name"] = info.UploadName
+	}
+	if len(info.Methods) > 0 {
+		meta["methods"] = append([]string(nil), info.Methods...)
+	}
+	if len(info.SupportedSearchTypes) > 0 {
+		meta["supported_search_types"] = append([]string(nil), info.SupportedSearchTypes...)
+	}
+	if len(info.Variables) > 0 {
+		keys := make([]string, 0, len(info.Variables))
+		for _, variable := range info.Variables {
+			if key := strings.TrimSpace(variable.Key); key != "" {
+				keys = append(keys, key)
+			}
+		}
+		if len(keys) > 0 {
+			meta["variable_keys"] = keys
+		}
+	}
+	if len(info.VariableValues) > 0 {
+		meta["configured_variables"] = len(info.VariableValues)
+	}
+	if !info.InstalledAt.IsZero() {
+		meta["installed_at"] = info.InstalledAt.Format(time.RFC3339)
+	}
+	if !info.UpdatedAt.IsZero() {
+		meta["updated_at"] = info.UpdatedAt.Format(time.RFC3339)
+	}
+	if info.Error != "" {
+		meta["plugin_error"] = info.Error
+	}
+	return meta
+}
+
+func musicFreePluginLabel(info plugins.PluginInfo) string {
+	name := strings.TrimSpace(info.Name)
+	if name == "" {
+		name = info.ID
+	}
+	parts := make([]string, 0, 2)
+	if platform := strings.TrimSpace(info.Platform); platform != "" {
+		parts = append(parts, platform)
+	}
+	if version := strings.TrimSpace(info.Version); version != "" {
+		if !strings.HasPrefix(version, "v") && !strings.HasPrefix(version, "V") {
+			version = "v" + version
+		}
+		parts = append(parts, version)
+	}
+	if len(parts) == 0 {
+		return name
+	}
+	return name + "（" + strings.Join(parts, " / ") + "）"
 }
 
 func (s *Server) getPlugins() *plugins.Manager {
@@ -91,24 +170,25 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	info, err := mgr.Install(ctx, body.URL)
 	if err != nil {
-		s.logger.Warn("安装 MusicFree 插件失败", "url", body.URL, "error", err.Error())
+		redactedErr := redact.Text(err.Error())
+		s.logger.Warn("安装 MusicFree 插件失败", "url", redact.URL(body.URL), "error", redactedErr)
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "install",
 			Status:  auditlog.StatusFailure,
-			Message: "安装 MusicFree 插件失败：" + err.Error(),
-			Meta:    map[string]any{"url": redactURLPassword(body.URL), "error": err.Error()},
+			Message: "安装 MusicFree 插件失败：" + redactedErr,
+			Meta:    map[string]any{"url": redact.URL(body.URL), "error": redactedErr},
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redact.Text(err.Error()))
 		return
 	}
-	s.logger.Info("已安装 MusicFree 插件", "id", info.ID, "name", info.Name, "platform", info.Platform, "version", info.Version, "url", info.URL)
+	s.logger.Info("已安装 MusicFree 插件", "id", info.ID, "name", info.Name, "platform", info.Platform, "version", info.Version, "url", redact.URL(info.URL))
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "install",
 		Status:  auditlog.StatusSuccess,
-		Message: "安装 MusicFree 插件：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "version": info.Version, "url": redactURLPassword(info.URL)},
+		Message: "安装 MusicFree 插件：" + musicFreePluginLabel(info),
+		Meta:    musicFreePluginAuditMeta(info, ""),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
@@ -144,15 +224,16 @@ func (s *Server) handlePluginUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := mgr.InstallUpload(header.Filename, data)
 	if err != nil {
-		s.logger.Warn("上传 MusicFree 插件失败", "filename", header.Filename, "error", err.Error())
+		redactedErr := redact.Text(err.Error())
+		s.logger.Warn("上传 MusicFree 插件失败", "filename", header.Filename, "error", redactedErr)
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "upload",
 			Status:  auditlog.StatusFailure,
-			Message: "上传 MusicFree 插件失败：" + err.Error(),
-			Meta:    map[string]any{"filename": header.Filename, "error": err.Error()},
+			Message: "上传 MusicFree 插件失败：" + redactedErr,
+			Meta:    map[string]any{"filename": header.Filename, "error": redactedErr},
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("已上传 MusicFree 插件", "id", info.ID, "name", info.Name, "platform", info.Platform, "version", info.Version, "filename", info.UploadName)
@@ -160,8 +241,8 @@ func (s *Server) handlePluginUpload(w http.ResponseWriter, r *http.Request) {
 		Type:    auditlog.TypePlugin,
 		Action:  "upload",
 		Status:  auditlog.StatusSuccess,
-		Message: "上传 MusicFree 插件：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "version": info.Version, "filename": header.Filename},
+		Message: "上传 MusicFree 插件：" + musicFreePluginLabel(info),
+		Meta:    musicFreePluginAuditMeta(info, header.Filename),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
@@ -188,26 +269,40 @@ func (s *Server) handlePluginUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	info, err := mgr.Update(ctx, strings.TrimSpace(body.ID))
+	id := strings.TrimSpace(body.ID)
+	previous, hasPrevious := mgr.Plugin(id)
+	info, err := mgr.Update(ctx, id)
 	if err != nil {
-		s.logger.Warn("更新 MusicFree 插件失败", "id", body.ID, "error", err.Error())
+		redactedErr := redact.Text(err.Error())
+		s.logger.Warn("更新 MusicFree 插件失败", "id", id, "error", redactedErr)
+		failureMeta := map[string]any{"plugin_id": id, "error": redactedErr}
+		if hasPrevious {
+			failureMeta["name"] = previous.Name
+			failureMeta["platform"] = previous.Platform
+			failureMeta["version"] = previous.Version
+			failureMeta["url"] = redact.URL(previous.URL)
+		}
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "update",
 			Status:  auditlog.StatusFailure,
-			Message: "更新 MusicFree 插件失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": strings.TrimSpace(body.ID), "error": err.Error()},
+			Message: "更新 MusicFree 插件失败：" + redactedErr,
+			Meta:    failureMeta,
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("已更新 MusicFree 插件", "id", info.ID, "name", info.Name, "version", info.Version)
+	updateMeta := musicFreePluginAuditMeta(info, "")
+	if hasPrevious {
+		updateMeta["previous_version"] = previous.Version
+	}
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "update",
 		Status:  auditlog.StatusSuccess,
-		Message: "更新 MusicFree 插件：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "version": info.Version},
+		Message: "更新 MusicFree 插件：" + musicFreePluginLabel(info),
+		Meta:    updateMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
@@ -233,16 +328,25 @@ func (s *Server) handlePluginToggle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
 		return
 	}
-	info, err := mgr.SetEnabled(strings.TrimSpace(body.ID), body.Enabled)
+	id := strings.TrimSpace(body.ID)
+	previous, hasPrevious := mgr.Plugin(id)
+	info, err := mgr.SetEnabled(id, body.Enabled)
 	if err != nil {
+		redactedErr := redact.Text(err.Error())
+		failureMeta := map[string]any{"plugin_id": id, "enabled": body.Enabled, "error": redactedErr}
+		if hasPrevious {
+			failureMeta["name"] = previous.Name
+			failureMeta["platform"] = previous.Platform
+			failureMeta["version"] = previous.Version
+		}
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "toggle",
 			Status:  auditlog.StatusFailure,
-			Message: "启用/停用 MusicFree 插件失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": strings.TrimSpace(body.ID), "enabled": body.Enabled, "error": err.Error()},
+			Message: "启用/停用 MusicFree 插件失败：" + redactedErr,
+			Meta:    failureMeta,
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("MusicFree 插件状态已更新", "id", info.ID, "name", info.Name, "enabled", info.Enabled)
@@ -254,8 +358,8 @@ func (s *Server) handlePluginToggle(w http.ResponseWriter, r *http.Request) {
 		Type:    auditlog.TypePlugin,
 		Action:  "toggle",
 		Status:  auditlog.StatusSuccess,
-		Message: verb + " MusicFree 插件：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "enabled": info.Enabled},
+		Message: verb + " MusicFree 插件：" + musicFreePluginLabel(info),
+		Meta:    musicFreePluginAuditMeta(info, ""),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
@@ -282,23 +386,35 @@ func (s *Server) handlePluginReorder(w http.ResponseWriter, r *http.Request) {
 	}
 	infos, err := mgr.SetOrder(body.IDs)
 	if err != nil {
+		redactedErr := redact.Text(err.Error())
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "reorder",
 			Status:  auditlog.StatusFailure,
-			Message: "调整 MusicFree 插件顺序失败：" + err.Error(),
-			Meta:    map[string]any{"count": len(body.IDs), "error": err.Error()},
+			Message: "调整 MusicFree 插件顺序失败：" + redactedErr,
+			Meta:    map[string]any{"count": len(body.IDs), "requested_ids": body.IDs, "error": redactedErr},
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("MusicFree 插件优先顺序已更新", "count", len(infos))
+	orderedIDs := make([]string, 0, len(infos))
+	orderedNames := make([]string, 0, len(infos))
+	for _, info := range infos {
+		orderedIDs = append(orderedIDs, info.ID)
+		orderedNames = append(orderedNames, info.Name)
+	}
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "reorder",
 		Status:  auditlog.StatusSuccess,
 		Message: fmt.Sprintf("调整 MusicFree 插件顺序（%d 个）", len(infos)),
-		Meta:    map[string]any{"count": len(infos)},
+		Meta: map[string]any{
+			"count":         len(infos),
+			"plugin_ids":    orderedIDs,
+			"plugin_names":  orderedNames,
+			"requested_ids": body.IDs,
+		},
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": infos})
 }
@@ -324,24 +440,45 @@ func (s *Server) handlePluginRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(body.ID)
+	pluginInfo, foundPlugin := mgr.Plugin(id)
 	if err := mgr.Remove(id); err != nil {
+		redactedErr := redact.Text(err.Error())
+		failureMeta := map[string]any{"plugin_id": id, "error": redactedErr}
+		if foundPlugin {
+			for key, value := range musicFreePluginAuditMeta(pluginInfo, "") {
+				failureMeta[key] = value
+			}
+		}
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "remove",
 			Status:  auditlog.StatusFailure,
-			Message: "移除 MusicFree 插件失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": id, "error": err.Error()},
+			Message: "移除 MusicFree 插件失败：" + redactedErr,
+			Meta:    failureMeta,
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("已移除 MusicFree 插件", "id", id)
+	name := id
+	removeMeta := map[string]any{"plugin_id": id}
+	if foundPlugin {
+		name = strings.TrimSpace(pluginInfo.Name)
+		if name == "" {
+			name = id
+		}
+		removeMeta = musicFreePluginAuditMeta(pluginInfo, "")
+		removeMeta["removed_plugin"] = map[string]any{
+			"plugin_id": id,
+			"name":      name,
+		}
+	}
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "remove",
 		Status:  auditlog.StatusSuccess,
-		Message: "移除 MusicFree 插件：" + id,
-		Meta:    map[string]any{"plugin_id": id},
+		Message: "移除 MusicFree 插件：" + name + "（" + id + "）",
+		Meta:    removeMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -369,25 +506,45 @@ func (s *Server) handlePluginVariables(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(body.ID)
 	keys := sortedVariableKeys(body.Variables)
+	previous, hasPrevious := mgr.Plugin(id)
+	changedKeys := make([]string, 0, len(keys))
+	if hasPrevious {
+		for _, key := range keys {
+			if previous.VariableValues[key] != body.Variables[key] {
+				changedKeys = append(changedKeys, key)
+			}
+		}
+	} else {
+		changedKeys = append(changedKeys, keys...)
+	}
 	info, err := mgr.SetVariables(id, body.Variables)
 	if err != nil {
+		redactedErr := redact.Text(err.Error())
+		failureMeta := map[string]any{"plugin_id": id, "keys": keys, "error": redactedErr}
+		if hasPrevious {
+			failureMeta["name"] = previous.Name
+			failureMeta["platform"] = previous.Platform
+		}
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "variables",
 			Status:  auditlog.StatusFailure,
-			Message: "更新 MusicFree 插件变量失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": id, "keys": keys, "error": err.Error()},
+			Message: "更新 MusicFree 插件变量失败：" + redactedErr,
+			Meta:    failureMeta,
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("MusicFree 插件变量已更新", "id", info.ID, "name", info.Name)
+	variableMeta := musicFreePluginAuditMeta(info, "")
+	variableMeta["keys"] = keys
+	variableMeta["changed_keys"] = changedKeys
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "variables",
 		Status:  auditlog.StatusSuccess,
-		Message: "更新 MusicFree 插件变量：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "keys": keys},
+		Message: "更新 MusicFree 插件变量：" + musicFreePluginLabel(info),
+		Meta:    variableMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }

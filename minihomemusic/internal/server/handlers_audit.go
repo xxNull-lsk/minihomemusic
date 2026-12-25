@@ -14,6 +14,7 @@ func parseAuditFilter(r *http.Request) (auditlog.Filter, error) {
 	q := r.URL.Query()
 	filter := auditlog.Filter{
 		Type:    strings.TrimSpace(q.Get("type")),
+		Status:  strings.TrimSpace(q.Get("status")),
 		Keyword: strings.TrimSpace(q.Get("q")),
 	}
 	if filter.Keyword == "" {

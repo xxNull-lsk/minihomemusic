@@ -167,6 +167,7 @@ func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return nil, fmt.Errorf("创建插件目录失败: %w", err)
 	}
+	_ = os.Chmod(abs, 0o700)
 	if err := m.SetProxy(proxy); err != nil {
 		return nil, err
 	}
@@ -194,7 +195,7 @@ func (m *Manager) SetProxy(proxy string) error {
 	if proxy != "" {
 		u, err := url.Parse(proxy)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			return fmt.Errorf("代理地址无效: %q", proxy)
+			return errors.New("代理地址格式无效（示例：http://127.0.0.1:7890）")
 		}
 		transport.Proxy = http.ProxyURL(u)
 	}
@@ -223,6 +224,7 @@ func (m *Manager) load() error {
 	if err := json.Unmarshal(data, &file); err != nil {
 		return fmt.Errorf("解析插件元数据失败: %w", err)
 	}
+	_ = os.Chmod(m.metaPath, 0o600)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, rec := range file.Plugins {
@@ -232,6 +234,7 @@ func (m *Manager) load() error {
 		if rec.File == "" {
 			rec.File = rec.ID + ".js"
 		}
+		_ = os.Chmod(filepath.Join(m.dir, rec.File), 0o600)
 		if rec.Name == "" {
 			rec.Name = firstNonEmptyLocal(rec.Platform, rec.ID)
 		}
@@ -696,7 +699,7 @@ func writePluginFile(path string, data []byte) error {
 		_ = tmp.Close()
 		_ = os.Remove(name)
 	}()
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(0o600); err != nil {
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
@@ -705,7 +708,11 @@ func writePluginFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	_ = os.Chmod(path, 0o600)
+	return nil
 }
 
 // Update re-downloads an installed plugin from its source URL.

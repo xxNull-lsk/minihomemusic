@@ -175,6 +175,9 @@ type Config struct {
 	WebUsername     string  `json:"web_username,omitempty"`
 	WebPasswordHash string  `json:"web_password_hash,omitempty"`
 	TrustedProxies  CSVList `json:"trusted_proxies,omitempty"`
+	// BindingPromptSeen remembers that the first-run Xiaomi binding prompt was
+	// shown and dismissed (or completed), so later logins are not prompted again.
+	BindingPromptSeen bool `json:"binding_prompt_seen"`
 
 	// LegacyMiDID is only read while importing an old xiaomusic setting.json.
 	LegacyMiDID string `json:"mi_did,omitempty"`
@@ -287,6 +290,13 @@ func Load(path string) (*Store, error) {
 		var rawFields map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &rawFields)
 		extraFields = extractUnknownConfigFields(rawFields)
+		if _, hasPromptSeen := rawFields["binding_prompt_seen"]; !hasPromptSeen {
+			// Configs created before the first-run reminder tracking already
+			// belonged to an existing installation; do not start prompting
+			// every login after upgrading.
+			cfg.BindingPromptSeen = true
+			needsSave = true
+		}
 		if _, hasThemes := rawFields["ai_recommend_themes"]; !hasThemes {
 			legacy := defaultAIRecommendTheme()
 			legacy.Keywords = cfg.AIRecommendKeywords
@@ -335,6 +345,7 @@ func Load(path string) (*Store, error) {
 		// config directory became read-only.
 		_ = store.saveLocked()
 	}
+	_ = os.Chmod(abs, 0o600)
 	return store, nil
 }
 

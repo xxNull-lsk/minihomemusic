@@ -290,6 +290,7 @@ func (c *Client) loadToken() {
 		return
 	}
 	c.token = loaded
+	_ = os.Chmod(c.tokenPath, 0o600)
 }
 
 func (c *Client) saveTokenLocked() {

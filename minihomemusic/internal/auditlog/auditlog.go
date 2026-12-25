@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minihomemusic/internal/redact"
 )
 
 // Entry categories.
@@ -59,6 +61,7 @@ type Entry struct {
 // Filter selects audit entries. From is inclusive and To is exclusive.
 type Filter struct {
 	Type    string
+	Status  string
 	From    time.Time
 	To      time.Time
 	Keyword string
@@ -105,9 +108,11 @@ func NewStore(path string, maxEntries int) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return nil, fmt.Errorf("create audit log directory: %w", err)
 	}
+	_ = os.Chmod(filepath.Dir(s.path), 0o700)
 	if err := s.load(); err != nil {
 		return nil, err
 	}
+	_ = os.Chmod(s.path, 0o600)
 	return s, nil
 }
 
@@ -177,6 +182,11 @@ func (s *Store) Add(entry Entry) Entry {
 	defer s.mu.Unlock()
 	now := s.now()
 	entry.normalize()
+	// Defence in depth: even if a caller forgot to redact a URL, token or
+	// secret-shaped metadata field, it must not be persisted or exported.
+	entry.Message = redact.Text(entry.Message)
+	entry.Actor = redact.Text(entry.Actor)
+	entry.Meta = redact.Map(entry.Meta)
 	if entry.Time.IsZero() {
 		entry.Time = now
 	} else {
@@ -281,11 +291,18 @@ func (s *Store) match(filter Filter) []Entry {
 	if typ == "all" {
 		typ = ""
 	}
+	status := strings.ToLower(strings.TrimSpace(filter.Status))
+	if status == "all" {
+		status = ""
+	}
 	keyword := strings.ToLower(strings.TrimSpace(filter.Keyword))
 	out := make([]Entry, 0, len(s.entries))
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		entry := s.entries[i]
 		if typ != "" && entry.Type != typ {
+			continue
+		}
+		if status != "" && entry.Status != status {
 			continue
 		}
 		if !filter.From.IsZero() && entry.Time.Before(filter.From) {
@@ -357,13 +374,18 @@ func EncodeCSV(entries []Entry) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// safeCSVCell prevents spreadsheet formula injection from user-controlled text.
+// safeCSVCell prevents spreadsheet formula injection from user-controlled text,
+// including formulas hidden behind leading spaces or control characters.
 func safeCSVCell(value string) string {
 	if value == "" {
 		return value
 	}
-	switch value[0] {
-	case '=', '+', '-', '@', '\t', '\r':
+	trimmed := strings.TrimLeft(value, " \t\r\n")
+	if trimmed == "" {
+		return value
+	}
+	switch trimmed[0] {
+	case '=', '+', '-', '@':
 		return "'" + value
 	}
 	return value

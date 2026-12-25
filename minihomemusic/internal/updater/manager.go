@@ -77,6 +77,7 @@ type Manager struct {
 	status         Status
 	busy           bool
 	lastProgress   time.Time
+	eventHook      func(event string, status Status)
 }
 
 // NewManager creates an upgrade manager.
@@ -144,6 +145,33 @@ func (m *Manager) SetClient(client *Client) {
 	m.mu.Unlock()
 }
 
+// SetEventHook registers a callback for terminal background upgrade events
+// ("completed", "failed", "skipped" or "rolled_back") so callers can persist
+// an audit entry. The callback runs without the manager lock held.
+func (m *Manager) SetEventHook(hook func(event string, status Status)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.eventHook = hook
+	m.mu.Unlock()
+}
+
+func (m *Manager) emitEvent(event string) {
+	m.mu.Lock()
+	hook := m.eventHook
+	status := m.status
+	if status.Release != nil {
+		release := *status.Release
+		release.Assets = append([]Asset(nil), status.Release.Assets...)
+		status.Release = &release
+	}
+	m.mu.Unlock()
+	if hook != nil {
+		hook(event, status)
+	}
+}
+
 // CurrentVersion returns the version this manager was created with.
 func (m *Manager) CurrentVersion() string {
 	return m.currentVersion
@@ -208,6 +236,10 @@ func (m *Manager) setStatus(mutate func(*Status)) {
 }
 
 func (m *Manager) fail(err error) {
+	m.failWithEvent("failed", err)
+}
+
+func (m *Manager) failWithEvent(event string, err error) {
 	m.mu.Lock()
 	m.busy = false
 	m.status.State = StateError
@@ -215,6 +247,7 @@ func (m *Manager) fail(err error) {
 	m.status.Message = err.Error()
 	m.status.UpdatedAt = nowText()
 	m.mu.Unlock()
+	m.emitEvent(event)
 }
 
 func (m *Manager) run(ctx context.Context, sourceURL string) {
@@ -228,7 +261,7 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		return
 	}
 	if !result.UpdateAvailable {
-		m.fail(errors.New("当前已是最新版本，无需升级"))
+		m.failWithEvent("skipped", errors.New("当前已是最新版本，无需升级"))
 		return
 	}
 	asset, err := SelectAsset(result.Release.Assets, m.goos, m.goarch)
@@ -390,6 +423,7 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		m.status.Message = message
 		m.status.UpdatedAt = nowText()
 		m.mu.Unlock()
+		m.emitEvent("rolled_back")
 		return
 	}
 	m.mu.Lock()
@@ -398,6 +432,7 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 	m.status.Message = "升级完成"
 	m.status.UpdatedAt = nowText()
 	m.mu.Unlock()
+	m.emitEvent("completed")
 }
 
 // backupConfigBeforeUpgrade validates the current setting.json and keeps a

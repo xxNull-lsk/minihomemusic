@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"minihomemusic/internal/applog"
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/server"
 	"minihomemusic/internal/updater"
@@ -52,7 +53,8 @@ func run() int {
 		level = slog.LevelDebug
 	}
 	logRing := applog.NewRingWriter(os.Stdout, 512<<10)
-	logger := slog.New(slog.NewTextHandler(logRing, &slog.HandlerOptions{Level: level}))
+	handler := applog.NewRedactingHandler(slog.NewTextHandler(logRing, &slog.HandlerOptions{Level: level}))
+	logger := slog.New(handler)
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
@@ -74,12 +76,23 @@ func run() int {
 		return 1
 	}
 	srv.SetLogSource(logRing.String)
+	startedAt := time.Now()
 
 	c := cfg.Get()
 	addr := net.JoinHostPort(c.Bind, strconv.Itoa(c.Port))
 	listener, err := listenWithRestartRetry(addr)
 	if err != nil {
 		logger.Error("监听端口失败", "addr", addr, "err", err)
+		srv.RecordSystemEvent("startup", auditlog.StatusFailure,
+			fmt.Sprintf("程序启动失败：监听端口 %s 失败（%v）", addr, err),
+			map[string]any{
+				"version":     version,
+				"addr":        addr,
+				"bind":        c.Bind,
+				"port":        c.Port,
+				"error":       err.Error(),
+				"config_path": cfg.Path(),
+			})
 		if tryRollbackPendingUpgrade(logger, "监听端口失败: "+err.Error()) {
 			return 1
 		}
@@ -106,20 +119,45 @@ func run() int {
 		close(shutdownDone)
 	}()
 
+	webURL := fmt.Sprintf("http://localhost:%d", c.Port)
 	logger.Info("MiniHomeMusic 已启动",
 		"version", version,
 		"addr", listener.Addr().String(),
-		"web", fmt.Sprintf("http://localhost:%d", c.Port),
+		"web", webURL,
 		"config", cfg.Path(),
 		"music", cfg.MusicDir(),
 	)
+	srv.RecordSystemEvent("startup", auditlog.StatusSuccess,
+		fmt.Sprintf("MiniHomeMusic 已启动（v%s，监听 %s）", version, listener.Addr().String()),
+		map[string]any{
+			"version":     version,
+			"addr":        listener.Addr().String(),
+			"web":         webURL,
+			"config_path": cfg.Path(),
+			"music_path":  cfg.MusicDir(),
+			"pid":         os.Getpid(),
+			"started_at":  startedAt.Format(time.RFC3339),
+		})
 	err = httpServer.Serve(listener)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("HTTP 服务异常退出", "err", err)
+		srv.RecordSystemEvent("shutdown", auditlog.StatusFailure,
+			"HTTP 服务异常退出："+err.Error(),
+			map[string]any{
+				"version": version,
+				"addr":    listener.Addr().String(),
+				"error":   err.Error(),
+			})
 		return 1
 	}
 	<-shutdownDone
 	logger.Info("MiniHomeMusic 已停止")
+	srv.RecordSystemEvent("shutdown", auditlog.StatusInfo, "MiniHomeMusic 已停止",
+		map[string]any{
+			"version":        version,
+			"addr":           listener.Addr().String(),
+			"uptime_seconds": int64(time.Since(startedAt).Seconds()),
+		})
 	return 0
 }
 

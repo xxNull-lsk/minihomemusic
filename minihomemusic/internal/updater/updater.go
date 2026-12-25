@@ -86,7 +86,7 @@ func NewHTTPClient(proxy string) (*http.Client, error) {
 	if trimmed := strings.TrimSpace(proxy); trimmed != "" {
 		u, err := url.Parse(trimmed)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			return nil, fmt.Errorf("代理地址无效: %q", proxy)
+			return nil, errors.New("代理地址格式无效（示例：http://127.0.0.1:7890）")
 		}
 		transport.Proxy = http.ProxyURL(u)
 	}

@@ -6672,7 +6672,7 @@ input[type='range']:disabled {
 
 .logs-filter-grid {
   display: grid;
-  grid-template-columns: minmax(130px, 0.85fr) repeat(2, minmax(135px, 1fr)) minmax(200px, 1.9fr) auto;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(110px, 0.7fr) repeat(2, minmax(130px, 1fr)) minmax(190px, 1.8fr) auto;
   gap: 12px;
   align-items: end;
 }
@@ -6738,10 +6738,22 @@ input[type='range']:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin: 2px 2px 10px;
   color: var(--muted);
   font-size: 12.5px;
+}
+
+.logs-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.logs-refresh-btn {
+  padding: 6px 12px;
+  font-size: 12px;
 }
 
 .logs-loading {
@@ -6902,6 +6914,12 @@ input[type='range']:disabled {
   margin-top: 8px;
   color: var(--muted);
   font-size: 11.5px;
+}
+
+.logs-action {
+  color: var(--jade);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
 }
 
 .logs-meta {

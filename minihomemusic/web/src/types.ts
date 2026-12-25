@@ -222,6 +222,7 @@ export interface SettingsEnvelope {
 export interface Bootstrap {
   version: string
   bound: boolean
+  binding_prompt_seen?: boolean
   access?: { lan: boolean }
   settings: Settings
   system: SystemInfo

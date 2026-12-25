@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/model"
+	"minihomemusic/internal/redact"
 	"minihomemusic/internal/voiceplugins"
 )
 
@@ -21,6 +23,84 @@ func voiceDeviceInfo(device model.Device) voiceplugins.DeviceInfo {
 		Name:     device.Name,
 		Hardware: device.Hardware,
 	}
+}
+
+func voicePluginLabel(info voiceplugins.PluginInfo) string {
+	name := strings.TrimSpace(info.Name)
+	if name == "" {
+		name = info.ID
+	}
+	version := strings.TrimSpace(info.Version)
+	if version == "" {
+		return name
+	}
+	if !strings.HasPrefix(version, "v") && !strings.HasPrefix(version, "V") {
+		version = "v" + version
+	}
+	return name + "（" + version + "）"
+}
+
+// voicePluginAuditMeta returns identifying metadata for an audit entry. It
+// deliberately omits script content and configured variable values.
+func voicePluginAuditMeta(info voiceplugins.PluginInfo) map[string]any {
+	meta := map[string]any{
+		"plugin_id": info.ID,
+		"enabled":   info.Enabled,
+		"commands":  len(info.Commands),
+	}
+	if info.Name != "" {
+		meta["name"] = info.Name
+	}
+	if info.Version != "" {
+		meta["version"] = info.Version
+	}
+	if info.Author != "" {
+		meta["author"] = info.Author
+	}
+	if info.Description != "" {
+		meta["description"] = info.Description
+	}
+	if info.FileName != "" {
+		meta["file_name"] = info.FileName
+	}
+	if len(info.Commands) > 0 {
+		ids := make([]string, 0, len(info.Commands))
+		for _, command := range info.Commands {
+			if id := strings.TrimSpace(command.ID); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			meta["command_ids"] = ids
+		}
+	}
+	if len(info.Variables) > 0 {
+		keys := make([]string, 0, len(info.Variables))
+		for _, variable := range info.Variables {
+			if key := strings.TrimSpace(variable.Key); key != "" {
+				keys = append(keys, key)
+			}
+		}
+		if len(keys) > 0 {
+			meta["variable_keys"] = keys
+		}
+	}
+	if len(info.VariableValues) > 0 {
+		meta["configured_variables"] = len(info.VariableValues)
+	}
+	if len(info.ConfigActions) > 0 {
+		meta["config_actions"] = append([]string(nil), info.ConfigActions...)
+	}
+	if !info.InstalledAt.IsZero() {
+		meta["installed_at"] = info.InstalledAt.Format(time.RFC3339)
+	}
+	if !info.UpdatedAt.IsZero() {
+		meta["updated_at"] = info.UpdatedAt.Format(time.RFC3339)
+	}
+	if info.Error != "" {
+		meta["plugin_error"] = info.Error
+	}
+	return meta
 }
 
 func (s *Server) handleVoicePluginsList(w http.ResponseWriter, _ *http.Request) {
@@ -53,26 +133,40 @@ func (s *Server) handleVoicePluginSave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
 		return
 	}
-	info, err := s.voicePlugins.Save(body.ID, body.FileName, body.Script, body.Enabled)
+	id := strings.TrimSpace(body.ID)
+	previous, hasPrevious := voiceplugins.PluginInfo{}, false
+	if id != "" {
+		previous, hasPrevious = s.voicePlugins.Get(id)
+	}
+	info, err := s.voicePlugins.Save(id, body.FileName, body.Script, body.Enabled)
 	if err != nil {
-		s.logger.Warn("保存语音插件失败", "id", body.ID, "file", body.FileName, "error", err.Error())
+		redactedErr := redact.Text(err.Error())
+		s.logger.Warn("保存语音插件失败", "id", id, "file", body.FileName, "error", redactedErr)
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "voice_save",
 			Status:  auditlog.StatusFailure,
-			Message: "保存语音插件失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": strings.TrimSpace(body.ID), "file_name": body.FileName, "error": err.Error()},
+			Message: "保存语音插件失败：" + redactedErr,
+			Meta:    map[string]any{"plugin_id": id, "file_name": body.FileName, "error": redactedErr},
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("语音插件已保存", "id", info.ID, "name", info.Name, "enabled", info.Enabled, "commands", len(info.Commands))
+	saveMeta := voicePluginAuditMeta(info)
+	saveMeta["script_bytes"] = len(body.Script)
+	if hasPrevious {
+		saveMeta["mode"] = "update"
+		saveMeta["previous_version"] = previous.Version
+	} else {
+		saveMeta["mode"] = "create"
+	}
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "voice_save",
 		Status:  auditlog.StatusSuccess,
-		Message: "保存语音插件：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "file_name": info.FileName, "commands": len(info.Commands), "enabled": info.Enabled},
+		Message: "保存语音插件：" + voicePluginLabel(info),
+		Meta:    saveMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
@@ -116,24 +210,30 @@ func (s *Server) handleVoicePluginUpload(w http.ResponseWriter, r *http.Request)
 	}
 	info, err := s.voicePlugins.Save("", header.Filename, string(data), nil)
 	if err != nil {
-		s.logger.Warn("上传语音插件失败", "filename", header.Filename, "error", err.Error())
+		redactedErr := redact.Text(err.Error())
+		s.logger.Warn("上传语音插件失败", "filename", header.Filename, "error", redactedErr)
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "voice_upload",
 			Status:  auditlog.StatusFailure,
-			Message: "上传语音插件失败：" + err.Error(),
-			Meta:    map[string]any{"file_name": header.Filename, "error": err.Error()},
+			Message: "上传语音插件失败：" + redactedErr,
+			Meta:    map[string]any{"file_name": header.Filename, "error": redactedErr},
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("已上传语音插件", "id", info.ID, "name", info.Name, "filename", info.FileName, "commands", len(info.Commands))
+	uploadMeta := voicePluginAuditMeta(info)
+	uploadMeta["script_bytes"] = len(data)
+	if header.Filename != "" {
+		uploadMeta["filename"] = header.Filename
+	}
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "voice_upload",
 		Status:  auditlog.StatusSuccess,
-		Message: "上传语音插件：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "file_name": info.FileName, "commands": len(info.Commands)},
+		Message: "上传语音插件：" + voicePluginLabel(info),
+		Meta:    uploadMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
@@ -159,8 +259,10 @@ func (s *Server) handleVoicePluginToggle(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := strings.TrimSpace(body.ID)
+	previous, hasPrevious := s.voicePlugins.Get(id)
 	info, err := s.voicePlugins.Toggle(id, body.Enabled)
 	if err != nil {
+		redactedErr := redact.Text(err.Error())
 		reason := "error"
 		if errors.Is(err, voiceplugins.ErrPluginNotFound) {
 			reason = "plugin_not_found"
@@ -168,20 +270,25 @@ func (s *Server) handleVoicePluginToggle(w http.ResponseWriter, r *http.Request)
 				Type:    auditlog.TypePlugin,
 				Action:  "voice_toggle",
 				Status:  auditlog.StatusFailure,
-				Message: "启用/停用语音插件失败：" + err.Error(),
-				Meta:    map[string]any{"plugin_id": id, "enabled": body.Enabled, "reason": reason, "error": err.Error()},
+				Message: "启用/停用语音插件失败：" + redactedErr,
+				Meta:    map[string]any{"plugin_id": id, "enabled": body.Enabled, "reason": reason, "error": redactedErr},
 			})
-			writeError(w, http.StatusNotFound, err.Error())
+			writeError(w, http.StatusNotFound, redactedErr)
 			return
+		}
+		failureMeta := map[string]any{"plugin_id": id, "enabled": body.Enabled, "reason": reason, "error": redactedErr}
+		if hasPrevious {
+			failureMeta["name"] = previous.Name
+			failureMeta["version"] = previous.Version
 		}
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "voice_toggle",
 			Status:  auditlog.StatusFailure,
-			Message: "启用/停用语音插件失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": id, "enabled": body.Enabled, "reason": reason, "error": err.Error()},
+			Message: "启用/停用语音插件失败：" + redactedErr,
+			Meta:    failureMeta,
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("语音插件状态已更新", "id", info.ID, "name", info.Name, "enabled", info.Enabled)
@@ -193,8 +300,8 @@ func (s *Server) handleVoicePluginToggle(w http.ResponseWriter, r *http.Request)
 		Type:    auditlog.TypePlugin,
 		Action:  "voice_toggle",
 		Status:  auditlog.StatusSuccess,
-		Message: verb + "语音插件：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "enabled": info.Enabled},
+		Message: verb + "语音插件：" + voicePluginLabel(info),
+		Meta:    voicePluginAuditMeta(info),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }
@@ -221,8 +328,20 @@ func (s *Server) handleVoicePluginVariables(w http.ResponseWriter, r *http.Reque
 	}
 	id := strings.TrimSpace(body.ID)
 	keys := sortedVariableKeys(body.Variables)
+	previous, hasPrevious := s.voicePlugins.Get(id)
+	changedKeys := make([]string, 0, len(keys))
+	if hasPrevious {
+		for _, key := range keys {
+			if previous.VariableValues[key] != body.Variables[key] {
+				changedKeys = append(changedKeys, key)
+			}
+		}
+	} else {
+		changedKeys = append(changedKeys, keys...)
+	}
 	info, err := s.voicePlugins.SetVariables(id, body.Variables)
 	if err != nil {
+		redactedErr := redact.Text(err.Error())
 		reason := "error"
 		if errors.Is(err, voiceplugins.ErrPluginNotFound) {
 			reason = "plugin_not_found"
@@ -231,25 +350,37 @@ func (s *Server) handleVoicePluginVariables(w http.ResponseWriter, r *http.Reque
 			Type:    auditlog.TypePlugin,
 			Action:  "voice_variables",
 			Status:  auditlog.StatusFailure,
-			Message: "更新语音插件配置失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": id, "keys": keys, "reason": reason, "error": err.Error()},
+			Message: "更新语音插件配置失败：" + redactedErr,
+			Meta:    map[string]any{"plugin_id": id, "keys": keys, "reason": reason, "error": redactedErr},
 		})
 		if errors.Is(err, voiceplugins.ErrPluginNotFound) {
-			writeError(w, http.StatusNotFound, err.Error())
+			writeError(w, http.StatusNotFound, redactedErr)
 			return
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("语音插件配置已更新", "id", info.ID, "name", info.Name, "variables", len(body.Variables))
+	variableMeta := voicePluginAuditMeta(info)
+	variableMeta["keys"] = keys
+	variableMeta["changed_keys"] = changedKeys
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "voice_variables",
 		Status:  auditlog.StatusSuccess,
-		Message: "更新语音插件配置：" + info.Name,
-		Meta:    map[string]any{"plugin_id": info.ID, "name": info.Name, "keys": keys},
+		Message: "更新语音插件配置：" + voicePluginLabel(info),
+		Meta:    variableMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
+}
+
+func sortedParamKeys(values map[string]any) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (s *Server) handleVoicePluginAction(w http.ResponseWriter, r *http.Request) {
@@ -275,10 +406,12 @@ func (s *Server) handleVoicePluginAction(w http.ResponseWriter, r *http.Request)
 	}
 	id := strings.TrimSpace(body.ID)
 	action := strings.TrimSpace(body.Action)
+	paramKeys := sortedParamKeys(body.Params)
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	result, err := s.voicePlugins.RunConfigAction(ctx, body.ID, body.Action, body.Params)
 	if err != nil {
+		redactedErr := redact.Text(err.Error())
 		reason := "error"
 		status := http.StatusBadGateway
 		switch {
@@ -289,19 +422,35 @@ func (s *Server) handleVoicePluginAction(w http.ResponseWriter, r *http.Request)
 			reason = "action_not_found"
 			status = http.StatusBadRequest
 		}
+		failureMeta := map[string]any{
+			"plugin_id": id, "action": action, "reason": reason,
+			"param_keys": paramKeys, "error": redactedErr,
+		}
+		if info, ok := s.voicePlugins.Get(id); ok {
+			failureMeta["name"] = info.Name
+			failureMeta["version"] = info.Version
+		}
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "voice_action",
 			Status:  auditlog.StatusFailure,
 			Message: "执行语音插件操作失败：" + id + "/" + action,
-			Meta:    map[string]any{"plugin_id": id, "action": action, "reason": reason, "error": err.Error()},
+			Meta:    failureMeta,
 		})
-		writeError(w, status, err.Error())
+		writeError(w, status, redactedErr)
 		return
 	}
 	name := id
-	if info, ok := s.voicePlugins.Get(id); ok && strings.TrimSpace(info.Name) != "" {
-		name = info.Name
+	actionMeta := map[string]any{"plugin_id": id, "action": action, "param_keys": paramKeys}
+	if info, ok := s.voicePlugins.Get(id); ok {
+		if strings.TrimSpace(info.Name) != "" {
+			name = info.Name
+		}
+		actionMeta = voicePluginAuditMeta(info)
+		actionMeta["action"] = action
+		actionMeta["param_keys"] = paramKeys
+	} else {
+		actionMeta["name"] = name
 	}
 	s.logger.Info("执行语音插件配置操作", "id", id, "action", action)
 	s.recordAudit(r, auditlog.Entry{
@@ -309,7 +458,7 @@ func (s *Server) handleVoicePluginAction(w http.ResponseWriter, r *http.Request)
 		Action:  "voice_action",
 		Status:  auditlog.StatusSuccess,
 		Message: "执行语音插件操作：" + name + "/" + action,
-		Meta:    map[string]any{"plugin_id": id, "name": name, "action": action},
+		Meta:    actionMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"result": result})
 }
@@ -334,37 +483,58 @@ func (s *Server) handleVoicePluginRemove(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := strings.TrimSpace(body.ID)
+	info, found := s.voicePlugins.Get(id)
+	auditMeta := map[string]any{"plugin_id": id}
+	if found {
+		auditMeta = voicePluginAuditMeta(info)
+	}
 	if err := s.voicePlugins.Remove(id); err != nil {
+		redactedErr := redact.Text(err.Error())
 		reason := "error"
 		if errors.Is(err, voiceplugins.ErrPluginNotFound) {
 			reason = "plugin_not_found"
+			failureMeta := map[string]any{"plugin_id": id, "reason": reason, "error": redactedErr}
 			s.recordAudit(r, auditlog.Entry{
 				Type:    auditlog.TypePlugin,
 				Action:  "voice_remove",
 				Status:  auditlog.StatusFailure,
-				Message: "移除语音插件失败：" + err.Error(),
-				Meta:    map[string]any{"plugin_id": id, "reason": reason, "error": err.Error()},
+				Message: "移除语音插件失败：" + redactedErr,
+				Meta:    failureMeta,
 			})
-			writeError(w, http.StatusNotFound, err.Error())
+			writeError(w, http.StatusNotFound, redactedErr)
 			return
+		}
+		failureMeta := map[string]any{"plugin_id": id, "reason": reason, "error": redactedErr}
+		if found {
+			for key, value := range auditMeta {
+				failureMeta[key] = value
+			}
 		}
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypePlugin,
 			Action:  "voice_remove",
 			Status:  auditlog.StatusFailure,
-			Message: "移除语音插件失败：" + err.Error(),
-			Meta:    map[string]any{"plugin_id": id, "reason": reason, "error": err.Error()},
+			Message: "移除语音插件失败：" + redactedErr,
+			Meta:    failureMeta,
 		})
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, redactedErr)
 		return
 	}
 	s.logger.Info("已移除语音插件", "id", id)
+	name := strings.TrimSpace(info.Name)
+	if name == "" {
+		name = id
+	}
+	auditMeta["removed_plugin"] = map[string]any{
+		"plugin_id": id,
+		"name":      name,
+	}
 	s.recordAudit(r, auditlog.Entry{
 		Type:    auditlog.TypePlugin,
 		Action:  "voice_remove",
 		Status:  auditlog.StatusSuccess,
-		Message: "移除语音插件：" + id,
-		Meta:    map[string]any{"plugin_id": id},
+		Message: "移除语音插件：" + name + "（" + id + "）",
+		Meta:    auditMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -423,22 +593,30 @@ func (s *Server) handleVoicePluginTest(w http.ResponseWriter, r *http.Request) {
 			res.Hint = "没有匹配的已启用语音插件"
 		}
 	}
-	s.logger.Info("测试语音插件指令", "query", query, "matched", res.Matched, "plugin_id", res.PluginID, "command_id", res.CommandID, "error", res.Error)
+	s.logger.Info("测试语音插件指令", "query", redact.Text(query), "matched", res.Matched, "plugin_id", res.PluginID, "command_id", res.CommandID, "error", redact.Text(res.Error))
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) runVoicePluginQuery(ctx context.Context, device model.Device, query string) (result string, err error, matched bool) {
+type voicePluginRunInfo struct {
+	ID        string
+	Name      string
+	CommandID string
+}
+
+func (s *Server) runVoicePluginQuery(ctx context.Context, device model.Device, query string) (result string, err error, matched bool, info voicePluginRunInfo) {
 	if s.voicePlugins == nil {
-		return "", nil, false
+		return "", nil, false, info
 	}
 	res, runErr := s.voicePlugins.Run(ctx, query, voiceDeviceInfo(device), voiceplugins.RunOptions{})
 	if runErr != nil {
-		s.logger.Warn("执行语音插件失败", "did", device.DID, "error", runErr.Error())
-		return "", runErr, true
+		redactedErr := redact.Text(runErr.Error())
+		s.logger.Warn("执行语音插件失败", "did", device.DID, "error", redactedErr)
+		return "", errors.New(redactedErr), true, info
 	}
 	if !res.Matched {
-		return "", nil, false
+		return "", nil, false, info
 	}
+	info = voicePluginRunInfo{ID: res.PluginID, Name: res.PluginName, CommandID: res.CommandID}
 	s.logger.Info("语音插件指令匹配",
 		"did", device.DID,
 		"plugin_id", res.PluginID,
@@ -446,7 +624,7 @@ func (s *Server) runVoicePluginQuery(ctx context.Context, device model.Device, q
 		"command_id", res.CommandID,
 	)
 	if res.Error != "" {
-		return "", errors.New(res.Error), true
+		return "", errors.New(redact.Text(res.Error)), true, info
 	}
-	return res.Result, nil, true
+	return res.Result, nil, true, info
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type AuditLogQuery } from '../api'
 import type { AuditLogEntry } from '../types'
-import { IconLog } from '../icons'
+import { IconLog, IconRefresh } from '../icons'
 
 const PAGE_SIZE = 50
 
@@ -49,6 +49,7 @@ function formatLogTime(raw: string): string {
 
 export function LogsView() {
   const [typeFilter, setTypeFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [keyword, setKeyword] = useState('')
@@ -77,6 +78,7 @@ export function LogsView() {
     setError('')
     const params: AuditLogQuery = { limit, offset }
     if (typeFilter) params.type = typeFilter
+    if (statusFilter) params.status = statusFilter
     if (fromDate) params.from = fromDate
     if (toDate) params.to = toDate
     if (debouncedKeyword) params.q = debouncedKeyword
@@ -94,10 +96,11 @@ export function LogsView() {
         setError(err instanceof Error ? err.message : '加载系统日志失败，请稍后再试')
         setLoading(false)
       })
-  }, [typeFilter, fromDate, toDate, debouncedKeyword, offset, reloadKey])
+  }, [typeFilter, statusFilter, fromDate, toDate, debouncedKeyword, offset, reloadKey])
 
   const resetFilters = () => {
     setTypeFilter('')
+    setStatusFilter('')
     setFromDate('')
     setToDate('')
     setKeyword('')
@@ -105,7 +108,14 @@ export function LogsView() {
     setOffset(0)
   }
 
-  const hasActiveFilters = Boolean(typeFilter || fromDate || toDate || keyword.trim() || debouncedKeyword)
+  const hasActiveFilters = Boolean(typeFilter || statusFilter || fromDate || toDate || keyword.trim() || debouncedKeyword)
+
+  const refreshLogs = () => {
+    if (loading) return
+    setOffset(0)
+    setReloadKey((value) => value + 1)
+  }
+
   const pageSize = limit > 0 ? limit : PAGE_SIZE
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const currentPage = Math.floor(offset / pageSize) + 1
@@ -113,6 +123,7 @@ export function LogsView() {
   const canNext = offset + pageSize < total
   const filterParams: Omit<AuditLogQuery, 'limit' | 'offset'> = {
     type: typeFilter || undefined,
+    status: statusFilter || undefined,
     from: fromDate || undefined,
     to: toDate || undefined,
     q: keyword.trim() || undefined,
@@ -152,6 +163,22 @@ export function LogsView() {
               <option value="settings">系统设置</option>
               <option value="plugin">插件管理</option>
               <option value="system">系统操作</option>
+            </select>
+          </label>
+          <label className="field logs-field">
+            <span>状态</span>
+            <select
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value)
+                setOffset(0)
+              }}
+            >
+              <option value="">全部状态</option>
+              <option value="success">成功</option>
+              <option value="failure">失败</option>
+              <option value="info">提示</option>
+              <option value="unmatched">未匹配</option>
             </select>
           </label>
           <label className="field logs-field">
@@ -242,7 +269,19 @@ export function LogsView() {
         <span>
           共 {total} 条记录，当前显示 {entries.length} 条
         </span>
-        {loading ? <span className="logs-loading">加载中…</span> : null}
+        <div className="logs-summary-actions">
+          {loading ? <span className="logs-loading">加载中…</span> : null}
+          <button
+            type="button"
+            className="btn btn-outline logs-refresh-btn"
+            onClick={refreshLogs}
+            disabled={loading}
+            title="刷新当前筛选条件下的日志"
+          >
+            <IconRefresh size={14} className={loading ? 'spin' : undefined} />
+            {loading ? '刷新中…' : '刷新日志'}
+          </button>
+        </div>
       </div>
 
       {loading && entries.length === 0 ? (
@@ -290,12 +329,11 @@ export function LogsView() {
                   </div>
                 </div>
                 <p className="logs-message">{entry.message}</p>
-                {entry.actor || entry.ip ? (
-                  <div className="logs-meta-line">
-                    {entry.actor ? <span>操作者：{entry.actor}</span> : null}
-                    {entry.ip ? <span>IP：{entry.ip}</span> : null}
-                  </div>
-                ) : null}
+                <div className="logs-meta-line">
+                  <span className="logs-action">动作：{entry.action || '—'}</span>
+                  {entry.actor ? <span>操作者：{entry.actor}</span> : null}
+                  {entry.ip ? <span>IP：{entry.ip}</span> : null}
+                </div>
                 {hasMeta ? (
                   <details className="logs-meta">
                     <summary>详细信息</summary>

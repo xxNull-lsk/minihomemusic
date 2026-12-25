@@ -397,9 +397,9 @@ func TestRemoteWebAccessAllowedButDeviceAPIsLANOnly(t *testing.T) {
 		Access struct {
 			LAN bool `json:"lan"`
 		} `json:"access"`
-		Devices devicesPayload `json:"devices"`
-		Settings settingsDTO   `json:"settings"`
-		Player  struct {
+		Devices  devicesPayload `json:"devices"`
+		Settings settingsDTO    `json:"settings"`
+		Player   struct {
 			DeviceDID string `json:"device_did"`
 		} `json:"player"`
 	}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/player"
@@ -216,6 +218,64 @@ func TestVoiceAutoDownloadFallsBackToNextCandidate(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(env.musicDir, "自动下载", "卡农 (钢琴版)-Good Artist.wav")); err != nil {
 		t.Fatalf("fallback file missing: %v", err)
+	}
+	audit := env.srv.audit.Query(auditlog.Filter{Type: auditlog.TypeSystem, Keyword: "auto_download"})
+	found := false
+	for _, entry := range audit.Entries {
+		if entry.Action != "auto_download" {
+			continue
+		}
+		found = true
+		if entry.Status != auditlog.StatusSuccess || !strings.Contains(entry.Message, "自动搜索下载完成") {
+			t.Fatalf("auto_download audit entry = %+v", entry)
+		}
+		if entry.Meta["query"] != "卡农" || entry.Meta["attempts"] != 2 {
+			t.Fatalf("auto_download audit meta = %+v", entry.Meta)
+		}
+		failures, _ := entry.Meta["failed_attempts"].([]string)
+		if len(failures) != 1 || !strings.Contains(failures[0], "1001") && !strings.Contains(failures[0], "VIP Artist") {
+			t.Fatalf("failed_attempts = %#v", entry.Meta["failed_attempts"])
+		}
+	}
+	if !found {
+		t.Fatalf("missing auto_download audit entry: %+v", audit.Entries)
+	}
+}
+
+func TestOnlineSearchAuditLogging(t *testing.T) {
+	env := newTestEnv(t)
+	fake := &fakeOnlineService{t: t, results: []model.Track{
+		onlineCandidate("2001", "晴天", "周杰伦"),
+		onlineCandidate("2002", "晴天 (Live)", "周杰伦"),
+	}}
+	env.srv.setOnline(fake)
+	resp := env.request(http.MethodGet, "/api/search?q="+url.QueryEscape("晴天")+"&source=netease", nil)
+	env.expectStatus(resp, http.StatusOK)
+
+	audit := env.srv.audit.Query(auditlog.Filter{Type: auditlog.TypeSystem, Keyword: "online_search"})
+	found := false
+	for _, entry := range audit.Entries {
+		if entry.Action != "online_search" {
+			continue
+		}
+		found = true
+		if entry.Status != auditlog.StatusSuccess || entry.Meta["query"] != "晴天" ||
+			entry.Meta["source"] != "netease" || entry.Meta["result_count"] != 2 ||
+			entry.Meta["first_title"] != "晴天" {
+			t.Fatalf("online_search audit entry = %+v", entry)
+		}
+	}
+	if !found {
+		t.Fatalf("missing online_search audit entry: %+v", audit.Entries)
+	}
+
+	// A failing search is also recorded with its error.
+	env.srv.setOnline(&fakeOnlineService{t: t, searchErr: errors.New("上游超时")})
+	failResp := env.request(http.MethodGet, "/api/search?q="+url.QueryEscape("卡农")+"&source=netease", nil)
+	env.expectStatus(failResp, http.StatusBadGateway)
+	audit = env.srv.audit.Query(auditlog.Filter{Type: auditlog.TypeSystem, Keyword: "online_search", Status: auditlog.StatusFailure})
+	if audit.Total != 1 || !strings.Contains(audit.Entries[0].Message, "在线搜索") || audit.Entries[0].Meta["error"] != "上游超时" {
+		t.Fatalf("failed online_search audit = %+v", audit)
 	}
 }
 

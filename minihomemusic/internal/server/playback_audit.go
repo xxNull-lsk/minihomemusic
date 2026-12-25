@@ -10,6 +10,37 @@ import (
 	"minihomemusic/internal/player"
 )
 
+// withPlaybackAudit attaches the trigger source (and optional HTTP request for
+// actor/IP attribution) to a playback state change. The trigger is consumed
+// synchronously by auditPlaybackState inside the player broadcast callback and
+// cleared even when the operation fails or does not start playback.
+func (s *Server) withPlaybackAudit(r *http.Request, trigger string, fn func() (player.State, error)) (player.State, error) {
+	s.playbackTriggerMu.Lock()
+	s.playbackTrigger = trigger
+	s.playbackTriggerRequest = r
+	s.playbackTriggerMu.Unlock()
+	defer func() {
+		s.playbackTriggerMu.Lock()
+		s.playbackTrigger = ""
+		s.playbackTriggerRequest = nil
+		s.playbackTriggerMu.Unlock()
+	}()
+	return fn()
+}
+
+func (s *Server) consumePlaybackTrigger() (string, *http.Request) {
+	s.playbackTriggerMu.Lock()
+	defer s.playbackTriggerMu.Unlock()
+	trigger := s.playbackTrigger
+	req := s.playbackTriggerRequest
+	s.playbackTrigger = ""
+	s.playbackTriggerRequest = nil
+	if trigger == "" {
+		trigger = "auto_next"
+	}
+	return trigger, req
+}
+
 // auditPlaybackState records a playback start whenever the player advances to
 // a new play token (manual play, voice playback, auto-next or output switch).
 func (s *Server) auditPlaybackState(state player.State) {
@@ -24,15 +55,17 @@ func (s *Server) auditPlaybackState(state player.State) {
 	s.lastPlaybackToken = state.PlayToken
 	s.playbackAuditMu.Unlock()
 
+	trigger, request := s.consumePlaybackTrigger()
 	track := state.Track
 	meta := playbackTrackMeta(track)
+	meta["trigger"] = trigger
 	meta["target"] = state.Target
 	meta["device_did"] = state.DeviceDID
 	meta["mode"] = state.Mode
 	meta["index"] = state.Index
 	meta["queue_size"] = len(state.Queue)
 	meta["play_token"] = state.PlayToken
-	s.recordAudit(nil, auditlog.Entry{
+	s.recordAudit(request, auditlog.Entry{
 		Type:    auditlog.TypePlayback,
 		Action:  "play",
 		Status:  auditlog.StatusSuccess,
@@ -87,6 +120,17 @@ func (s *Server) auditPlaybackFailure(r *http.Request, action, verb string, err 
 		Message: message,
 		Meta:    meta,
 	})
+}
+
+func playbackOutputLabel(target string) string {
+	switch target {
+	case player.TargetSpeaker:
+		return "小爱音箱"
+	case player.TargetBrowser:
+		return "本机浏览器"
+	default:
+		return target
+	}
 }
 
 func playbackTrackMeta(track *model.Track) map[string]any {
