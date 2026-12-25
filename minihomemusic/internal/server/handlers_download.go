@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/online"
 )
@@ -197,12 +198,41 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 			"dir", dirLabel,
 			"error", err.Error(),
 		)
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "download",
+			Status:  auditlog.StatusFailure,
+			Message: "下载歌曲失败：" + auditTrackLabel(&clean) + "（" + err.Error() + "）",
+			Meta: map[string]any{
+				"title":     clean.Title,
+				"artist":    clean.Artist,
+				"track_id":  clean.ID,
+				"source":    clean.Provider,
+				"plugin_id": clean.PluginID,
+				"remote_id": clean.RemoteID,
+				"dir":       dirLabel,
+				"error":     err.Error(),
+			},
+		})
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	track, err := lib.RefreshFile(path)
 	if err != nil {
 		s.logger.Warn("下载歌曲加入曲库失败", "path", path, "error", err.Error())
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "download",
+			Status:  auditlog.StatusFailure,
+			Message: "下载完成但加入曲库失败：" + auditTrackLabel(&clean),
+			Meta: map[string]any{
+				"title":    clean.Title,
+				"artist":   clean.Artist,
+				"track_id": clean.ID,
+				"dir":      dirLabel,
+				"error":    err.Error(),
+			},
+		})
 		writeError(w, http.StatusInternalServerError, "歌曲已下载，但加入曲库失败: "+err.Error())
 		return
 	}
@@ -225,6 +255,23 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		"dir", actualDir,
 		"path", path,
 	)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "download",
+		Status:  auditlog.StatusSuccess,
+		Message: "下载歌曲：" + auditTrackLabel(&clean),
+		Meta: map[string]any{
+			"title":      track.Title,
+			"artist":     track.Artist,
+			"track_id":   track.ID,
+			"source":     clean.Provider,
+			"plugin_id":  clean.PluginID,
+			"remote_id":  clean.RemoteID,
+			"dir":        actualDir,
+			"filename":   filepath.Base(path),
+			"local_path": relPath,
+		},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":            true,
 		"directory":     actualDir,

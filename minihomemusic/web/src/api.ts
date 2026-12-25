@@ -1,5 +1,6 @@
 import type {
   AITestResponse,
+  AuditLogResponse,
   AuthSessionsResponse,
   AuthStatus,
   Bootstrap,
@@ -129,6 +130,28 @@ export interface PlayPayload {
   device_did?: string
 }
 
+export interface AuditLogQuery {
+  type?: string
+  from?: string
+  to?: string
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+function auditQueryString(params: AuditLogQuery): string {
+  const search = new URLSearchParams()
+  if (params.type) search.set('type', params.type)
+  if (params.from) search.set('from', params.from)
+  if (params.to) search.set('to', params.to)
+  const keyword = params.q?.trim()
+  if (keyword) search.set('q', keyword)
+  if (params.limit !== undefined) search.set('limit', String(params.limit))
+  if (params.offset !== undefined) search.set('offset', String(params.offset))
+  const query = search.toString()
+  return query ? `?${query}` : ''
+}
+
 export const api = {
   authStatus: () => request<AuthStatus>('/api/auth/status'),
   login: (username: string, password: string) =>
@@ -161,6 +184,21 @@ export const api = {
   updateStatus: () => request<UpdateStatusResponse>('/api/system/update/status'),
   systemChangelog: () => request<ChangelogResponse>('/api/system/changelog'),
   settings: () => request<SettingsEnvelope>('/api/settings'),
+  auditLogs: (params: AuditLogQuery = {}) =>
+    request<AuditLogResponse>(`/api/logs/audit${auditQueryString(params)}`),
+  auditExportUrl: (
+    params: Omit<AuditLogQuery, 'limit' | 'offset'> = {},
+    format: 'csv' | 'json' = 'csv',
+  ) => {
+    const search = new URLSearchParams()
+    if (params.type) search.set('type', params.type)
+    if (params.from) search.set('from', params.from)
+    if (params.to) search.set('to', params.to)
+    const keyword = params.q?.trim()
+    if (keyword) search.set('q', keyword)
+    search.set('format', format)
+    return `/api/logs/audit/export?${search.toString()}`
+  },
   listDirectories: (path?: string) =>
     request<DirectoryListResponse>(
       `/api/system/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`,

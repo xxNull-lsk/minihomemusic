@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/library"
 )
@@ -34,10 +35,24 @@ func (s *Server) handleFolderCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	playlist, err := lib.CreateFolder(body.Name)
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "folder_create",
+			Status:  auditlog.StatusFailure,
+			Message: "创建文件夹歌单失败：" + err.Error(),
+			Meta:    map[string]any{"name": body.Name, "error": err.Error()},
+		})
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.logger.Info("已创建文件夹歌单", "id", playlist.ID, "name", playlist.Name)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "folder_create",
+		Status:  auditlog.StatusSuccess,
+		Message: "创建文件夹歌单：" + playlist.Name,
+		Meta:    map[string]any{"playlist_id": playlist.ID, "name": playlist.Name},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"playlist":  playlist,
 		"playlists": lib.Playlists(),
@@ -85,10 +100,24 @@ func (s *Server) handleFolderRename(w http.ResponseWriter, r *http.Request) {
 	}
 	playlist, err := lib.RenameFolder(id, newName)
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "folder_rename",
+			Status:  auditlog.StatusFailure,
+			Message: "重命名文件夹歌单失败：" + err.Error(),
+			Meta:    map[string]any{"playlist_id": id, "new_name": newName, "error": err.Error()},
+		})
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.logger.Info("已重命名文件夹歌单", "id", id, "name", playlist.Name)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "folder_rename",
+		Status:  auditlog.StatusSuccess,
+		Message: "重命名文件夹歌单为：" + playlist.Name,
+		Meta:    map[string]any{"playlist_id": playlist.ID, "name": playlist.Name},
+	})
 	folders, _ := lib.Folders()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"playlist":  playlist,
@@ -119,10 +148,24 @@ func (s *Server) handleFolderDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := lib.DeleteFolder(id); err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "folder_delete",
+			Status:  auditlog.StatusFailure,
+			Message: "删除文件夹歌单失败：" + err.Error(),
+			Meta:    map[string]any{"playlist_id": id, "error": err.Error()},
+		})
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.logger.Info("已删除文件夹歌单", "id", id)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "folder_delete",
+		Status:  auditlog.StatusSuccess,
+		Message: "删除文件夹歌单：" + id,
+		Meta:    map[string]any{"playlist_id": id},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"playlists": lib.Playlists(),
@@ -192,15 +235,31 @@ func (s *Server) handleTrackTransfer(w http.ResponseWriter, r *http.Request, mov
 	} else {
 		track, err = lib.CopyTrack(id, destFolder)
 	}
+	action := "复制"
+	auditAction := "track_copy"
+	if move {
+		action = "移动"
+		auditAction = "track_move"
+	}
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  auditAction,
+			Status:  auditlog.StatusFailure,
+			Message: action + "歌曲失败：" + err.Error(),
+			Meta:    map[string]any{"track_id": id, "folder": destFolder, "error": err.Error()},
+		})
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	action := "复制"
-	if move {
-		action = "移动"
-	}
 	s.logger.Info("文件夹歌单歌曲"+action, "track_id", id, "folder", destFolder)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  auditAction,
+		Status:  auditlog.StatusSuccess,
+		Message: action + "歌曲到文件夹：" + destFolder,
+		Meta:    map[string]any{"track_id": id, "folder": destFolder},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"track":     track,
 		"playlists": lib.Playlists(),
@@ -226,10 +285,24 @@ func (s *Server) handleTrackDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	track, err := lib.DeleteTrack(id)
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "track_delete",
+			Status:  auditlog.StatusFailure,
+			Message: "删除歌曲失败：" + err.Error(),
+			Meta:    map[string]any{"track_id": id, "error": err.Error()},
+		})
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.logger.Info("已从文件夹歌单删除歌曲", "track_id", id, "title", track.Title)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "track_delete",
+		Status:  auditlog.StatusSuccess,
+		Message: "从曲库删除歌曲：" + track.Title,
+		Meta:    map[string]any{"track_id": track.ID, "title": track.Title, "artist": track.Artist},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"removed":   track,

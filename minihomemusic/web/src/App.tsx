@@ -21,6 +21,7 @@ import { LibraryView } from './components/LibraryView'
 import { SearchView } from './components/SearchView'
 import { QueueView } from './components/QueueView'
 import { HelpView } from './components/HelpView'
+import { LogsView } from './components/LogsView'
 import { VoiceGuideModal } from './components/VoiceHelp'
 import { SettingsView, type SettingsCategoryId, type ThemeActionRequest } from './components/SettingsView'
 import { PlayerDock } from './components/PlayerDock'
@@ -1172,6 +1173,9 @@ function App() {
               onGoLibrary={() => setView('library')}
               onOpenVoiceSettings={() => openSettingsCategory('account')}
             />
+          </section>
+          <section hidden={view !== 'logs'}>
+            <LogsView />
           </section>
           <section hidden={view !== 'settings'}>
             <SettingsView

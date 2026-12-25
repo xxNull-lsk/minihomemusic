@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/library"
 	"minihomemusic/internal/model"
@@ -432,6 +433,13 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSettings,
+			Action:  "settings_update",
+			Status:  auditlog.StatusFailure,
+			Message: "修改系统设置失败：" + err.Error(),
+			Meta:    map[string]any{"error": err.Error()},
+		})
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -439,6 +447,17 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		migration, migrateErr := migrateMusicDirectory(migrationOldDir, migrationNewDir)
 		if migrateErr != nil {
 			_ = s.applyConfigChange(before, updated)
+			s.recordAudit(r, auditlog.Entry{
+				Type:    auditlog.TypeSettings,
+				Action:  "music_migrate",
+				Status:  auditlog.StatusFailure,
+				Message: "迁移音乐目录文件失败：" + migrateErr.Error(),
+				Meta: map[string]any{
+					"from":  migrationOldDir,
+					"to":    migrationNewDir,
+					"error": migrateErr.Error(),
+				},
+			})
 			writeError(w, http.StatusInternalServerError, "配置已保存，但迁移旧音乐目录文件失败: "+migrateErr.Error())
 			return
 		}
@@ -448,12 +467,32 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			"moved", migration.Moved,
 			"skipped", migration.Skipped,
 		)
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSettings,
+			Action:  "music_migrate",
+			Status:  auditlog.StatusSuccess,
+			Message: fmt.Sprintf("迁移音乐目录文件：移动 %d 个，跳过 %d 个", migration.Moved, migration.Skipped),
+			Meta: map[string]any{
+				"from":    migrationOldDir,
+				"to":      migrationNewDir,
+				"moved":   migration.Moved,
+				"skipped": migration.Skipped,
+			},
+		})
 	}
 	if err := s.applyConfigChange(before, updated); err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSettings,
+			Action:  "settings_update",
+			Status:  auditlog.StatusFailure,
+			Message: "配置已保存但应用设置失败：" + err.Error(),
+			Meta:    map[string]any{"error": err.Error()},
+		})
 		writeError(w, http.StatusInternalServerError, "配置已保存，但应用部分设置失败: "+err.Error())
 		return
 	}
 	s.syncAIThemeFolders(before, updated)
+	s.auditSettingsChanges(r, before, updated)
 	writeJSON(w, http.StatusOK, settingsEnvelope{
 		Settings: settingsFromConfig(s.cfg.Get()),
 		System:   s.systemInfo(),
@@ -537,9 +576,26 @@ func (s *Server) handleDevicesRefresh(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, speaker.ErrNotConfigured) || errors.Is(err, speaker.ErrNeedVerify) {
 			status = http.StatusBadRequest
 		}
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSettings,
+			Action:  "device_refresh",
+			Status:  auditlog.StatusFailure,
+			Message: "刷新小米设备失败：" + err.Error(),
+			Meta:    map[string]any{"error": err.Error()},
+		})
 		writeError(w, status, err.Error())
 		return
 	}
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSettings,
+		Action:  "device_refresh",
+		Status:  auditlog.StatusSuccess,
+		Message: fmt.Sprintf("刷新小米设备：发现 %d 台", len(payload.Devices)),
+		Meta: map[string]any{
+			"count":        len(payload.Devices),
+			"selected_did": payload.SelectedDID,
+		},
+	})
 	writeJSON(w, http.StatusOK, payload)
 }
 
@@ -578,10 +634,24 @@ func (s *Server) handleQRStart(w http.ResponseWriter, r *http.Request) {
 	result, err := s.getDeviceService().StartQRLogin(ctx)
 	if err != nil {
 		s.logger.Warn("生成米家登录二维码失败", "error", err.Error())
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSettings,
+			Action:  "xiaomi_qr_start",
+			Status:  auditlog.StatusFailure,
+			Message: "生成米家登录二维码失败：" + err.Error(),
+			Meta:    map[string]any{"error": err.Error()},
+		})
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	s.logger.Info("已生成米家登录二维码", "expires_in", result.ExpiresIn)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSettings,
+		Action:  "xiaomi_qr_start",
+		Status:  auditlog.StatusSuccess,
+		Message: "生成米家登录二维码",
+		Meta:    map[string]any{"expires_in": result.ExpiresIn},
+	})
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -592,7 +662,41 @@ func (s *Server) handleQRStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	s.recordQRAudit(r, id, status)
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) recordQRAudit(r *http.Request, id string, status speaker.QRStatus) {
+	if status.Status != "authenticated" && status.Status != "error" && status.Status != "expired" {
+		return
+	}
+	key := id + "|" + status.Status
+	if _, loaded := s.qrAudit.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+	entry := auditlog.Entry{
+		Type:   auditlog.TypeSettings,
+		Action: "xiaomi_qr_login",
+		Meta: map[string]any{
+			"session_id": id,
+			"status":     status.Status,
+		},
+	}
+	if status.Message != "" {
+		entry.Meta["detail"] = status.Message
+	}
+	switch status.Status {
+	case "authenticated":
+		entry.Status = auditlog.StatusSuccess
+		entry.Message = "米家扫码登录成功，已绑定小米账号"
+	case "expired":
+		entry.Status = auditlog.StatusInfo
+		entry.Message = "米家登录二维码已过期"
+	default:
+		entry.Status = auditlog.StatusFailure
+		entry.Message = "米家扫码登录失败：" + status.Message
+	}
+	s.recordAudit(r, entry)
 }
 
 func (s *Server) handleDeviceTTS(w http.ResponseWriter, r *http.Request) {
@@ -1049,12 +1153,14 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 			mgr := s.getPlugins()
 			if mgr == nil {
 				cancel()
+				s.auditPlaybackFailure(r, "play", "播放", errors.New("插件系统不可用"), &selected, target)
 				writeError(w, http.StatusBadRequest, "插件系统不可用")
 				return
 			}
 			_, err := mgr.Resolve(ctx, selected, "standard")
 			cancel()
 			if err != nil {
+				s.auditPlaybackFailure(r, "play", "播放", err, &selected, target)
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
@@ -1062,12 +1168,14 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 			svc := s.getOnline()
 			if svc == nil {
 				cancel()
+				s.auditPlaybackFailure(r, "play", "播放", errors.New("在线音乐服务不可用"), &selected, target)
 				writeError(w, http.StatusServiceUnavailable, "在线音乐服务不可用")
 				return
 			}
 			_, err := svc.Resolve(ctx, selected.Source, selected.RemoteID)
 			cancel()
 			if err != nil {
+				s.auditPlaybackFailure(r, "play", "播放", err, &selected, target)
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
@@ -1083,6 +1191,7 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 		BaseURL:   s.requestBaseURL(r),
 	})
 	if err != nil {
+		s.auditPlaybackFailure(r, "play", "播放", err, &selected, target)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1097,9 +1206,11 @@ func (s *Server) handlePlayerPause(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	state, err := s.player.Pause(ctx)
 	if err != nil {
+		s.auditPlaybackFailure(r, "pause", "暂停播放", err, s.player.State().Track, s.player.State().Target)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	s.auditPlaybackControl(r, "pause", "暂停播放", state)
 	writeJSON(w, http.StatusOK, state)
 }
 
@@ -1111,9 +1222,11 @@ func (s *Server) handlePlayerResume(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	state, err := s.player.Resume(ctx)
 	if err != nil {
+		s.auditPlaybackFailure(r, "resume", "继续播放", err, s.player.State().Track, s.player.State().Target)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	s.auditPlaybackControl(r, "resume", "继续播放", state)
 	writeJSON(w, http.StatusOK, state)
 }
 
@@ -1125,9 +1238,11 @@ func (s *Server) handlePlayerStop(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	state, err := s.player.Stop(ctx)
 	if err != nil {
+		s.auditPlaybackFailure(r, "stop", "停止播放", err, s.player.State().Track, s.player.State().Target)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	s.auditPlaybackControl(r, "stop", "停止播放", state)
 	writeJSON(w, http.StatusOK, state)
 }
 
@@ -1146,6 +1261,7 @@ func (s *Server) handlePlayerNext(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	state, err := s.player.Next(ctx, body.Auto)
 	if err != nil {
+		s.auditPlaybackFailure(r, "next", "下一首", err, s.player.State().Track, s.player.State().Target)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -1160,6 +1276,7 @@ func (s *Server) handlePlayerPrev(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	state, err := s.player.Previous(ctx)
 	if err != nil {
+		s.auditPlaybackFailure(r, "prev", "上一首", err, s.player.State().Track, s.player.State().Target)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}

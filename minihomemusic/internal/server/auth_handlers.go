@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/auth"
 	"minihomemusic/internal/config"
 )
@@ -93,10 +94,24 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	if !s.isLANRequest(r) {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "setup",
+			Status:  auditlog.StatusFailure,
+			Message: "初始化网页访问账号失败：仅支持局域网访问",
+			Meta:    map[string]any{"reason": "lan_only"},
+		})
 		writeAuthError(w, http.StatusForbidden, "lan_only", "首次初始化账号仅支持局域网访问")
 		return
 	}
 	if authConfigured(s.cfg.Get()) {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "setup",
+			Status:  auditlog.StatusFailure,
+			Message: "初始化网页访问账号失败：账号已初始化",
+			Meta:    map[string]any{"reason": "already_configured"},
+		})
 		writeAuthError(w, http.StatusConflict, "already_configured", errAuthAlreadyConfigured.Error())
 		return
 	}
@@ -120,6 +135,14 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	hash, err := auth.HashPassword(body.Password)
 	if err != nil {
 		s.logger.Error("生成网页账号密码哈希失败", "error", err.Error())
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "setup",
+			Status:  auditlog.StatusFailure,
+			Message: "初始化网页访问账号失败：生成密码哈希失败",
+			Actor:   username,
+			Meta:    map[string]any{"username": username, "reason": "hash_failed", "error": err.Error()},
+		})
 		writeError(w, http.StatusInternalServerError, "创建账号失败，请稍后重试")
 		return
 	}
@@ -132,20 +155,52 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}); err != nil {
 		if errors.Is(err, errAuthAlreadyConfigured) {
+			s.recordAudit(r, auditlog.Entry{
+				Type:    auditlog.TypeAuth,
+				Action:  "setup",
+				Status:  auditlog.StatusFailure,
+				Message: "初始化网页访问账号失败：账号已初始化",
+				Actor:   username,
+				Meta:    map[string]any{"username": username, "reason": "already_configured"},
+			})
 			writeAuthError(w, http.StatusConflict, "already_configured", err.Error())
 			return
 		}
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "setup",
+			Status:  auditlog.StatusFailure,
+			Message: "初始化网页访问账号失败：保存账号失败",
+			Actor:   username,
+			Meta:    map[string]any{"username": username, "reason": "save_failed", "error": err.Error()},
+		})
 		writeError(w, http.StatusInternalServerError, "保存账号失败: "+err.Error())
 		return
 	}
 	ip := s.clientIP(r).String()
 	token, sess, err := s.sessions.Create(username, ip, userAgent(r))
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "setup",
+			Status:  auditlog.StatusFailure,
+			Message: "初始化网页访问账号失败：创建登录会话失败",
+			Actor:   username,
+			Meta:    map[string]any{"username": username, "reason": "session_create_failed", "error": err.Error()},
+		})
 		writeError(w, http.StatusInternalServerError, "创建登录会话失败")
 		return
 	}
 	s.setSessionCookie(w, r, token)
 	s.logger.Info("已初始化网页访问账号", "username", username, "ip", ip)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeAuth,
+		Action:  "setup",
+		Status:  auditlog.StatusSuccess,
+		Message: "初始化网页访问账号：" + username,
+		Actor:   username,
+		Meta:    map[string]any{"username": username},
+	})
 	writeJSON(w, http.StatusOK, s.authStatusFor(r, sess, true))
 }
 
@@ -172,6 +227,14 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			seconds = 1
 		}
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", seconds))
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "login",
+			Status:  auditlog.StatusFailure,
+			Message: "登录被限流：" + username,
+			Actor:   username,
+			Meta:    map[string]any{"username": username, "retry_after": seconds, "reason": "rate_limited"},
+		})
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"error":       fmt.Sprintf("登录尝试过于频繁，请在 %d 秒后重试", seconds),
 			"code":        "rate_limited",
@@ -189,17 +252,41 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if !usernameOK || !passwordOK {
 		s.loginLimiter.Fail(ip)
 		s.logger.Warn("网页账号登录失败", "username", username, "ip", ip)
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "login",
+			Status:  auditlog.StatusFailure,
+			Message: "登录失败：" + username + "（用户名或密码错误）",
+			Actor:   username,
+			Meta:    map[string]any{"username": username, "reason": "invalid_credentials"},
+		})
 		writeAuthError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码错误")
 		return
 	}
 	s.loginLimiter.Success(ip)
 	token, sess, err := s.sessions.Create(cfg.WebUsername, ip, userAgent(r))
 	if err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "login",
+			Status:  auditlog.StatusFailure,
+			Message: "登录失败：" + username + "（创建登录会话失败）",
+			Actor:   username,
+			Meta:    map[string]any{"username": username, "reason": "session_create_failed", "error": err.Error()},
+		})
 		writeError(w, http.StatusInternalServerError, "创建登录会话失败")
 		return
 	}
 	s.setSessionCookie(w, r, token)
 	s.logger.Info("网页账号登录成功", "username", cfg.WebUsername, "ip", ip)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeAuth,
+		Action:  "login",
+		Status:  auditlog.StatusSuccess,
+		Message: "登录成功：" + username,
+		Actor:   username,
+		Meta:    map[string]any{"username": username},
+	})
 	writeJSON(w, http.StatusOK, s.authStatusFor(r, sess, true))
 }
 
@@ -212,6 +299,13 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	s.sessions.Revoke(ctx.token)
 	s.clearSessionCookie(w, r)
 	s.logger.Info("网页账号已退出登录", "username", ctx.session.Username, "ip", s.clientIP(r).String())
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeAuth,
+		Action:  "logout",
+		Status:  auditlog.StatusSuccess,
+		Message: "退出登录：" + ctx.session.Username,
+		Actor:   ctx.session.Username,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -224,6 +318,13 @@ func (s *Server) handleAuthLogoutAll(w http.ResponseWriter, r *http.Request) {
 	s.sessions.RevokeAll()
 	s.clearSessionCookie(w, r)
 	s.logger.Info("网页账号已退出全部设备", "username", ctx.session.Username, "ip", s.clientIP(r).String())
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeAuth,
+		Action:  "logout_all",
+		Status:  auditlog.StatusSuccess,
+		Message: "退出全部设备登录：" + ctx.session.Username,
+		Actor:   ctx.session.Username,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -251,6 +352,14 @@ func (s *Server) handleAuthSessionRevoke(w http.ResponseWriter, r *http.Request)
 	}
 	found, current := s.sessions.RevokeByID(ctx.token, body.ID)
 	if !found {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "session_revoke",
+			Status:  auditlog.StatusFailure,
+			Message: "撤销登录会话失败：会话不存在或已过期",
+			Actor:   ctx.session.Username,
+			Meta:    map[string]any{"session_id": body.ID, "reason": "not_found"},
+		})
 		writeError(w, http.StatusNotFound, "会话不存在或已过期")
 		return
 	}
@@ -258,6 +367,14 @@ func (s *Server) handleAuthSessionRevoke(w http.ResponseWriter, r *http.Request)
 		s.clearSessionCookie(w, r)
 	}
 	s.logger.Info("已撤销网页登录会话", "username", ctx.session.Username, "current", current, "ip", s.clientIP(r).String())
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeAuth,
+		Action:  "session_revoke",
+		Status:  auditlog.StatusSuccess,
+		Message: "撤销登录会话",
+		Actor:   ctx.session.Username,
+		Meta:    map[string]any{"session_id": body.ID, "current": current},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -289,6 +406,14 @@ func (s *Server) handleAuthAccountUpdate(w http.ResponseWriter, r *http.Request)
 			seconds = 1
 		}
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", seconds))
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "account_update",
+			Status:  auditlog.StatusFailure,
+			Message: "更新网页账号安全信息失败：操作过于频繁",
+			Actor:   ctx.session.Username,
+			Meta:    map[string]any{"username": ctx.session.Username, "retry_after": seconds, "reason": "rate_limited"},
+		})
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"error":       fmt.Sprintf("尝试过于频繁，请在 %d 秒后重试", seconds),
 			"code":        "rate_limited",
@@ -297,12 +422,28 @@ func (s *Server) handleAuthAccountUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if strings.TrimSpace(body.CurrentPassword) == "" {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "account_update",
+			Status:  auditlog.StatusFailure,
+			Message: "更新网页账号安全信息失败：请输入当前密码",
+			Actor:   ctx.session.Username,
+			Meta:    map[string]any{"username": ctx.session.Username, "reason": "validation_failed"},
+		})
 		writeError(w, http.StatusBadRequest, "请输入当前密码")
 		return
 	}
 	if !auth.VerifyPassword(cfg.WebPasswordHash, body.CurrentPassword) {
 		s.loginLimiter.Fail(ip)
 		s.logger.Warn("网页账号修改校验失败", "username", ctx.session.Username, "ip", ip)
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "account_update",
+			Status:  auditlog.StatusFailure,
+			Message: "更新网页账号安全信息失败：当前密码不正确",
+			Actor:   ctx.session.Username,
+			Meta:    map[string]any{"username": ctx.session.Username, "reason": "invalid_current_password"},
+		})
 		writeError(w, http.StatusBadRequest, "当前密码不正确")
 		return
 	}
@@ -310,6 +451,14 @@ func (s *Server) handleAuthAccountUpdate(w http.ResponseWriter, r *http.Request)
 	if body.Username != nil {
 		nextUsername = strings.TrimSpace(*body.Username)
 		if err := auth.ValidateUsername(nextUsername); err != nil {
+			s.recordAudit(r, auditlog.Entry{
+				Type:    auditlog.TypeAuth,
+				Action:  "account_update",
+				Status:  auditlog.StatusFailure,
+				Message: "更新网页账号安全信息失败：用户名格式无效",
+				Actor:   ctx.session.Username,
+				Meta:    map[string]any{"username": nextUsername, "reason": "validation_failed", "error": err.Error()},
+			})
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -317,18 +466,42 @@ func (s *Server) handleAuthAccountUpdate(w http.ResponseWriter, r *http.Request)
 	usernameChanged := nextUsername != cfg.WebUsername
 	passwordChanged := body.NewPassword != ""
 	if !usernameChanged && !passwordChanged {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "account_update",
+			Status:  auditlog.StatusFailure,
+			Message: "更新网页账号安全信息失败：没有需要修改的账号信息",
+			Actor:   ctx.session.Username,
+			Meta:    map[string]any{"username": nextUsername, "reason": "no_changes"},
+		})
 		writeError(w, http.StatusBadRequest, "没有需要修改的账号信息")
 		return
 	}
 	var nextHash string
 	if passwordChanged {
 		if err := auth.ValidatePassword(body.NewPassword); err != nil {
+			s.recordAudit(r, auditlog.Entry{
+				Type:    auditlog.TypeAuth,
+				Action:  "account_update",
+				Status:  auditlog.StatusFailure,
+				Message: "更新网页账号安全信息失败：新密码不符合要求",
+				Actor:   ctx.session.Username,
+				Meta:    map[string]any{"username": nextUsername, "reason": "validation_failed", "error": err.Error()},
+			})
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		hash, err := auth.HashPassword(body.NewPassword)
 		if err != nil {
 			s.logger.Error("生成网页账号密码哈希失败", "error", err.Error())
+			s.recordAudit(r, auditlog.Entry{
+				Type:    auditlog.TypeAuth,
+				Action:  "account_update",
+				Status:  auditlog.StatusFailure,
+				Message: "更新网页账号安全信息失败：生成密码哈希失败",
+				Actor:   ctx.session.Username,
+				Meta:    map[string]any{"username": nextUsername, "reason": "hash_failed", "error": err.Error()},
+			})
 			writeError(w, http.StatusInternalServerError, "更新账号失败，请稍后重试")
 			return
 		}
@@ -343,6 +516,14 @@ func (s *Server) handleAuthAccountUpdate(w http.ResponseWriter, r *http.Request)
 		}
 		return nil
 	}); err != nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeAuth,
+			Action:  "account_update",
+			Status:  auditlog.StatusFailure,
+			Message: "更新网页账号安全信息失败：保存账号失败",
+			Actor:   ctx.session.Username,
+			Meta:    map[string]any{"username": nextUsername, "reason": "save_failed", "error": err.Error()},
+		})
 		writeError(w, http.StatusInternalServerError, "保存账号失败: "+err.Error())
 		return
 	}
@@ -352,6 +533,14 @@ func (s *Server) handleAuthAccountUpdate(w http.ResponseWriter, r *http.Request)
 	if !rotated {
 		token, sess, err := s.sessions.Create(nextUsername, ip, userAgent(r))
 		if err != nil {
+			s.recordAudit(r, auditlog.Entry{
+				Type:    auditlog.TypeAuth,
+				Action:  "account_update",
+				Status:  auditlog.StatusFailure,
+				Message: "更新网页账号安全信息失败：刷新登录会话失败",
+				Actor:   nextUsername,
+				Meta:    map[string]any{"username": nextUsername, "reason": "session_refresh_failed", "error": err.Error()},
+			})
 			writeError(w, http.StatusInternalServerError, "刷新登录会话失败")
 			return
 		}
@@ -362,6 +551,14 @@ func (s *Server) handleAuthAccountUpdate(w http.ResponseWriter, r *http.Request)
 	}
 	s.setSessionCookie(w, r, newToken)
 	s.logger.Info("网页账号安全信息已更新", "username", nextUsername, "password_changed", passwordChanged, "ip", ip)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeAuth,
+		Action:  "account_update",
+		Status:  auditlog.StatusSuccess,
+		Message: "更新网页账号安全信息：" + nextUsername,
+		Actor:   nextUsername,
+		Meta:    map[string]any{"username": nextUsername, "username_changed": usernameChanged, "password_changed": passwordChanged},
+	})
 	writeJSON(w, http.StatusOK, s.authStatusFor(r, newSess, true))
 }
 
@@ -372,5 +569,3 @@ func userAgent(r *http.Request) string {
 	}
 	return ua
 }
-
-

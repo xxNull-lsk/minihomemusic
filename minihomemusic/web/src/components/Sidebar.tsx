@@ -2,6 +2,7 @@ import type { AIRecommendTheme, LibraryStatus, Playlist, View } from '../types'
 import {
   IconHelp,
   IconLibrary,
+  IconLog,
   IconQueue,
   IconRefresh,
   IconSearch,
@@ -28,6 +29,7 @@ const navItems: Array<{ id: View; label: string; icon: typeof IconLibrary }> = [
   { id: 'search', label: '在线搜歌', icon: IconSearch },
   { id: 'queue', label: '播放队列', icon: IconQueue },
   { id: 'help', label: '语音帮助', icon: IconHelp },
+  { id: 'logs', label: '系统日志', icon: IconLog },
   { id: 'settings', label: '系统设置', icon: IconSettings },
 ]
 

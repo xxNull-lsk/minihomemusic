@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/auth"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/library"
@@ -62,6 +63,11 @@ type Server struct {
 	plugins      *plugins.Manager
 	voicePlugins *voiceplugins.Manager
 	updateMgr    *updater.Manager
+	audit        *auditlog.Store
+
+	playbackAuditMu   sync.Mutex
+	lastPlaybackToken int64
+	qrAudit           sync.Map
 
 	sessions     *auth.Manager
 	loginLimiter *auth.Limiter
@@ -134,6 +140,11 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		p.SetBaseURL(c.Hostname)
 	}
 	broker := NewBroker()
+	auditStore, err := auditlog.NewStore(filepath.Join(cfg.Dir(), "logs", "audit.jsonl"), 5000)
+	if err != nil {
+		logger.Warn("初始化系统日志存储失败，改用内存模式", "err", err)
+		auditStore, _ = auditlog.NewStore("", 5000)
+	}
 	streamSecret, err := newStreamSecret()
 	if err != nil {
 		return nil, err
@@ -153,6 +164,7 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		plugins:      pluginMgr,
 		voicePlugins: voicePluginMgr,
 		updateMgr:    updateMgr,
+		audit:        auditStore,
 		staticFS:     web.DistFS(),
 
 		sessions:     auth.NewManager(),
@@ -160,7 +172,10 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		streamSecret: streamSecret,
 	}
 	lib.SetOnChange(s.publishLibrary)
-	p.SetOnUpdate(func(state player.State) { s.broker.Publish("player", state) })
+	p.SetOnUpdate(func(state player.State) {
+		s.broker.Publish("player", state)
+		s.auditPlaybackState(state)
+	})
 	p.SetStreamURLDecorator(s.decorateSpeakerStreamURL)
 	s.fileServer = http.FileServer(http.FS(s.staticFS))
 	s.handler = s.wrap(s.routes())
@@ -310,6 +325,8 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/system/update/apply", s.handleUpdateApply)
 	mux.HandleFunc("GET /api/system/update/status", s.handleUpdateStatus)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
+	mux.HandleFunc("GET /api/logs/audit", s.handleAuditLogs)
+	mux.HandleFunc("GET /api/logs/audit/export", s.handleAuditLogsExport)
 
 	// Settings
 	mux.HandleFunc("GET /api/settings", s.handleSettingsGet)

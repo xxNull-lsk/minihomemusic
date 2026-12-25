@@ -25,6 +25,7 @@ const viewMeta: Record<View, { title: string; subtitle: string }> = {
   search: { title: '在线搜歌', subtitle: '搜索网络曲库，随点随播' },
   queue: { title: '播放队列', subtitle: '接下来要听的歌' },
   help: { title: '语音帮助', subtitle: '小爱语音指令速查与使用说明' },
+  logs: { title: '系统日志', subtitle: '登录、播放、语音、设置与插件操作记录' },
   settings: { title: '系统设置', subtitle: '账号、音箱、曲库与网络' },
 }
 

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/player"
@@ -717,14 +718,70 @@ func voiceArtistTracks(tracks []model.Track, query string) []model.Track {
 	return out
 }
 
+type voiceAuditContextKey struct{}
+
+type voiceAuditInfo struct {
+	source string
+	r      *http.Request
+}
+
 // handleVoiceQuery parses and executes one spoken command. A zero intent with
 // nil error means the phrase was not matched by MiniHomeMusic.
 func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, query string, cfg config.Config) (intent, result string, err error) {
-	intent, arg := parseVoiceCommand(query)
+	auditInfo := voiceAuditInfo{source: "voice"}
+	if info, ok := ctx.Value(voiceAuditContextKey{}).(voiceAuditInfo); ok {
+		auditInfo = info
+	}
+	auditQuery := strings.TrimSpace(query)
+	auditArg := ""
+	defer func() {
+		status := auditlog.StatusSuccess
+		var message string
+		switch {
+		case err != nil:
+			status = auditlog.StatusFailure
+			message = fmt.Sprintf("语音指令执行失败：%s（%s）", auditQuery, err.Error())
+		case intent == "":
+			status = auditlog.StatusUnmatched
+			message = fmt.Sprintf("语音指令未匹配：%s", auditQuery)
+		case result != "":
+			message = fmt.Sprintf("语音指令执行成功：%s → %s", auditQuery, result)
+		default:
+			message = fmt.Sprintf("语音指令执行成功：%s", auditQuery)
+		}
+		meta := map[string]any{
+			"query":       auditQuery,
+			"intent":      intent,
+			"device_did":  device.DID,
+			"device_name": device.Name,
+			"source":      auditInfo.source,
+		}
+		if auditArg != "" {
+			meta["arg"] = auditArg
+		}
+		if result != "" {
+			meta["result"] = result
+		}
+		if err != nil {
+			meta["error"] = err.Error()
+		}
+		s.recordAudit(auditInfo.r, auditlog.Entry{
+			Type:    auditlog.TypeVoice,
+			Action:  "voice_command",
+			Status:  status,
+			Message: message,
+			Meta:    meta,
+		})
+	}()
+
+	var arg string
+	intent, arg = parseVoiceCommand(query)
+	auditArg = arg
 	if intent == "" {
 		if theme, ok := matchThemeVoiceCommand(cfg, query); ok {
 			intent = "refresh_recommend"
 			arg = theme.ID
+			auditArg = arg
 		}
 	}
 	if intent == "" {
@@ -1006,7 +1063,8 @@ func (s *Server) voiceLoop(ctx context.Context) {
 				continue
 			}
 			s.logger.Info("语音识别到新指令", "did", device.DID, "query", query)
-			intent, result, handleErr := s.handleVoiceQuery(ctx, device, query, cfg)
+			voiceCtx := context.WithValue(ctx, voiceAuditContextKey{}, voiceAuditInfo{source: "speaker"})
+			intent, result, handleErr := s.handleVoiceQuery(voiceCtx, device, query, cfg)
 			if handleErr != nil {
 				s.logger.Warn("语音指令执行失败", "query", query, "intent", intent, "error", handleErr.Error())
 			} else if intent == "" {
@@ -1050,7 +1108,8 @@ func (s *Server) handleVoiceCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Info("收到模拟语音指令", "did", device.DID, "query", query)
-	intent, result, err := s.handleVoiceQuery(r.Context(), device, query, cfg)
+	voiceCtx := context.WithValue(r.Context(), voiceAuditContextKey{}, voiceAuditInfo{source: "web_api", r: r})
+	intent, result, err := s.handleVoiceQuery(voiceCtx, device, query, cfg)
 	if err != nil {
 		s.logger.Warn("语音指令执行失败", "query", query, "intent", intent, "error", err.Error())
 		writeError(w, http.StatusBadRequest, err.Error())

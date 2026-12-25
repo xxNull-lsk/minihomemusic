@@ -174,6 +174,14 @@ export const IconCheck = (p: IconProps) => (
   </svg>
 )
 
+export const IconLog = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M4 6h9M4 12h7M4 18h7" />
+    <circle cx="16.5" cy="14.5" r="4.2" />
+    <path d="M16.5 12.3v2.4l1.7 1.1" />
+  </svg>
+)
+
 export const IconChevron = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="m7 9.5 5 5 5-5" />

@@ -442,7 +442,29 @@ export interface SettingsPatch {
   upgrade_url?: string
 }
 
-export type View = 'library' | 'search' | 'queue' | 'help' | 'settings'
+export type View = 'library' | 'search' | 'queue' | 'help' | 'logs' | 'settings'
+
+export type AuditLogType = 'auth' | 'playback' | 'voice' | 'settings' | 'plugin' | 'system'
+export type AuditLogStatus = 'success' | 'failure' | 'info' | 'unmatched'
+
+export interface AuditLogEntry {
+  id: string
+  time: string
+  type: AuditLogType | string
+  action: string
+  status: AuditLogStatus | string
+  message: string
+  actor?: string
+  ip?: string
+  meta?: Record<string, unknown>
+}
+
+export interface AuditLogResponse {
+  entries: AuditLogEntry[]
+  total: number
+  limit: number
+  offset: number
+}
 
 export interface ToastMessage {
   id: number
