@@ -15,6 +15,38 @@ import (
 	"minihomemusic/internal/model"
 )
 
+func TestVoicePluginSpeakerStopsNativeReplyAndSpeaksResult(t *testing.T) {
+	env := newTestEnv(t)
+	speaker := &serverFakeSpeaker{}
+	env.srv.setSpeakerController(speaker)
+	devices := &fakeDeviceService{configured: true}
+	env.srv.setDeviceService(devices)
+
+	const script = `module.exports = {
+  name: "设备控制",
+  commands: [{ id: "open", match: "打开客厅灯", handler() { return "已打开客厅灯"; } }]
+};`
+	if _, err := env.srv.voicePlugins.Save("", "device-control.js", script, nil); err != nil {
+		t.Fatalf("save voice plugin: %v", err)
+	}
+
+	device := model.Device{DID: "did-1", DeviceID: "dev-1", Name: "客厅音箱"}
+	ctx := context.WithValue(context.Background(), voiceAuditContextKey{}, voiceAuditInfo{source: "speaker"})
+	intent, result, err := env.srv.handleVoiceQuery(ctx, device, "打开客厅灯", env.store.Get())
+	if err != nil || intent != "voice_plugin" || result != "已打开客厅灯" {
+		t.Fatalf("handleVoiceQuery = %q / %q / %v", intent, result, err)
+	}
+	if call, ok := speaker.last("Stop"); !ok || call.DID != "did-1" {
+		t.Fatalf("native reply stop call = %+v, %v", call, ok)
+	}
+	devices.mu.Lock()
+	ttsCalls := append([]string(nil), devices.ttsCalls...)
+	devices.mu.Unlock()
+	if len(ttsCalls) != 1 || ttsCalls[0] != "did-1:已打开客厅灯" {
+		t.Fatalf("tts calls = %+v", ttsCalls)
+	}
+}
+
 func TestVoiceAutoDownloadUsesMusicFreePlugin(t *testing.T) {
 	wavPath := filepath.Join(t.TempDir(), "fixture.wav")
 	writeWAV(t, wavPath, 8000, 1600)

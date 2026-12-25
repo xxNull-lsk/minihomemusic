@@ -18,6 +18,7 @@ func TestOH2PlaybackAndControlsUseCorrectAPI(t *testing.T) {
 	var mu sync.Mutex
 	var calls []struct {
 		method  string
+		path    string
 		message map[string]any
 	}
 
@@ -45,8 +46,9 @@ func TestOH2PlaybackAndControlsUseCorrectAPI(t *testing.T) {
 		mu.Lock()
 		calls = append(calls, struct {
 			method  string
+			path    string
 			message map[string]any
-		}{method: form.Get("method"), message: message})
+		}{method: form.Get("method"), path: form.Get("path"), message: message})
 		mu.Unlock()
 		return fakeHTTPResponse(r, http.StatusOK, `{"code":0,"data":{"code":0}}`), nil
 	})
@@ -78,8 +80,8 @@ func TestOH2PlaybackAndControlsUseCorrectAPI(t *testing.T) {
 		{"pause", "app_ios"},
 		{"stop", "app_ios"},
 	}
-	if len(calls) != len(expected)+1 {
-		t.Fatalf("calls = %d, want %d", len(calls), len(expected)+1)
+	if len(calls) != len(expected)+2 {
+		t.Fatalf("calls = %d, want %d", len(calls), len(expected)+2)
 	}
 	if calls[0].method != "player_play_music" {
 		t.Fatalf("OH2 play method = %q, want player_play_music", calls[0].method)
@@ -88,10 +90,20 @@ func TestOH2PlaybackAndControlsUseCorrectAPI(t *testing.T) {
 	if !strings.Contains(music, "http://10.0.2.10:8090/api/stream/local?id=abc") {
 		t.Fatalf("play_music payload missing stream url: %s", music)
 	}
-	for i, want := range expected {
+	stopTTS := calls[3]
+	if stopTTS.method != "stop_tts" || stopTTS.path != "mibrain" {
+		t.Fatalf("Stop native TTS call = %s/%s, want stop_tts/mibrain", stopTTS.path, stopTTS.method)
+	}
+	for i, want := range expected[:2] {
 		call := calls[i+1]
 		if call.method != "player_play_operation" || call.message["action"] != want.action || call.message["media"] != want.media {
 			t.Fatalf("call %d = %s %v, want action=%s media=%s", i+1, call.method, call.message, want.action, want.media)
+		}
+	}
+	for i, want := range expected[2:] {
+		call := calls[i+4]
+		if call.method != "player_play_operation" || call.message["action"] != want.action || call.message["media"] != want.media {
+			t.Fatalf("call %d = %s %v, want action=%s media=%s", i+4, call.method, call.message, want.action, want.media)
 		}
 	}
 }

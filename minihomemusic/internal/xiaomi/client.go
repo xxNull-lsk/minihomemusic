@@ -977,6 +977,17 @@ func cloneValues(in url.Values) url.Values {
 }
 
 func (c *Client) ubusRequest(ctx context.Context, deviceID, method, path string, message any) (json.RawMessage, error) {
+	return c.ubusRequestWithOptions(ctx, deviceID, method, path, message, true)
+}
+
+// ubusRequestQuiet is used for optional device methods (for example
+// mibrain stop_tts, which some firmware does not expose) so unsupported calls
+// do not spam warnings in the diagnostic log.
+func (c *Client) ubusRequestQuiet(ctx context.Context, deviceID, method, path string, message any) (json.RawMessage, error) {
+	return c.ubusRequestWithOptions(ctx, deviceID, method, path, message, false)
+}
+
+func (c *Client) ubusRequestWithOptions(ctx context.Context, deviceID, method, path string, message any, logWarning bool) (json.RawMessage, error) {
 	payload, err := json.Marshal(message)
 	if err != nil {
 		return nil, err
@@ -1005,21 +1016,25 @@ func (c *Client) ubusRequest(ctx context.Context, deviceID, method, path string,
 	}
 	if inner.Code != 0 {
 		msg := firstNonEmpty(inner.Message, inner.Desc, fmt.Sprintf("code=%d", inner.Code))
-		c.log().Warn("小米 ubus 指令返回错误",
+		if logWarning {
+			c.log().Warn("小米 ubus 指令返回错误",
+				"method", method,
+				"path", path,
+				"ubus_code", inner.Code,
+				"message", shortText(msg),
+				"info", shortText(inner.Info),
+			)
+		}
+		return trimmed, fmt.Errorf("%s 执行失败: %s", method, msg)
+	}
+	if logWarning {
+		c.log().Info("小米 ubus 指令完成",
 			"method", method,
 			"path", path,
 			"ubus_code", inner.Code,
-			"message", shortText(msg),
 			"info", shortText(inner.Info),
 		)
-		return trimmed, fmt.Errorf("%s 执行失败: %s", method, msg)
 	}
-	c.log().Info("小米 ubus 指令完成",
-		"method", method,
-		"path", path,
-		"ubus_code", inner.Code,
-		"info", shortText(inner.Info),
-	)
 	return trimmed, nil
 }
 
@@ -1462,11 +1477,27 @@ func (c *Client) playerActionMedia(ctx context.Context, device model.Device, med
 	return callErr
 }
 
+// stopNativeTTS asks the speaker's mibrain service to cancel its own voice
+// reply. This is separate from mediaplayer playback on models where the native
+// assistant TTS runs in the mibrain channel; firmware that does not expose the
+// method returns an error which is intentionally ignored.
+func (c *Client) stopNativeTTS(ctx context.Context, device model.Device) {
+	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if _, err := c.ubusRequestQuiet(reqCtx, device.DeviceID, "stop_tts", "mibrain", map[string]any{}); err != nil {
+		c.log().Debug("小爱原生 TTS 停止指令不可用",
+			"hardware", device.Hardware,
+			"error", shortText(err.Error()),
+		)
+	}
+}
+
 func (c *Client) Stop(ctx context.Context, did string) error {
 	device, err := c.deviceByDID(ctx, did)
 	if err != nil {
 		return err
 	}
+	c.stopNativeTTS(ctx, device)
 	primary := "app_ios"
 	if _, ok := commonMediaControlModels[device.Hardware]; ok {
 		primary = "common"

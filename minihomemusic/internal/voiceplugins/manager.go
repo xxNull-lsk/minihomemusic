@@ -115,6 +115,10 @@ type RunOptions struct {
 	OnlyPluginID string
 	// IncludeDisabled allows testing a disabled plugin when OnlyPluginID is set.
 	IncludeDisabled bool
+	// OnMatched is invoked after a plugin command matches but before its
+	// handler executes. The voice server uses it to cancel the speaker's own
+	// native reply before running the user command.
+	OnMatched func()
 }
 
 type pluginRecord struct {
@@ -773,6 +777,9 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 				}, nil
 			}
 			if matched {
+				if opts.OnMatched != nil {
+					opts.OnMatched()
+				}
 				var cmd *compiledCommand
 				for i := range rt.commands {
 					if rt.commands[i].ID == cmdID {
@@ -816,6 +823,9 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 			matched, arg, matchArgs := matchCommand(cmd, normalized)
 			if !matched {
 				continue
+			}
+			if opts.OnMatched != nil {
+				opts.OnMatched()
 			}
 			execCtx, cancel := context.WithTimeout(ctx, timeout)
 			result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)

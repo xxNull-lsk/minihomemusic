@@ -676,6 +676,44 @@ func trackTitle(track *model.Track) string {
 	return fmt.Sprintf("《%s》", track.Title)
 }
 
+// interruptSpeakerNativeResponse stops the speaker's own XiaoAi reply and
+// playback (including mibrain TTS) so MiniHomeMusic's action is not followed by
+// a stale "没有找到…" native answer.
+func (s *Server) interruptSpeakerNativeResponse(ctx context.Context, device model.Device) {
+	if strings.TrimSpace(device.DID) == "" {
+		return
+	}
+	ctrl := s.getSpeakerController()
+	if ctrl == nil {
+		return
+	}
+	stopCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := ctrl.Stop(stopCtx, device.DID); err != nil {
+		s.logger.Debug("停止小爱原生响应失败", "did", device.DID, "error", err.Error())
+	}
+}
+
+// speakVoiceFeedback reports a matched voice plugin result on the speaker.
+func (s *Server) speakVoiceFeedback(ctx context.Context, device model.Device, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" || strings.TrimSpace(device.DID) == "" {
+		return
+	}
+	if runes := []rune(text); len(runes) > 120 {
+		text = string(runes[:120]) + "…"
+	}
+	svc := s.getDeviceService()
+	if svc == nil {
+		return
+	}
+	ttsCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := svc.TTS(ttsCtx, device.DID, text); err != nil {
+		s.logger.Warn("语音结果播报失败", "did", device.DID, "error", err.Error())
+	}
+}
+
 func (s *Server) playOnSpeaker(ctx context.Context, device model.Device, queue []model.Track, index int, baseURL string) error {
 	if len(queue) == 0 {
 		return errors.New("可播放列表为空")
@@ -687,9 +725,7 @@ func (s *Server) playOnSpeaker(ctx context.Context, device model.Device, queue [
 		index = 0
 	}
 	// Stop any native XiaoAi response/playback before replacing it with our stream.
-	stopCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	_ = s.getSpeakerController().Stop(stopCtx, device.DID)
-	cancel()
+	s.interruptSpeakerNativeResponse(ctx, device)
 	_, err := s.withPlaybackAudit(nil, "voice", func() (player.State, error) {
 		return s.player.Play(ctx, player.PlayRequest{
 			Track:     &queue[index],
@@ -879,8 +915,20 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 		}
 	}
 	if intent == "" {
-		if result, pluginErr, matched, info := s.runVoicePluginQuery(ctx, device, query); matched {
+		fromSpeaker := auditInfo.source == "speaker"
+		if result, pluginErr, matched, info := s.runVoicePluginQuery(ctx, device, query, func() {
+			if fromSpeaker {
+				s.interruptSpeakerNativeResponse(ctx, device)
+			}
+		}); matched {
 			pluginInfo = info
+			if fromSpeaker {
+				feedback := result
+				if pluginErr != nil {
+					feedback = pluginErr.Error()
+				}
+				s.speakVoiceFeedback(ctx, device, feedback)
+			}
 			return "voice_plugin", result, pluginErr
 		}
 	}

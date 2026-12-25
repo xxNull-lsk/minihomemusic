@@ -603,11 +603,11 @@ type voicePluginRunInfo struct {
 	CommandID string
 }
 
-func (s *Server) runVoicePluginQuery(ctx context.Context, device model.Device, query string) (result string, err error, matched bool, info voicePluginRunInfo) {
+func (s *Server) runVoicePluginQuery(ctx context.Context, device model.Device, query string, onMatched func()) (result string, err error, matched bool, info voicePluginRunInfo) {
 	if s.voicePlugins == nil {
 		return "", nil, false, info
 	}
-	res, runErr := s.voicePlugins.Run(ctx, query, voiceDeviceInfo(device), voiceplugins.RunOptions{})
+	res, runErr := s.voicePlugins.Run(ctx, query, voiceDeviceInfo(device), voiceplugins.RunOptions{OnMatched: onMatched})
 	if runErr != nil {
 		redactedErr := redact.Text(runErr.Error())
 		s.logger.Warn("执行语音插件失败", "did", device.DID, "error", redactedErr)
