@@ -1,8 +1,87 @@
 {
   "name": "MiniHomeMusic",
-  "latest_version": "1.0.33",
-  "updated_at": "2026-12-24T13:01:01.854Z",
+  "latest_version": "1.0.34",
+  "updated_at": "2026-12-25T15:30:04.826Z",
   "versions": [
+    {
+      "version": "1.0.34",
+      "tag_name": "v1.0.34",
+      "name": "v1.0.34",
+      "published_at": "2026-12-25T15:30:04.826Z",
+      "notes": "- 内置 Home Assistant 语音插件，并在发送指令前检查设备状态，提升语音控制可靠性。\n- 修复“设备不存在”问题，完善历史记录与日志支持，方便排查和使用。\n- 更新通信协议并调整整体架构，增强模块间解耦与稳定性。",
+      "assets": [
+        {
+          "name": "minihomemusic-v1.0.34-linux-amd64",
+          "size": 17707192,
+          "sha256": "f6dd7818bd36ea9f4e110a85d848feb7e7e860c22b11220eca2f69dea2836aaf"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-linux-amd64.tar.gz",
+          "size": 6736414,
+          "sha256": "384fa48f8daa91db1c0bda6a9436c3d164906728e43782e29a64cbf845cd026f"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-linux-arm64",
+          "size": 16842936,
+          "sha256": "f6077034ba08b22e1ba5ab6d05c747ba2b3211f0af36499b1fae386ab17d176a"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-linux-arm64.tar.gz",
+          "size": 6177095,
+          "sha256": "694a84cc41658a94bf2ece50c04a6fc4077a990113318c68e5d008b7be33e9bf"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-linux-arm",
+          "size": 16974008,
+          "sha256": "e8cb5c2adb8948fda09246ad71a74be3d00c682707f7e4c2bfaa8063f4597bc4"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-linux-arm.tar.gz",
+          "size": 6354792,
+          "sha256": "990b24cc238e8b8be6ebe81b60fd05fb7c906170563e8c925ac846d57bd193d2"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-darwin-amd64",
+          "size": 18074304,
+          "sha256": "e89fded53363287e0672e4cef21ea3e369e97403bc3ed5398b57758593ddfdd5"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-darwin-amd64.tar.gz",
+          "size": 6837314,
+          "sha256": "50f868cf104c2b3b89ac40eaeb0d77e8a1cafbd1a4fa66f5764d07aed1339ff1"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-darwin-arm64",
+          "size": 17290722,
+          "sha256": "cfc817be330df49cb03e0492ebb28ced1ecf5406803c9f6e059082c013b9e656"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-darwin-arm64.tar.gz",
+          "size": 6412022,
+          "sha256": "0fba321951638a4fe0367f48f025ccb593a43ffb7726730320afd541d7a811bb"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-windows-amd64.exe",
+          "size": 18134016,
+          "sha256": "7a8ed4e3c165c269c51dbd3bde85b7d0a901bbbdef78a6ba543be1795efcf182"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-windows-amd64.zip",
+          "size": 6844635,
+          "sha256": "d5d19615696c37fb921e0d101d42b05ec76f7b7f018a5ef2d04ccbd7bc7049ac"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-windows-arm64.exe",
+          "size": 16999424,
+          "sha256": "3a60ed8500785afb2fd7e2763cffe4a19eca415fb3159e9d8c375e6c9feed63e"
+        },
+        {
+          "name": "minihomemusic-v1.0.34-windows-arm64.zip",
+          "size": 6205707,
+          "sha256": "fe54bceb2fa02e2513cd0ead8b225ed407a45576387f02e4cbd97471059a8a3d"
+        }
+      ]
+    },
     {
       "version": "1.0.33",
       "tag_name": "v1.0.33",
