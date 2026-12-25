@@ -23,13 +23,25 @@ type nativeVoicePluginSaveResponse struct {
 	Plugin voiceplugins.PluginInfo `json:"plugin"`
 }
 
+func findVoicePlugin(list []voiceplugins.PluginInfo, id string) (voiceplugins.PluginInfo, bool) {
+	for _, plugin := range list {
+		if plugin.ID == id {
+			return plugin, true
+		}
+	}
+	return voiceplugins.PluginInfo{}, false
+}
+
 func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 	env := newTestEnv(t)
 
 	initial := env.request(http.MethodGet, "/api/voice/plugins", nil)
 	env.expectStatus(initial, http.StatusOK)
-	if got := decodeBody[nativeVoicePluginsResponse](t, initial); len(got.Plugins) != 0 {
-		t.Fatalf("initial voice plugins = %+v", got.Plugins)
+	initialPlugins := decodeBody[nativeVoicePluginsResponse](t, initial).Plugins
+	builtin, ok := findVoicePlugin(initialPlugins, voiceplugins.BuiltinHomeAssistantID)
+	if len(initialPlugins) != 1 || !ok || builtin.Enabled || builtin.Name != "Home Assistant 语音控制" ||
+		builtin.Error != "" || len(builtin.Commands) != 7 {
+		t.Fatalf("initial voice plugins = %+v", initialPlugins)
 	}
 
 	script := `module.exports = {
@@ -77,8 +89,9 @@ func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 
 	list := env.request(http.MethodGet, "/api/voice/plugins", nil)
 	env.expectStatus(list, http.StatusOK)
-	if got := decodeBody[nativeVoicePluginsResponse](t, list); len(got.Plugins) != 1 || got.Plugins[0].ID != saved.ID {
-		t.Fatalf("voice plugin list = %+v", got.Plugins)
+	listedPlugins := decodeBody[nativeVoicePluginsResponse](t, list).Plugins
+	if _, ok := findVoicePlugin(listedPlugins, saved.ID); len(listedPlugins) != 2 || !ok {
+		t.Fatalf("voice plugin list = %+v", listedPlugins)
 	}
 
 	// Test endpoint executes a matching plugin without a physical speaker.
@@ -207,8 +220,9 @@ func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 	env.expectStatus(env.request(http.MethodPost, "/api/voice/plugins/remove", map[string]any{"id": "missing"}), http.StatusNotFound)
 	finalList := env.request(http.MethodGet, "/api/voice/plugins", nil)
 	env.expectStatus(finalList, http.StatusOK)
-	if got := decodeBody[nativeVoicePluginsResponse](t, finalList); len(got.Plugins) != 0 {
-		t.Fatalf("final voice plugins = %+v", got.Plugins)
+	finalPlugins := decodeBody[nativeVoicePluginsResponse](t, finalList).Plugins
+	if builtin, ok := findVoicePlugin(finalPlugins, voiceplugins.BuiltinHomeAssistantID); len(finalPlugins) != 1 || !ok || builtin.Enabled {
+		t.Fatalf("final voice plugins = %+v", finalPlugins)
 	}
 	if _, err := os.Stat(scriptFile); !os.IsNotExist(err) {
 		t.Fatalf("removed script still exists: %v", err)
@@ -304,7 +318,7 @@ func TestNativeVoicePluginVariablesAPI(t *testing.T) {
 	listResp := env.request(http.MethodGet, "/api/voice/plugins", nil)
 	env.expectStatus(listResp, http.StatusOK)
 	listed := decodeBody[nativeVoicePluginsResponse](t, listResp)
-	if len(listed.Plugins) != 1 || listed.Plugins[0].VariableValues["greeting"] != "你好" {
+	if plugin, ok := findVoicePlugin(listed.Plugins, saved.ID); len(listed.Plugins) != 2 || !ok || plugin.VariableValues["greeting"] != "你好" {
 		t.Fatalf("listed plugins = %+v", listed.Plugins)
 	}
 }

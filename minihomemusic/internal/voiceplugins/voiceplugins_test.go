@@ -101,8 +101,14 @@ func TestManagerCRUDPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("reload New: %v", err)
 	}
 	list := reloaded.List()
-	if len(list) != 1 || list[0].ID != info.ID || list[0].Name != "更新后的插件" ||
-		list[0].Enabled || list[0].Script != updatedScript || !list[0].InstalledAt.Equal(info.InstalledAt) {
+	var reloadedInfo *PluginInfo
+	for i := range list {
+		if list[i].ID == info.ID {
+			reloadedInfo = &list[i]
+		}
+	}
+	if len(list) != 2 || reloadedInfo == nil || reloadedInfo.Name != "更新后的插件" ||
+		reloadedInfo.Enabled || reloadedInfo.Script != updatedScript || !reloadedInfo.InstalledAt.Equal(info.InstalledAt) {
 		t.Fatalf("reloaded list = %+v", list)
 	}
 	toggled, err := reloaded.Toggle(info.ID, true)
@@ -115,8 +121,10 @@ func TestManagerCRUDPersistenceAndValidation(t *testing.T) {
 	if err := reloaded.Remove(info.ID); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	if len(reloaded.List()) != 0 {
-		t.Fatal("plugin still listed after remove")
+	for _, plugin := range reloaded.List() {
+		if plugin.ID == info.ID {
+			t.Fatal("plugin still listed after remove")
+		}
 	}
 	if _, err := os.Stat(scriptPath); !os.IsNotExist(err) {
 		t.Fatalf("script file still exists after remove: %v", err)

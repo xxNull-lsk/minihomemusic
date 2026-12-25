@@ -649,6 +649,12 @@ if [ "${#T_LABEL[@]}" -eq 0 ]; then
   exit 1
 fi
 
+BUNDLED_VOICE_PLUGIN="$APP_DIR/examples/voice-plugins/home-assistant.js"
+if [ ! -f "$BUNDLED_VOICE_PLUGIN" ]; then
+  echo "缺少内置 Home Assistant 语音插件脚本：$BUNDLED_VOICE_PLUGIN" >&2
+  exit 1
+fi
+
 WORK_DIR="$(mktemp -d)"
 cleanup() {
   rm -rf "$WORK_DIR"
@@ -662,6 +668,7 @@ update_changelog_markdown "$CHANGELOG_STAGE_FILE" "$NEXT_VERSION" "$RELEASE_NOTE
 echo "==> 已生成历史更新记录：$CHANGELOG_FILE"
 
 echo "==> 构建前端（npm ci + build）"
+echo "==> 内置语音插件：Home Assistant（默认不启用）"
 (
   cd "$APP_DIR/web"
   PATH="$(dirname "$NPM_BIN"):$PATH" "$NPM_BIN" ci --no-audit --no-fund

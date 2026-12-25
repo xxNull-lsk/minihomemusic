@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -124,7 +125,8 @@ type pluginRecord struct {
 }
 
 type indexFile struct {
-	Plugins []*pluginRecord `json:"plugins"`
+	Plugins        []*pluginRecord `json:"plugins"`
+	SeededBuiltins []string        `json:"seeded_builtins,omitempty"`
 }
 
 // Manager owns installed voice plugin scripts, metadata and JS runtimes.
@@ -133,9 +135,10 @@ type Manager struct {
 	indexPath string
 	logger    *slog.Logger
 
-	mu       sync.RWMutex
-	records  []*pluginRecord
-	runtimes map[string]*pluginRuntime
+	mu             sync.RWMutex
+	records        []*pluginRecord
+	runtimes       map[string]*pluginRuntime
+	seededBuiltins map[string]struct{}
 
 	clientMu sync.RWMutex
 	client   *http.Client
@@ -156,12 +159,13 @@ func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{
-		dir:       abs,
-		indexPath: filepath.Join(abs, "voice_plugins.json"),
-		logger:    logger,
-		records:   []*pluginRecord{},
-		runtimes:  make(map[string]*pluginRuntime),
-		now:       time.Now,
+		dir:            abs,
+		indexPath:      filepath.Join(abs, "voice_plugins.json"),
+		logger:         logger,
+		records:        []*pluginRecord{},
+		runtimes:       make(map[string]*pluginRuntime),
+		seededBuiltins: make(map[string]struct{}),
+		now:            time.Now,
 	}
 	if err := m.SetProxy(proxy); err != nil {
 		return nil, err
@@ -169,6 +173,7 @@ func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
 	if err := m.load(); err != nil {
 		return nil, err
 	}
+	m.seedBuiltins()
 	return m, nil
 }
 
@@ -218,6 +223,11 @@ func (m *Manager) load() error {
 	var idx indexFile
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return fmt.Errorf("解析语音插件索引失败: %w", err)
+	}
+	for _, id := range idx.SeededBuiltins {
+		if id = strings.TrimSpace(id); id != "" {
+			m.seededBuiltins[id] = struct{}{}
+		}
 	}
 	seen := make(map[string]struct{}, len(idx.Plugins))
 	for _, rec := range idx.Plugins {
@@ -631,7 +641,12 @@ func (m *Manager) saveIndexLocked() error {
 	if m.records == nil {
 		m.records = []*pluginRecord{}
 	}
-	data, err := json.MarshalIndent(indexFile{Plugins: m.records}, "", "  ")
+	seeded := make([]string, 0, len(m.seededBuiltins))
+	for id := range m.seededBuiltins {
+		seeded = append(seeded, id)
+	}
+	sort.Strings(seeded)
+	data, err := json.MarshalIndent(indexFile{Plugins: m.records, SeededBuiltins: seeded}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("编码语音插件索引失败: %w", err)
 	}
