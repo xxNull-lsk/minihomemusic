@@ -105,6 +105,8 @@ export interface UpdateCheckResponse {
   latest_version: string
   update_available: boolean
   release: UpdateRelease
+  current_release?: UpdateRelease
+  current_notes?: string
 }
 
 export type UpdateState = 'idle' | 'checking' | 'downloading' | 'installing' | 'restarting' | 'done' | 'error'

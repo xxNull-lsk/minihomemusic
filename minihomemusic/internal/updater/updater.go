@@ -57,10 +57,12 @@ type Release struct {
 
 // CheckResult is returned by a version check.
 type CheckResult struct {
-	CurrentVersion  string  `json:"current_version"`
-	LatestVersion   string  `json:"latest_version"`
-	UpdateAvailable bool    `json:"update_available"`
-	Release         Release `json:"release"`
+	CurrentVersion  string   `json:"current_version"`
+	LatestVersion   string   `json:"latest_version"`
+	UpdateAvailable bool     `json:"update_available"`
+	Release         Release  `json:"release"`
+	CurrentRelease  *Release `json:"current_release,omitempty"`
+	CurrentNotes    string   `json:"current_notes,omitempty"`
 }
 
 // Client fetches release metadata and downloads update packages.
@@ -307,28 +309,47 @@ func parseVersionParts(value string) ([]int, bool) {
 }
 
 // Check queries sourceURL and compares the latest release against
-// currentVersion.
+// currentVersion. When the source is a version index and contains an entry for
+// currentVersion, its notes are returned as CurrentNotes/CurrentRelease.
 func (c *Client) Check(ctx context.Context, sourceURL, currentVersion string) (CheckResult, error) {
-	release, err := c.FetchRelease(ctx, sourceURL)
+	selected, versions, err := c.fetchReleaseVersions(ctx, sourceURL)
 	if err != nil {
 		return CheckResult{}, err
 	}
 	current := NormalizeVersion(currentVersion)
 	result := CheckResult{
 		CurrentVersion:  current,
-		LatestVersion:   release.Version,
-		UpdateAvailable: CompareVersions(release.Version, current) > 0,
-		Release:         release,
+		LatestVersion:   selected.Version,
+		UpdateAvailable: CompareVersions(selected.Version, current) > 0,
+		Release:         selected,
+	}
+	for _, release := range versions {
+		if CompareVersions(release.Version, current) == 0 {
+			releaseCopy := release
+			result.CurrentRelease = &releaseCopy
+			result.CurrentNotes = release.Notes
+			break
+		}
+	}
+	if result.CurrentRelease == nil && CompareVersions(selected.Version, current) == 0 {
+		releaseCopy := selected
+		result.CurrentRelease = &releaseCopy
+		result.CurrentNotes = selected.Notes
 	}
 	return result, nil
 }
 
 // FetchRelease loads release metadata from a GitHub Releases URL or a custom
-// JSON manifest endpoint.
+// JSON manifest endpoint, selecting the latest (or latest_version) release.
 func (c *Client) FetchRelease(ctx context.Context, sourceURL string) (Release, error) {
+	selected, _, err := c.fetchReleaseVersions(ctx, sourceURL)
+	return selected, err
+}
+
+func (c *Client) fetchReleaseVersions(ctx context.Context, sourceURL string) (Release, []Release, error) {
 	source, err := parseSourceURL(sourceURL)
 	if err != nil {
-		return Release{}, err
+		return Release{}, nil, err
 	}
 	endpoint := source.String()
 	isGitHubAPI := false
@@ -338,13 +359,13 @@ func (c *Client) FetchRelease(ctx context.Context, sourceURL string) (Release, e
 	}
 	body, finalURL, err := c.fetch(ctx, endpoint, MaxManifestBytes, isGitHubAPI)
 	if err != nil {
-		return Release{}, err
+		return Release{}, nil, err
 	}
-	release, err := parseReleaseManifest(body, finalURL)
+	selected, versions, err := parseReleaseManifestWithVersions(body, finalURL)
 	if err != nil {
-		return Release{}, err
+		return Release{}, nil, err
 	}
-	return release, nil
+	return selected, versions, nil
 }
 
 func (c *Client) fetch(ctx context.Context, endpoint string, limit int64, isGitHubAPI bool) ([]byte, *url.URL, error) {
@@ -427,45 +448,68 @@ type manifestPayload struct {
 }
 
 func parseReleaseManifest(body []byte, base *url.URL) (Release, error) {
+	selected, _, err := parseReleaseManifestWithVersions(body, base)
+	return selected, err
+}
+
+func parseReleaseManifestWithVersions(body []byte, base *url.URL) (Release, []Release, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var entries []manifestRelease
 		if err := json.Unmarshal(trimmed, &entries); err != nil {
-			return Release{}, fmt.Errorf("升级索引不是有效 JSON 版本列表: %w", err)
+			return Release{}, nil, fmt.Errorf("升级索引不是有效 JSON 版本列表: %w", err)
 		}
-		return selectLatestRelease(entries, base, "")
+		releases, err := parseReleaseEntries(entries, base)
+		if err != nil {
+			return Release{}, nil, err
+		}
+		selected := selectRelease(releases, "")
+		return selected, releases, nil
 	}
 	var payload manifestPayload
 	if err := json.Unmarshal(trimmed, &payload); err != nil {
-		return Release{}, fmt.Errorf("升级服务器返回的不是有效 JSON 版本信息: %w", err)
+		return Release{}, nil, fmt.Errorf("升级服务器返回的不是有效 JSON 版本信息: %w", err)
 	}
 	entries := make([]manifestRelease, 0, len(payload.Versions)+len(payload.Releases))
 	entries = append(entries, payload.Versions...)
 	entries = append(entries, payload.Releases...)
 	if len(entries) > 0 {
-		return selectLatestRelease(entries, base, NormalizeVersion(payload.LatestVersion))
+		releases, err := parseReleaseEntries(entries, base)
+		if err != nil {
+			return Release{}, nil, err
+		}
+		selected := selectRelease(releases, NormalizeVersion(payload.LatestVersion))
+		return selected, releases, nil
 	}
-	return parseReleaseEntry(payload.manifestRelease, base)
+	release, err := parseReleaseEntry(payload.manifestRelease, base)
+	if err != nil {
+		return Release{}, nil, err
+	}
+	return release, []Release{release}, nil
 }
 
-func selectLatestRelease(entries []manifestRelease, base *url.URL, preferred string) (Release, error) {
+func parseReleaseEntries(entries []manifestRelease, base *url.URL) ([]Release, error) {
 	releases := make([]Release, 0, len(entries))
 	for _, entry := range entries {
 		release, err := parseReleaseEntry(entry, base)
 		if err != nil {
-			return Release{}, err
+			return nil, err
 		}
 		if release.Version != "" {
 			releases = append(releases, release)
 		}
 	}
 	if len(releases) == 0 {
-		return Release{}, errors.New("升级索引中没有有效的版本条目")
+		return nil, errors.New("升级索引中没有有效的版本条目")
 	}
+	return releases, nil
+}
+
+func selectRelease(releases []Release, preferred string) Release {
 	if preferred != "" {
 		for _, release := range releases {
 			if CompareVersions(release.Version, preferred) == 0 {
-				return release, nil
+				return release
 			}
 		}
 	}
@@ -475,7 +519,7 @@ func selectLatestRelease(entries []manifestRelease, base *url.URL, preferred str
 			best = release
 		}
 	}
-	return best, nil
+	return best
 }
 
 func parseReleaseEntry(entry manifestRelease, base *url.URL) (Release, error) {
@@ -730,31 +774,68 @@ func ValidateSHA256(value string) error {
 	return nil
 }
 
+// DownloadInfo describes the HTTP response and digest of a downloaded asset.
+type DownloadInfo struct {
+	Digest          string
+	Size            int64
+	StatusCode      int
+	ContentLength   int64
+	ContentType     string
+	ContentEncoding string
+	ETag            string
+	LastModified    string
+	FinalURL        string
+}
+
 // Download streams asset to destPath and returns its SHA-256 digest and size.
 func (c *Client) Download(ctx context.Context, asset Asset, destPath string, progress func(downloaded, total int64)) (string, int64, error) {
+	info, err := c.DownloadWithInfo(ctx, asset, destPath, progress)
+	return info.Digest, info.Size, err
+}
+
+// DownloadWithInfo streams asset to destPath and returns digest plus HTTP
+// response metadata used for upgrade diagnostics and logs.
+func (c *Client) DownloadWithInfo(ctx context.Context, asset Asset, destPath string, progress func(downloaded, total int64)) (DownloadInfo, error) {
+	var info DownloadInfo
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(asset.URL), nil)
 	if err != nil {
-		return "", 0, fmt.Errorf("构造升级包下载请求失败: %w", err)
+		return info, fmt.Errorf("构造升级包下载请求失败: %w", err)
 	}
 	req.Header.Set("User-Agent", c.UserAgent)
+	// Binary archives must be hashed byte-for-byte as stored on the server.
+	// Disable transparent decompression and discourage stale proxy caches.
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("下载升级包失败: %w", err)
+		return info, fmt.Errorf("下载升级包失败: %w", err)
 	}
 	defer resp.Body.Close()
+	info.StatusCode = resp.StatusCode
+	info.ContentLength = resp.ContentLength
+	info.ContentType = strings.TrimSpace(resp.Header.Get("Content-Type"))
+	info.ContentEncoding = strings.TrimSpace(resp.Header.Get("Content-Encoding"))
+	info.ETag = strings.TrimSpace(resp.Header.Get("ETag"))
+	info.LastModified = strings.TrimSpace(resp.Header.Get("Last-Modified"))
+	if resp.Request != nil && resp.Request.URL != nil {
+		info.FinalURL = resp.Request.URL.String()
+	}
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, fmt.Errorf("下载升级包失败: 服务器返回状态 %d", resp.StatusCode)
+		return info, fmt.Errorf("下载升级包失败: 服务器返回状态 %d", resp.StatusCode)
+	}
+	if info.ContentEncoding != "" && !strings.EqualFold(info.ContentEncoding, "identity") {
+		return info, fmt.Errorf("下载升级包失败: 服务器返回了不支持的传输编码 %q", info.ContentEncoding)
 	}
 	total := resp.ContentLength
 	if total <= 0 && asset.Size > 0 {
 		total = asset.Size
 	}
 	if total > MaxDownloadBytes {
-		return "", 0, fmt.Errorf("升级包过大（%d 字节）", total)
+		return info, fmt.Errorf("升级包过大（%d 字节）", total)
 	}
 	file, err := os.OpenFile(destPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return "", 0, fmt.Errorf("创建临时升级文件失败: %w", err)
+		return info, fmt.Errorf("创建临时升级文件失败: %w", err)
 	}
 	hasher := sha256.New()
 	buf := make([]byte, 64*1024)
@@ -765,11 +846,13 @@ func (c *Client) Download(ctx context.Context, asset Asset, destPath string, pro
 			written += int64(n)
 			if written > MaxDownloadBytes {
 				file.Close()
-				return "", 0, errors.New("升级包超过大小限制")
+				info.Size = written
+				return info, errors.New("升级包超过大小限制")
 			}
 			if _, writeErr := file.Write(buf[:n]); writeErr != nil {
 				file.Close()
-				return "", 0, fmt.Errorf("写入升级包失败: %w", writeErr)
+				info.Size = written
+				return info, fmt.Errorf("写入升级包失败: %w", writeErr)
 			}
 			_, _ = hasher.Write(buf[:n])
 			if progress != nil {
@@ -781,17 +864,20 @@ func (c *Client) Download(ctx context.Context, asset Asset, destPath string, pro
 				break
 			}
 			file.Close()
-			return "", 0, fmt.Errorf("下载升级包失败: %w", readErr)
+			info.Size = written
+			return info, fmt.Errorf("下载升级包中断（已下载 %d 字节）: %w", written, readErr)
 		}
 	}
+	info.Digest = hex.EncodeToString(hasher.Sum(nil))
+	info.Size = written
 	if err := file.Sync(); err != nil {
 		file.Close()
-		return "", 0, fmt.Errorf("写入升级包失败: %w", err)
+		return info, fmt.Errorf("写入升级包失败: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return "", 0, fmt.Errorf("保存升级包失败: %w", err)
+		return info, fmt.Errorf("保存升级包失败: %w", err)
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), written, nil
+	return info, nil
 }
 
 // DownloadChecksums fetches a small checksum listing and maps base file names

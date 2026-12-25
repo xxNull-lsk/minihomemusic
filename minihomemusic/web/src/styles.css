@@ -2473,6 +2473,21 @@ section[hidden] {
   border-top: 1px dashed var(--line);
 }
 
+.update-current {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+}
+
+.update-latest + .update-current {
+  margin-top: 10px;
+  padding-top: 0;
+  border-top: none;
+}
+
 .update-release-head {
   display: flex;
   align-items: flex-start;

@@ -297,6 +297,70 @@ func TestFetchReleaseFromServer(t *testing.T) {
 	}
 }
 
+func TestCheckIncludesCurrentVersionNotesFromIndex(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"latest_version": "2.0.0",
+			"versions": []map[string]any{
+				{
+					"version": "2.0.0",
+					"notes":   "latest notes",
+					"assets":  []map[string]any{{"name": "minihomemusic-v2.0.0-linux-amd64.tar.gz"}},
+				},
+				{
+					"version": "1.0.0",
+					"notes":   "current version notes",
+					"assets":  []map[string]any{{"name": "minihomemusic-v1.0.0-linux-amd64.tar.gz"}},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+	client := NewClient(srv.Client(), "MiniHomeMusic/test")
+	result, err := client.Check(context.Background(), srv.URL+"/updates.json", "1.0.0")
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !result.UpdateAvailable || result.LatestVersion != "2.0.0" {
+		t.Fatalf("result = %+v", result)
+	}
+	if result.CurrentNotes != "current version notes" {
+		t.Fatalf("current notes = %q", result.CurrentNotes)
+	}
+	if result.CurrentRelease == nil || result.CurrentRelease.Version != "1.0.0" || result.CurrentRelease.Notes != "current version notes" {
+		t.Fatalf("current release = %+v", result.CurrentRelease)
+	}
+	if result.Release.Notes != "latest notes" {
+		t.Fatalf("latest release notes = %q", result.Release.Notes)
+	}
+
+	// When already on the latest version the same index notes are still filled.
+	result, err = client.Check(context.Background(), srv.URL+"/updates.json", "2.0.0")
+	if err != nil {
+		t.Fatalf("Check latest: %v", err)
+	}
+	if result.UpdateAvailable || result.CurrentNotes != "latest notes" {
+		t.Fatalf("latest check result = %+v", result)
+	}
+
+	// GitHub-style single release also exposes notes for a matching current version.
+	single := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v3.0.0",
+			"body":     "single notes",
+			"assets":   []map[string]any{{"name": "minihomemusic-v3.0.0-linux-amd64.tar.gz", "browser_download_url": "https://example.com/a"}},
+		})
+	}))
+	defer single.Close()
+	result, err = client.Check(context.Background(), single.URL+"/latest.json", "3.0.0")
+	if err != nil {
+		t.Fatalf("Check single: %v", err)
+	}
+	if result.CurrentNotes != "single notes" || result.CurrentRelease == nil || result.CurrentRelease.Version != "3.0.0" {
+		t.Fatalf("single current notes = %+v", result)
+	}
+}
+
 func TestSelectAssetPrefersArchiveAndMatchesArchExactly(t *testing.T) {
 	assets := []Asset{
 		{Name: "minihomemusic-v1.0.31-linux-amd64", URL: "https://example.com/raw"},
@@ -625,10 +689,11 @@ func TestManagerApplyRejectsChecksumMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := false
+	var logBuf bytes.Buffer
 	mgr := NewManager(Options{
 		Client:         NewClient(srv.Client(), "MiniHomeMusic/test"),
 		CurrentVersion: "1.0.0",
-		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:         slog.New(slog.NewTextHandler(&logBuf, nil)),
 		ExePath:        func() (string, error) { return exePath, nil },
 		Restart: func(string) error {
 			restarted = true
@@ -648,12 +713,138 @@ func TestManagerApplyRejectsChecksumMismatch(t *testing.T) {
 	if restarted {
 		t.Fatal("restart should not run after checksum failure")
 	}
+	logs := logBuf.String()
+	for _, want := range []string{
+		"开始升级任务",
+		"开始下载升级包",
+		"升级包下载完成",
+		"升级包 SHA-256 校验失败",
+		"升级失败",
+		"校验升级包",
+		"minihomemusic-v1.2.0-linux-amd64.tar.gz",
+		badSum,
+		"actual_sha256",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("upgrade logs missing %q:\n%s", want, logs)
+		}
+	}
 	got, err := os.ReadFile(exePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, oldPayload) {
 		t.Fatalf("executable was modified: %q", got)
+	}
+}
+
+func TestManagerRetriesTruncatedOrCorruptedDownloadAndLogs(t *testing.T) {
+	oldPayload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("old-binary")...)
+	newPayload := append([]byte{0x7f, 'E', 'L', 'F'}, []byte("new-binary")...)
+	archive := testTarGz(t, newPayload)
+	sum := sha256.Sum256(archive)
+	sumHex := hex.EncodeToString(sum[:])
+	assetName := "minihomemusic-v1.2.0-linux-amd64.tar.gz"
+
+	var (
+		mu       sync.Mutex
+		attempts int
+		srvURL   string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": "1.2.0",
+				"assets": []map[string]any{{
+					"name":   assetName,
+					"url":    srvURL + "/pkg.tar.gz?token=supersecret",
+					"size":   len(archive),
+					"sha256": sumHex,
+				}},
+			})
+		case "/pkg.tar.gz":
+			if r.Header.Get("Accept-Encoding") != "identity" {
+				t.Errorf("Accept-Encoding = %q, want identity", r.Header.Get("Accept-Encoding"))
+			}
+			mu.Lock()
+			attempts++
+			current := attempts
+			mu.Unlock()
+			switch current {
+			case 1:
+				_, _ = w.Write(archive[:len(archive)/2])
+			case 2:
+				_, _ = w.Write(bytes.Repeat([]byte{'X'}, len(archive)))
+			default:
+				_, _ = w.Write(archive)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "minihomemusic")
+	if err := os.WriteFile(exePath, oldPayload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restarted := false
+	var logBuf bytes.Buffer
+	mgr := NewManager(Options{
+		Client:         NewClient(srv.Client(), "MiniHomeMusic/test"),
+		CurrentVersion: "1.0.0",
+		Logger:         slog.New(slog.NewTextHandler(&logBuf, nil)),
+		ExePath:        func() (string, error) { return exePath, nil },
+		Restart: func(string) error {
+			restarted = true
+			return nil
+		},
+		GOOS:         "linux",
+		GOARCH:       "amd64",
+		RestartDelay: -1,
+	})
+	if err := mgr.Start(srv.URL + "/latest.json"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	status := waitForTerminalStatus(t, mgr)
+	if status.State != StateDone {
+		t.Fatalf("status = %+v", status)
+	}
+	if !restarted {
+		t.Fatal("expected restart after successful retry")
+	}
+	mu.Lock()
+	gotAttempts := attempts
+	mu.Unlock()
+	if gotAttempts != 3 {
+		t.Fatalf("download attempts = %d, want 3", gotAttempts)
+	}
+	got, err := os.ReadFile(exePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, newPayload) {
+		t.Fatalf("installed payload mismatch")
+	}
+	logs := logBuf.String()
+	for _, want := range []string{
+		"开始下载升级包",
+		"升级包大小校验失败",
+		"升级包 SHA-256 校验失败",
+		"准备重新下载升级包",
+		"升级包完整性校验通过",
+		"升级完成，重启请求已发送",
+		"expected_sha256=" + sumHex,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("upgrade retry logs missing %q:\n%s", want, logs)
+		}
+	}
+	if strings.Contains(logs, "supersecret") {
+		t.Fatalf("signed URL query leaked into logs:\n%s", logs)
 	}
 }
 
