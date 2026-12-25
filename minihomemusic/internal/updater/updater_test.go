@@ -949,3 +949,48 @@ func TestManagerUsesSHA256SUMSWhenAssetDigestMissing(t *testing.T) {
 		t.Fatalf("installed payload mismatch")
 	}
 }
+
+func TestDownloadRequestsOctetStreamForReleaseAssetAPI(t *testing.T) {
+	payload := []byte("binary-archive-payload")
+	var sawAccept, sawEncoding string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAccept = r.Header.Get("Accept")
+		sawEncoding = r.Header.Get("Accept-Encoding")
+		// Mimic GitHub's release asset API: JSON metadata unless the client
+		// explicitly asks for the raw binary.
+		if sawAccept != "application/octet-stream" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write([]byte(`{"id":1,"name":"minihomemusic-v1.2.0-linux-amd64.tar.gz"}`))
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.Client(), "MiniHomeMusic/test")
+	dest := filepath.Join(t.TempDir(), "pkg.tar.gz")
+	info, err := client.DownloadWithInfo(context.Background(), Asset{
+		Name: "minihomemusic-v1.2.0-linux-amd64.tar.gz",
+		URL:  srv.URL + "/repos/example/minihomemusic/releases/assets/1",
+		Size: int64(len(payload)),
+	}, dest, nil)
+	if err != nil {
+		t.Fatalf("DownloadWithInfo: %v", err)
+	}
+	if sawAccept != "application/octet-stream" {
+		t.Fatalf("Accept = %q, want application/octet-stream", sawAccept)
+	}
+	if sawEncoding != "identity" {
+		t.Fatalf("Accept-Encoding = %q, want identity", sawEncoding)
+	}
+	if info.Size != int64(len(payload)) {
+		t.Fatalf("downloaded size = %d, want %d", info.Size, len(payload))
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("downloaded payload = %q", got)
+	}
+}

@@ -802,6 +802,10 @@ func (c *Client) DownloadWithInfo(ctx context.Context, asset Asset, destPath str
 		return info, fmt.Errorf("构造升级包下载请求失败: %w", err)
 	}
 	req.Header.Set("User-Agent", c.UserAgent)
+	// GitHub's release asset API returns JSON metadata unless the client asks
+	// for the raw binary with application/octet-stream, which then redirects to
+	// the actual asset. Other upgrade servers ignore this header.
+	req.Header.Set("Accept", "application/octet-stream")
 	// Binary archives must be hashed byte-for-byte as stored on the server.
 	// Disable transparent decompression and discourage stale proxy caches.
 	req.Header.Set("Accept-Encoding", "identity")
@@ -888,6 +892,7 @@ func (c *Client) DownloadChecksums(ctx context.Context, asset Asset) (map[string
 		return nil, err
 	}
 	req.Header.Set("User-Agent", c.UserAgent)
+	req.Header.Set("Accept", "application/octet-stream")
 	resp, err := c.http().Do(req)
 	if err != nil {
 		return nil, err
