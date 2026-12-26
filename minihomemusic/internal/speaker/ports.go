@@ -61,6 +61,15 @@ type DeviceService interface {
 	StartQRLogin(ctx context.Context) (QRStart, error)
 	QRStatus(id string) (QRStatus, error)
 	TTS(ctx context.Context, did, text string) error
+	// TTSInterruptsNativeReply reports whether a TTS request itself replaces
+	// or interrupts the speaker's own assistant reply (for example MIoT
+	// play-text on OH2/OH2P), so callers can speak feedback without waiting to
+	// stop a native reply first.
+	TTSInterruptsNativeReply(hardware string) bool
+	// PauseNativeVoice silently pauses the speaker's current native assistant
+	// output when the device exposes a MIoT play-control pause action. It
+	// reports whether the device supports that action.
+	PauseNativeVoice(ctx context.Context, did string) (bool, error)
 	// StopNativeVoice stops a native XiaoAi voice reply that is currently
 	// playing and reports whether one was found and stopped. When allowMedia
 	// is true, implementations may fall back to stopping mediaplayer playback

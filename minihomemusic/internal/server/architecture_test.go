@@ -35,9 +35,12 @@ type fakeDeviceService struct {
 	ttsCalls []string
 	ttsErr   error
 
-	nativeVoicePlaying bool
-	stopNativeCalls    []nativeStopCall
-	stopNativeFn       func(did string, allowMedia bool) (bool, error)
+	ttsInterruptsNative  bool
+	pauseNativeSupported bool
+	nativeVoicePlaying   bool
+	pauseNativeCalls     []string
+	stopNativeCalls      []nativeStopCall
+	stopNativeFn         func(did string, allowMedia bool) (bool, error)
 
 	account, password, cookie string
 	fadeEnabled               *bool
@@ -106,6 +109,17 @@ func (f *fakeDeviceService) TTS(_ context.Context, did, text string) error {
 	}
 	f.ttsCalls = append(f.ttsCalls, did+":"+text)
 	return nil
+}
+
+func (f *fakeDeviceService) TTSInterruptsNativeReply(string) bool {
+	return f.ttsInterruptsNative
+}
+
+func (f *fakeDeviceService) PauseNativeVoice(_ context.Context, did string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pauseNativeCalls = append(f.pauseNativeCalls, did)
+	return f.pauseNativeSupported, nil
 }
 
 func (f *fakeDeviceService) StopNativeVoice(_ context.Context, did string, allowMedia bool) (bool, error) {

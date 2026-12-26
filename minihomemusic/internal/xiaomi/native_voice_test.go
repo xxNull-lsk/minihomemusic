@@ -73,11 +73,6 @@ func (f *nativeVoiceFake) transport(t *testing.T) roundTripFunc {
 			}
 			return fakeHTTPResponse(r, http.StatusOK, `{"code":0,"data":{"code":101,"message":"not support"}}`), nil
 		case "player_play_operation":
-			if call.Action == "stop" || call.Action == "pause" {
-				f.mu.Lock()
-				f.playing = false
-				f.mu.Unlock()
-			}
 			return fakeHTTPResponse(r, http.StatusOK, `{"code":0,"data":{"code":0}}`), nil
 		default:
 			return fakeHTTPResponse(r, http.StatusOK, `{"code":0,"data":{"code":0}}`), nil
@@ -107,10 +102,8 @@ func TestStopNativeVoiceFallsBackToMediaStopWhenStopTTSUsingUnsupported(t *testi
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if fake.playing {
-		t.Fatal("expected media stop to clear playing state")
-	}
-	var statusCalls, stopTTSCalls, stopActions int
+	var statusCalls, stopTTSCalls, stopActions, mediaControlCalls int
+	var noMediaStop bool
 	mediaStops := map[string]bool{}
 	for _, call := range fake.calls {
 		switch call.Method {
@@ -126,10 +119,19 @@ func TestStopNativeVoiceFallsBackToMediaStopWhenStopTTSUsingUnsupported(t *testi
 				t.Fatalf("unexpected media action = %+v", call)
 			}
 			stopActions++
-			mediaStops[call.Media] = true
+			if call.Media == "" {
+				noMediaStop = true
+			} else {
+				mediaStops[call.Media] = true
+			}
+		case "media_control":
+			if call.Action != "stop" || call.Message["player"] != "mediaplayer" {
+				t.Fatalf("unexpected media_control call = %+v", call)
+			}
+			mediaControlCalls++
 		}
 	}
-	if statusCalls != 1 || stopTTSCalls != 1 || stopActions != 2 {
+	if statusCalls != 2 || stopTTSCalls != 1 || stopActions != 3 || mediaControlCalls != 1 || !noMediaStop {
 		t.Fatalf("calls = %+v", fake.calls)
 	}
 	if !mediaStops["common"] || !mediaStops["app_ios"] {
@@ -137,7 +139,7 @@ func TestStopNativeVoiceFallsBackToMediaStopWhenStopTTSUsingUnsupported(t *testi
 	}
 }
 
-func TestStopNativeVoiceSkipsWhenIdle(t *testing.T) {
+func TestStopNativeVoiceSendsStopsEvenWhenStatusIsIdle(t *testing.T) {
 	fake := &nativeVoiceFake{playing: false}
 	c := newNativeVoiceTestClient(t, fake, "LX06")
 	stopped, err := c.StopNativeVoice(context.Background(), "did-1", true)
@@ -146,12 +148,27 @@ func TestStopNativeVoiceSkipsWhenIdle(t *testing.T) {
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if len(fake.calls) != 1 || fake.calls[0].Method != "player_get_play_status" {
-		t.Fatalf("calls = %+v, want only status query", fake.calls)
+	var statusCalls, stopTTSCalls, stopActions, mediaControlCalls int
+	for _, call := range fake.calls {
+		switch call.Method {
+		case "player_get_play_status":
+			statusCalls++
+		case "stop_tts":
+			stopTTSCalls++
+		case "player_play_operation":
+			if call.Action == "stop" {
+				stopActions++
+			}
+		case "media_control":
+			mediaControlCalls++
+		}
+	}
+	if statusCalls != 1 || stopTTSCalls != 1 || stopActions != 3 || mediaControlCalls != 1 {
+		t.Fatalf("calls = %+v", fake.calls)
 	}
 }
 
-func TestStopNativeVoicePrefersMibrainStopTTS(t *testing.T) {
+func TestStopNativeVoiceReportsStoppedWhenPlayingAndCommandsAccepted(t *testing.T) {
 	fake := &nativeVoiceFake{playing: true, stopTTSSupported: true}
 	c := newNativeVoiceTestClient(t, fake, "LX06")
 	stopped, err := c.StopNativeVoice(context.Background(), "did-1", true)
@@ -160,28 +177,29 @@ func TestStopNativeVoicePrefersMibrainStopTTS(t *testing.T) {
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
+	var stopTTSCalls int
 	for _, call := range fake.calls {
-		if call.Method == "player_play_operation" {
-			t.Fatalf("unexpected mediaplayer fallback when stop_tts works: %+v", fake.calls)
+		if call.Method == "stop_tts" && call.Path == "mibrain" {
+			stopTTSCalls++
 		}
 	}
-	if len(fake.calls) != 2 || fake.calls[1].Method != "stop_tts" {
-		t.Fatalf("calls = %+v", fake.calls)
+	if stopTTSCalls != 1 {
+		t.Fatalf("stop_tts calls = %d, calls = %+v", stopTTSCalls, fake.calls)
 	}
 }
 
 func TestStopNativeVoiceHonorsAllowMediaFalse(t *testing.T) {
 	fake := &nativeVoiceFake{playing: true}
 	c := newNativeVoiceTestClient(t, fake, "OH2")
-	stopped, err := c.StopNativeVoice(context.Background(), "did-1", false)
-	if err != nil || stopped {
-		t.Fatalf("StopNativeVoice = %v, %v", stopped, err)
+	stopped, _ := c.StopNativeVoice(context.Background(), "did-1", false)
+	if stopped {
+		t.Fatal("StopNativeVoice should not report stopped without a successful stop")
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	for _, call := range fake.calls {
-		if call.Method == "player_play_operation" {
-			t.Fatalf("unexpected mediaplayer stop with allowMedia=false: %+v", fake.calls)
+		if call.Method == "player_play_operation" || call.Method == "media_control" {
+			t.Fatalf("unexpected media stop with allowMedia=false: %+v", fake.calls)
 		}
 	}
 }

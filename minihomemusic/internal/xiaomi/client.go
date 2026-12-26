@@ -129,6 +129,7 @@ type token struct {
 	UserID    flexString `json:"userId,omitempty"`
 	PassToken string     `json:"passToken,omitempty"`
 	Micoapi   []string   `json:"micoapi,omitempty"`
+	Xiaomiio  []string   `json:"xiaomiio,omitempty"`
 }
 
 func (t token) serviceToken() string {
@@ -145,6 +146,20 @@ func (t token) ssecurity() string {
 	return ""
 }
 
+func (t token) miioServiceToken() string {
+	if len(t.Xiaomiio) >= 2 {
+		return t.Xiaomiio[1]
+	}
+	return ""
+}
+
+func (t token) miioSsecurity() string {
+	if len(t.Xiaomiio) >= 2 {
+		return t.Xiaomiio[0]
+	}
+	return ""
+}
+
 // Client handles Xiaomi account login, MiNA device discovery and speaker
 // playback commands. It persists the session token in the legacy .mi.token
 // format so an existing xiaomusic config directory can be reused directly.
@@ -154,6 +169,7 @@ type Client struct {
 
 	mu       sync.RWMutex
 	loginMu  sync.Mutex
+	miioMu   sync.Mutex
 	logger   *slog.Logger
 	token    token
 	account  string
@@ -348,6 +364,7 @@ func (c *Client) SetCredentials(account, password, cookie string) {
 		c.token.UserID = ""
 		c.token.PassToken = ""
 		c.token.Micoapi = nil
+		c.token.Xiaomiio = nil
 		c.token.Account = ""
 		c.deviceMu.Lock()
 		c.devices = nil
@@ -790,6 +807,7 @@ func (c *Client) login(ctx context.Context, force bool) (token, error) {
 		UserID:    reply.UserID,
 		PassToken: reply.PassToken,
 		Micoapi:   []string{reply.Ssecurity, serviceToken},
+		Xiaomiio:  current.Xiaomiio,
 	}
 	c.mu.Lock()
 	c.token = next
@@ -1493,89 +1511,104 @@ func (c *Client) stopNativeTTS(ctx context.Context, device model.Device) error {
 	return nil
 }
 
-// StopNativeVoice interrupts the speaker's native XiaoAi reply if one is
-// playing. It checks playback state first so a silent speaker is left alone,
-// prefers mibrain stop_tts (which does not touch media playback), and falls
-// back to a mediaplayer stop on both namespaces when stop_tts fails or is slow
-// and allowMedia is true.
+// StopNativeVoice sends stop commands for a native XiaoAi voice reply. It
+// probes playback state to report whether a reply was observed, but always
+// sends the stop requests so firmware whose status field does not reflect the
+// assistant TTS channel can still be interrupted. Stop requests are sent in
+// parallel to every known channel: mibrain stop_tts, mediaplayer stop for
+// app_ios/common, a media-less mediaplayer stop, and media_control stop.
 func (c *Client) StopNativeVoice(ctx context.Context, did string, allowMedia bool) (bool, error) {
 	device, err := c.deviceByDID(ctx, did)
 	if err != nil {
 		return false, err
 	}
-	queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	playing, err := c.nativeVoicePlaying(queryCtx, device)
-	if err != nil {
-		return false, err
-	}
-	if !playing {
-		return false, nil
-	}
-	stopCtx, cancelStop := context.WithTimeout(ctx, 2*time.Second)
+	stopCtx, cancelStop := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancelStop()
-	if !allowMedia {
-		if err := c.stopNativeTTS(stopCtx, device); err == nil {
-			return true, nil
-		}
-		return false, nil
-	}
-	ttsResult := make(chan error, 1)
-	go func() {
-		ttsResult <- c.stopNativeTTS(stopCtx, device)
-	}()
-	select {
-	case err := <-ttsResult:
-		if err == nil {
-			return true, nil
-		}
-	case <-time.After(400 * time.Millisecond):
-	case <-stopCtx.Done():
-		return false, stopCtx.Err()
-	}
-	mediaOrder := []string{"app_ios", "common"}
-	if _, ok := commonMediaControlModels[device.Hardware]; ok {
-		mediaOrder = []string{"common", "app_ios"}
-	}
 	var (
-		wg      sync.WaitGroup
-		mu      sync.Mutex
-		lastErr error
-		success bool
+		wg        sync.WaitGroup
+		mu        sync.Mutex
+		lastErr   error
+		success   bool
+		playing   bool
+		statusErr error
 	)
-	for _, media := range mediaOrder {
-		media := media
-		wg.Add(1)
+	record := func(method string, callErr error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if callErr == nil {
+			success = true
+			c.log().Debug("小爱原生语音停止指令成功", "method", method)
+		} else {
+			if lastErr == nil {
+				lastErr = callErr
+			}
+			c.log().Debug("小爱原生语音停止指令失败", "method", method, "error", shortText(callErr.Error()))
+		}
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		statusCtx, cancel := context.WithTimeout(stopCtx, 1500*time.Millisecond)
+		defer cancel()
+		p, err := c.nativeVoicePlaying(statusCtx, device)
+		mu.Lock()
+		playing, statusErr = p, err
+		mu.Unlock()
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		record("mibrain/stop_tts", c.stopNativeTTS(stopCtx, device))
+	}()
+	if allowMedia {
+		mediaOrder := []string{"app_ios", "common"}
+		if _, ok := commonMediaControlModels[device.Hardware]; ok {
+			mediaOrder = []string{"common", "app_ios"}
+		}
+		for _, media := range mediaOrder {
+			media := media
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, callErr := c.ubusRequestQuiet(stopCtx, device.DeviceID, "player_play_operation", "mediaplayer", map[string]any{
+					"action": "stop",
+					"media":  media,
+				})
+				record("mediaplayer/"+media+"/stop", callErr)
+			}()
+		}
+		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			_, callErr := c.ubusRequestQuiet(stopCtx, device.DeviceID, "player_play_operation", "mediaplayer", map[string]any{
 				"action": "stop",
-				"media":  media,
 			})
-			mu.Lock()
-			defer mu.Unlock()
-			if callErr == nil {
-				success = true
-			} else if lastErr == nil {
-				lastErr = callErr
-			}
+			record("mediaplayer/stop", callErr)
+		}()
+		go func() {
+			defer wg.Done()
+			_, callErr := c.ubusRequestQuiet(stopCtx, device.DeviceID, "media_control", "mediaplayer", map[string]any{
+				"player": "mediaplayer",
+				"action": "stop",
+			})
+			record("mediaplayer/media_control/stop", callErr)
 		}()
 	}
 	wg.Wait()
-	if success {
+	if statusErr != nil {
+		c.log().Debug("读取小爱播放状态失败，仍已发送停止请求",
+			"hardware", device.Hardware, "error", shortText(statusErr.Error()))
+	}
+	if playing {
+		c.log().Info("检测到小爱原生语音播放", "hardware", device.Hardware, "allow_media", allowMedia, "stopped", success)
+	}
+	if playing && success {
 		return true, nil
 	}
-	select {
-	case err := <-ttsResult:
-		if err == nil {
-			return true, nil
-		}
-	default:
-	}
-	if lastErr != nil {
+	if !success && lastErr != nil {
 		return false, lastErr
 	}
-	return false, errors.New("停止小爱原生播放失败")
+	return false, nil
 }
 
 func (c *Client) nativeVoicePlaying(ctx context.Context, device model.Device) (bool, error) {
@@ -1583,30 +1616,39 @@ func (c *Client) nativeVoicePlaying(ctx context.Context, device model.Device) (b
 	if _, ok := commonMediaControlModels[device.Hardware]; ok {
 		mediaOrder = []string{"common", "app_ios"}
 	}
-	var (
-		lastErr     error
-		gotResponse bool
-	)
+	type statusResult struct {
+		playing bool
+		err     error
+	}
+	results := make(chan statusResult, len(mediaOrder))
 	for _, media := range mediaOrder {
-		reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		data, err := c.ubusRequest(reqCtx, device.DeviceID, "player_get_play_status", "mediaplayer", map[string]any{"media": media})
-		cancel()
-		if err != nil {
-			lastErr = err
-			continue
+		media := media
+		go func() {
+			reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+			defer cancel()
+			data, err := c.ubusRequest(reqCtx, device.DeviceID, "player_get_play_status", "mediaplayer", map[string]any{"media": media})
+			if err != nil {
+				results <- statusResult{err: err}
+				return
+			}
+			results <- statusResult{playing: playStatusPlaying(parsePlayStatusInfo(data))}
+		}()
+	}
+	var lastErr error
+	playing := false
+	for i := 0; i < len(mediaOrder); i++ {
+		result := <-results
+		if result.playing {
+			playing = true
 		}
-		gotResponse = true
-		if playStatusPlaying(parsePlayStatusInfo(data)) {
-			return true, nil
+		if result.err != nil {
+			lastErr = result.err
 		}
 	}
-	if gotResponse {
-		return false, nil
+	if playing {
+		return true, nil
 	}
-	if lastErr != nil {
-		return false, lastErr
-	}
-	return false, nil
+	return false, lastErr
 }
 
 func playStatusPlaying(info map[string]any) bool {
@@ -1704,6 +1746,12 @@ func (c *Client) TTS(ctx context.Context, did, text string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	if cmd, ok := ttsMiotCommands[strings.ToUpper(strings.TrimSpace(device.Hardware))]; ok {
+		if err := c.miotAction(ctx, device.DID, cmd[0], cmd[1], []any{text}); err != nil {
+			return fmt.Errorf("小爱音箱播报失败: %w", err)
+		}
+		return nil
+	}
 	_, err = c.ubusRequest(ctx, device.DeviceID, "text_to_speech", "mibrain", map[string]any{
 		"text": text,
 	})

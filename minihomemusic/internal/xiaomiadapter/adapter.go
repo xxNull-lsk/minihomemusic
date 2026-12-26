@@ -127,6 +127,15 @@ func (a *Adapter) TTS(ctx context.Context, did, text string) error {
 	return mapError(a.client.TTS(ctx, did, text))
 }
 
+func (a *Adapter) TTSInterruptsNativeReply(hardware string) bool {
+	return xiaomi.TTSInterruptsNativeReply(hardware)
+}
+
+func (a *Adapter) PauseNativeVoice(ctx context.Context, did string) (bool, error) {
+	supported, err := a.client.PauseNativeVoice(ctx, did)
+	return supported, mapError(err)
+}
+
 func (a *Adapter) StopNativeVoice(ctx context.Context, did string, allowMedia bool) (bool, error) {
 	stopped, err := a.client.StopNativeVoice(ctx, did, allowMedia)
 	return stopped, mapError(err)
