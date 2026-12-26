@@ -17,6 +17,7 @@ import (
 	"minihomemusic/internal/model"
 	"minihomemusic/internal/player"
 	"minihomemusic/internal/plugins"
+	"minihomemusic/internal/redact"
 	"minihomemusic/internal/voiceplugins"
 )
 
@@ -1294,6 +1295,14 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 			}
 		}
 	}
+	defer func(baseCtx context.Context) {
+		if err == nil || intent == "" || intent == "voice_plugin" || auditInfo.source != "speaker" {
+			return
+		}
+		feedbackCtx, feedbackCancel := context.WithTimeout(baseCtx, 15*time.Second)
+		defer feedbackCancel()
+		s.speakVoiceFeedback(feedbackCtx, device, redact.Text(err.Error()))
+	}(ctx)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	lib := s.getLibrary()
