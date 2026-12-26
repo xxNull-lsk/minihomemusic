@@ -941,14 +941,20 @@ func (s *Server) finishNativePause(ctx context.Context, pause *nativeReplyPause)
 		return
 	}
 	pause.finished = true
-	if pause.cancel != nil {
-		pause.cancel()
-	}
+	// Let an in-flight pause finish instead of aborting it: canceling the
+	// request can tear down the warm HTTP connection and leave a pending
+	// native reply un-paused while the final request reconnects.
 	close(pause.stop)
 	select {
 	case <-pause.done:
 	case <-ctx.Done():
+		if pause.cancel != nil {
+			pause.cancel()
+		}
 		return
+	}
+	if pause.cancel != nil {
+		pause.cancel()
 	}
 	finalCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -1455,7 +1461,7 @@ func sleepWithContext(ctx context.Context, delay time.Duration) bool {
 }
 
 func (s *Server) voiceLoop(ctx context.Context) {
-	s.logger.Info("语音口令轮询已启动", "interval", "500ms")
+	s.logger.Info("语音口令轮询已启动", "interval", "250ms")
 	lastTimes := make(map[string]int64)
 	var lastErrAt time.Time
 	var lastErrText string
@@ -1473,7 +1479,7 @@ func (s *Server) voiceLoop(ctx context.Context) {
 		}
 		device, ok := s.findVoiceDevice(cfg, "")
 		if !ok {
-			if !sleepWithContext(ctx, 3*time.Second) {
+			if !sleepWithContext(ctx, 500*time.Millisecond) {
 				return
 			}
 			continue
@@ -1481,7 +1487,14 @@ func (s *Server) voiceLoop(ctx context.Context) {
 		if _, seen := lastTimes[device.DID]; !seen {
 			lastTimes[device.DID] = time.Now().UnixMilli()
 			s.logger.Info("语音口令开始监听设备",
-				"did", device.DID, "name", device.Name, "hardware", device.Hardware, "interval", "500ms")
+				"did", device.DID, "name", device.Name, "hardware", device.Hardware, "interval", "250ms")
+			go func(dev model.Device) {
+				warmCtx, warmCancel := context.WithTimeout(ctx, 15*time.Second)
+				defer warmCancel()
+				if err := s.getDeviceService().WarmupTTS(warmCtx, dev.DID); err != nil {
+					s.logger.Debug("预热语音播报通道失败", "did", dev.DID, "error", err.Error())
+				}
+			}(device)
 		}
 
 		pollCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -1528,7 +1541,7 @@ func (s *Server) voiceLoop(ctx context.Context) {
 				s.logger.Info("语音指令执行完成", "query", query, "intent", intent, "result", result)
 			}
 		}
-		if !sleepWithContext(ctx, 500*time.Millisecond) {
+		if !sleepWithContext(ctx, 250*time.Millisecond) {
 			return
 		}
 	}

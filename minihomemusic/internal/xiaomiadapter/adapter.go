@@ -136,6 +136,10 @@ func (a *Adapter) PauseNativeVoice(ctx context.Context, did string) (bool, error
 	return supported, mapError(err)
 }
 
+func (a *Adapter) WarmupTTS(ctx context.Context, did string) error {
+	return mapError(a.client.WarmupTTS(ctx, did))
+}
+
 func (a *Adapter) StopNativeVoice(ctx context.Context, did string, allowMedia bool) (bool, error) {
 	stopped, err := a.client.StopNativeVoice(ctx, did, allowMedia)
 	return stopped, mapError(err)

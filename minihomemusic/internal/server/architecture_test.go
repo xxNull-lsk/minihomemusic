@@ -122,6 +122,10 @@ func (f *fakeDeviceService) PauseNativeVoice(_ context.Context, did string) (boo
 	return f.pauseNativeSupported, nil
 }
 
+func (f *fakeDeviceService) WarmupTTS(context.Context, string) error {
+	return nil
+}
+
 func (f *fakeDeviceService) StopNativeVoice(_ context.Context, did string, allowMedia bool) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

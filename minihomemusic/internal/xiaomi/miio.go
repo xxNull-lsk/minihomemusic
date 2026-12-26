@@ -60,6 +60,28 @@ func TTSInterruptsNativeReply(hardware string) bool {
 	return ok
 }
 
+// WarmupTTS opens the MIoT token/HTTP connection path used for play-text and
+// play-control pause so the first voice command is not slowed down by TLS and
+// login setup.
+func (c *Client) WarmupTTS(ctx context.Context, did string) error {
+	device, err := c.deviceByDID(ctx, did)
+	if err != nil {
+		return err
+	}
+	if _, ok := ttsMiotCommands[strings.ToUpper(strings.TrimSpace(device.Hardware))]; !ok {
+		return nil
+	}
+	warmCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	auth, err := c.ensureMiioAuth(warmCtx)
+	if err != nil {
+		return err
+	}
+	return c.miioRequest(warmCtx, auth, "/miotspec/prop/get", map[string]any{
+		"params": []map[string]any{{"did": device.DID, "siid": 2, "piid": 1}},
+	})
+}
+
 // PauseNativeVoice silently pauses the speaker's current native assistant
 // output via the MIoT play-control pause action when the hardware exposes it.
 func (c *Client) PauseNativeVoice(ctx context.Context, did string) (bool, error) {

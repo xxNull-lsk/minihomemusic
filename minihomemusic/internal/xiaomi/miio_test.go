@@ -249,3 +249,27 @@ func TestPauseNativeVoiceOH2UsesMiotPauseAction(t *testing.T) {
 		t.Fatalf("unsupported PauseNativeVoice = %v, %v", supported, err)
 	}
 }
+
+func TestWarmupTTSOH2UsesMiotPropertyRead(t *testing.T) {
+	tokenPath := t.TempDir() + "/.mi.token"
+	writeTokenFile(t, tokenPath, map[string]any{
+		"deviceId": "DEV123", "userId": "777", "passToken": "PT",
+		"micoapi":  []string{"sec", "svc"},
+		"xiaomiio": []string{testMiioSsecurity, "miio-svc"},
+	})
+	c := loadClientWithDevice(t, tokenPath, "OH2")
+	requests := 0
+	withTransport(c, func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.Path != "/app/miotspec/prop/get" {
+			return nil, fmt.Errorf("unexpected URL %s", r.URL.String())
+		}
+		return fakeHTTPResponse(r, http.StatusOK, `{"code":0,"result":[{"code":0,"value":21}]}`), nil
+	})
+	if err := c.WarmupTTS(context.Background(), "12345"); err != nil {
+		t.Fatalf("WarmupTTS: %v", err)
+	}
+	if requests != 1 {
+		t.Fatalf("requests = %d, want 1", requests)
+	}
+}

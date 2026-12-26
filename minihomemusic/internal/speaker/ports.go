@@ -70,6 +70,10 @@ type DeviceService interface {
 	// output when the device exposes a MIoT play-control pause action. It
 	// reports whether the device supports that action.
 	PauseNativeVoice(ctx context.Context, did string) (bool, error)
+	// WarmupTTS prepares the TTS/native-interrupt channel (tokens and network
+	// connections) so the first spoken command does not pay connection setup
+	// latency while a native reply is starting.
+	WarmupTTS(ctx context.Context, did string) error
 	// StopNativeVoice stops a native XiaoAi voice reply that is currently
 	// playing and reports whether one was found and stopped. When allowMedia
 	// is true, implementations may fall back to stopping mediaplayer playback
