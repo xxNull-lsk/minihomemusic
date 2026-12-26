@@ -49,6 +49,28 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
   const [qrWorking, setQrWorking] = useState(false)
   const [musicPath, setMusicPath] = useState(settings.music_path || './music')
   const [dirPickerOpen, setDirPickerOpen] = useState(false)
+  const [logBusy, setLogBusy] = useState(false)
+  const [logError, setLogError] = useState('')
+
+  const downloadDiagnosticLog = async () => {
+    if (logBusy) return
+    setLogBusy(true)
+    setLogError('')
+    try {
+      const link = await api.rawLogLink('download')
+      const anchor = document.createElement('a')
+      anchor.href = link.url
+      anchor.download = 'minihomemusic.log'
+      anchor.style.display = 'none'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } catch (err) {
+      setLogError(errorText(err, '生成诊断日志链接失败'))
+    } finally {
+      setLogBusy(false)
+    }
+  }
 
   const needsVerify = /验证|风控|验证码|扫码/.test(error)
   const resolvedMusicPath = musicPath.trim() || './music'
@@ -376,9 +398,15 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                   </div>
                 ) : null}
                 <div className="onboarding-error-tools">
-                  <a className="text-link inline-link" href="/api/logs?download=1">
-                    下载诊断日志
-                  </a>
+                  <button
+                    type="button"
+                    className="text-link inline-link"
+                    onClick={() => void downloadDiagnosticLog()}
+                    disabled={logBusy}
+                  >
+                    {logBusy ? '生成日志链接中…' : '下载诊断日志'}
+                  </button>
+                  {logError ? <span className="field-error">{logError}</span> : null}
                 </div>
               </div>
             ) : null}
@@ -425,9 +453,15 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
               <IconCheck size={14} />
               <span>
                 账号仅保存在本机 <code>{system.config_path}</code>，权限 600。
-                <a className="text-link inline-link foot-log-link" href="/api/logs?download=1">
-                  下载日志
-                </a>
+                <button
+                  type="button"
+                  className="text-link inline-link foot-log-link"
+                  onClick={() => void downloadDiagnosticLog()}
+                  disabled={logBusy}
+                >
+                  {logBusy ? '生成日志链接中…' : '下载日志'}
+                </button>
+                {logError ? <span className="field-error">{logError}</span> : null}
               </span>
             </div>
           </div>

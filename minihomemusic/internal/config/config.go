@@ -170,6 +170,12 @@ type Config struct {
 	AIRecommendCount    int                `json:"ai_recommend_count"`
 	AIRecommendThemes   []AIRecommendTheme `json:"ai_recommend_themes"`
 
+	// Audit log archiving. LogArchiveLastRun remembers the last manual or
+	// automatic archive time so the interval survives restarts.
+	LogArchiveEnabled      bool   `json:"log_archive_enabled"`
+	LogArchiveIntervalDays int    `json:"log_archive_interval_days"`
+	LogArchiveLastRun      string `json:"log_archive_last_run,omitempty"`
+
 	// Web access account. The password is stored as an encoded PBKDF2 hash
 	// and is never returned by the API.
 	WebUsername     string  `json:"web_username,omitempty"`
@@ -193,20 +199,22 @@ type Store struct {
 
 func Default() Config {
 	return Config{
-		Bind:              DefaultBind,
-		Port:              DefaultPort,
-		MusicPath:         "./music",
-		OnlineSource:      "netease",
-		PluginListURL:     DefaultPluginListURL,
-		UpgradeURL:        DefaultUpgradeURL,
-		VoiceEnabled:      true,
-		FadeEnabled:       true,
-		PlaylistStartMode: "random",
-		PlaylistPlayMode:  "shuffle",
-		AIRecommendTime:   "08:00",
-		AIRecommendCount:  8,
-		AIRecommendThemes: []AIRecommendTheme{defaultAIRecommendTheme()},
-		ExcludeDirs:       CSVList{"tmp", "cache", "@eaDir", ".git"},
+		Bind:                   DefaultBind,
+		Port:                   DefaultPort,
+		MusicPath:              "./music",
+		OnlineSource:           "netease",
+		PluginListURL:          DefaultPluginListURL,
+		UpgradeURL:             DefaultUpgradeURL,
+		VoiceEnabled:           true,
+		FadeEnabled:            true,
+		PlaylistStartMode:      "random",
+		PlaylistPlayMode:       "shuffle",
+		AIRecommendTime:        "08:00",
+		AIRecommendCount:       8,
+		AIRecommendThemes:      []AIRecommendTheme{defaultAIRecommendTheme()},
+		LogArchiveEnabled:      true,
+		LogArchiveIntervalDays: 7,
+		ExcludeDirs:            CSVList{"tmp", "cache", "@eaDir", ".git"},
 	}
 }
 
@@ -457,6 +465,17 @@ func normalise(cfg *Config) {
 		cfg.AIRecommendCount = 8
 	}
 	normaliseAIRecommendThemes(&cfg.AIRecommendThemes)
+	cfg.LogArchiveLastRun = strings.TrimSpace(cfg.LogArchiveLastRun)
+	if cfg.LogArchiveLastRun != "" {
+		if parsed, err := time.Parse(time.RFC3339, cfg.LogArchiveLastRun); err == nil {
+			cfg.LogArchiveLastRun = parsed.Format(time.RFC3339)
+		} else {
+			cfg.LogArchiveLastRun = ""
+		}
+	}
+	if cfg.LogArchiveIntervalDays <= 0 {
+		cfg.LogArchiveIntervalDays = 7
+	}
 	if len(cfg.ExcludeDirs) == 0 {
 		cfg.ExcludeDirs = Default().ExcludeDirs
 	}
@@ -656,6 +675,9 @@ func validate(cfg Config) error {
 	}
 	if cfg.UpgradeURL != "" && !strings.HasPrefix(cfg.UpgradeURL, "http://") && !strings.HasPrefix(cfg.UpgradeURL, "https://") {
 		return errors.New("升级服务器地址需以 http:// 或 https:// 开头")
+	}
+	if cfg.LogArchiveIntervalDays < 0 || cfg.LogArchiveIntervalDays > 365 {
+		return fmt.Errorf("日志归档周期需在 1-365 天之间，当前为 %d", cfg.LogArchiveIntervalDays)
 	}
 	anyThemeScheduled := false
 	for _, theme := range cfg.AIRecommendThemes {

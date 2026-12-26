@@ -1,5 +1,8 @@
 import type {
   AITestResponse,
+  AuditArchiveCreateResponse,
+  AuditArchiveListResponse,
+  AuditArchiveQueryResponse,
   AuditLogResponse,
   AuthSessionsResponse,
   AuthStatus,
@@ -19,6 +22,7 @@ import type {
   PluginsResponse,
   PluginStoreResponse,
   QRStartResponse,
+  RawLogLinkResponse,
   QRStatusResponse,
   SearchResponse,
   SettingsEnvelope,
@@ -140,14 +144,32 @@ export interface AuditLogQuery {
   offset?: number
 }
 
-function auditQueryString(params: AuditLogQuery): string {
-  const search = new URLSearchParams()
+export interface AuditArchiveQuery extends AuditLogQuery {
+  archive_id?: string
+}
+
+function appendAuditFilter(search: URLSearchParams, params: AuditLogQuery): void {
   if (params.type) search.set('type', params.type)
   if (params.status) search.set('status', params.status)
   if (params.from) search.set('from', params.from)
   if (params.to) search.set('to', params.to)
   const keyword = params.q?.trim()
   if (keyword) search.set('q', keyword)
+}
+
+function auditQueryString(params: AuditLogQuery): string {
+  const search = new URLSearchParams()
+  appendAuditFilter(search, params)
+  if (params.limit !== undefined) search.set('limit', String(params.limit))
+  if (params.offset !== undefined) search.set('offset', String(params.offset))
+  const query = search.toString()
+  return query ? `?${query}` : ''
+}
+
+function auditArchiveQueryString(params: AuditArchiveQuery): string {
+  const search = new URLSearchParams()
+  appendAuditFilter(search, params)
+  if (params.archive_id) search.set('archive_id', params.archive_id)
   if (params.limit !== undefined) search.set('limit', String(params.limit))
   if (params.offset !== undefined) search.set('offset', String(params.offset))
   const query = search.toString()
@@ -192,6 +214,19 @@ export const api = {
   settings: () => request<SettingsEnvelope>('/api/settings'),
   auditLogs: (params: AuditLogQuery = {}) =>
     request<AuditLogResponse>(`/api/logs/audit${auditQueryString(params)}`),
+  auditArchives: () => request<AuditArchiveListResponse>('/api/logs/archives'),
+  archiveAuditLogs: () =>
+    request<AuditArchiveCreateResponse>('/api/logs/archives', jsonBody({})),
+  auditArchiveLogs: (params: AuditArchiveQuery = {}) =>
+    request<AuditArchiveQueryResponse>(`/api/logs/archives/query${auditArchiveQueryString(params)}`),
+  auditArchiveDownloadUrl: (id: string, format: 'jsonl' | 'csv' | 'json' = 'jsonl') => {
+    const search = new URLSearchParams()
+    search.set('id', id)
+    search.set('format', format)
+    return `/api/logs/archives/download?${search.toString()}`
+  },
+  rawLogLink: (action: 'view' | 'download') =>
+    request<RawLogLinkResponse>('/api/logs/raw-link', jsonBody({ action })),
   auditExportUrl: (
     params: Omit<AuditLogQuery, 'limit' | 'offset'> = {},
     format: 'csv' | 'json' = 'csv',

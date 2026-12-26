@@ -24,27 +24,30 @@ import (
 )
 
 type settingsDTO struct {
-	Account           string                    `json:"account"`
-	PasswordSet       bool                      `json:"password_set"`
-	CookieSet         bool                      `json:"cookie_set"`
-	Hostname          string                    `json:"hostname"`
-	Port              int                       `json:"port"`
-	MusicPath         string                    `json:"music_path"`
-	DeviceDID         string                    `json:"device_did"`
-	Proxy             string                    `json:"proxy"`
-	ExcludeDirs       []string                  `json:"exclude_dirs"`
-	OnlineSource      string                    `json:"online_source"`
-	PluginListURL     string                    `json:"plugin_list_url"`
-	UpgradeURL        string                    `json:"upgrade_url"`
-	VoiceEnabled      bool                      `json:"voice_enabled"`
-	FadeEnabled       bool                      `json:"fade_enabled"`
-	PlaylistStartMode string                    `json:"playlist_start_mode"`
-	PlaylistPlayMode  string                    `json:"playlist_play_mode"`
-	AISelectEnabled   bool                      `json:"ai_select_enabled"`
-	AIAPIURL          string                    `json:"ai_api_url"`
-	AIAPIKeySet       bool                      `json:"ai_api_key_set"`
-	AIModel           string                    `json:"ai_model"`
-	AIRecommendThemes []config.AIRecommendTheme `json:"ai_recommend_themes"`
+	Account                string                    `json:"account"`
+	PasswordSet            bool                      `json:"password_set"`
+	CookieSet              bool                      `json:"cookie_set"`
+	Hostname               string                    `json:"hostname"`
+	Port                   int                       `json:"port"`
+	MusicPath              string                    `json:"music_path"`
+	DeviceDID              string                    `json:"device_did"`
+	Proxy                  string                    `json:"proxy"`
+	ExcludeDirs            []string                  `json:"exclude_dirs"`
+	OnlineSource           string                    `json:"online_source"`
+	PluginListURL          string                    `json:"plugin_list_url"`
+	UpgradeURL             string                    `json:"upgrade_url"`
+	VoiceEnabled           bool                      `json:"voice_enabled"`
+	FadeEnabled            bool                      `json:"fade_enabled"`
+	PlaylistStartMode      string                    `json:"playlist_start_mode"`
+	PlaylistPlayMode       string                    `json:"playlist_play_mode"`
+	AISelectEnabled        bool                      `json:"ai_select_enabled"`
+	AIAPIURL               string                    `json:"ai_api_url"`
+	AIAPIKeySet            bool                      `json:"ai_api_key_set"`
+	AIModel                string                    `json:"ai_model"`
+	AIRecommendThemes      []config.AIRecommendTheme `json:"ai_recommend_themes"`
+	LogArchiveEnabled      bool                      `json:"log_archive_enabled"`
+	LogArchiveIntervalDays int                       `json:"log_archive_interval_days"`
+	LogArchiveLastRun      string                    `json:"log_archive_last_run"`
 }
 
 type systemInfoDTO struct {
@@ -81,27 +84,30 @@ func settingsFromConfig(c config.Config) settingsDTO {
 		excludes = []string{}
 	}
 	return settingsDTO{
-		Account:           c.Account,
-		PasswordSet:       c.Password != "",
-		CookieSet:         c.Cookie != "",
-		Hostname:          c.Hostname,
-		Port:              c.Port,
-		MusicPath:         c.MusicPath,
-		DeviceDID:         c.DeviceDID,
-		Proxy:             c.Proxy,
-		ExcludeDirs:       excludes,
-		OnlineSource:      c.OnlineSource,
-		PluginListURL:     c.PluginListURL,
-		UpgradeURL:        c.UpgradeURL,
-		VoiceEnabled:      c.VoiceEnabled,
-		FadeEnabled:       c.FadeEnabled,
-		PlaylistStartMode: c.PlaylistStartMode,
-		PlaylistPlayMode:  c.PlaylistPlayMode,
-		AISelectEnabled:   c.AISelectEnabled,
-		AIAPIURL:          c.AIAPIURL,
-		AIAPIKeySet:       c.AIAPIKey != "",
-		AIModel:           c.AIModel,
-		AIRecommendThemes: append([]config.AIRecommendTheme(nil), c.AIRecommendThemes...),
+		Account:                c.Account,
+		PasswordSet:            c.Password != "",
+		CookieSet:              c.Cookie != "",
+		Hostname:               c.Hostname,
+		Port:                   c.Port,
+		MusicPath:              c.MusicPath,
+		DeviceDID:              c.DeviceDID,
+		Proxy:                  c.Proxy,
+		ExcludeDirs:            excludes,
+		OnlineSource:           c.OnlineSource,
+		PluginListURL:          c.PluginListURL,
+		UpgradeURL:             c.UpgradeURL,
+		VoiceEnabled:           c.VoiceEnabled,
+		FadeEnabled:            c.FadeEnabled,
+		PlaylistStartMode:      c.PlaylistStartMode,
+		PlaylistPlayMode:       c.PlaylistPlayMode,
+		AISelectEnabled:        c.AISelectEnabled,
+		AIAPIURL:               c.AIAPIURL,
+		AIAPIKeySet:            c.AIAPIKey != "",
+		AIModel:                c.AIModel,
+		AIRecommendThemes:      append([]config.AIRecommendTheme(nil), c.AIRecommendThemes...),
+		LogArchiveEnabled:      c.LogArchiveEnabled,
+		LogArchiveIntervalDays: c.LogArchiveIntervalDays,
+		LogArchiveLastRun:      c.LogArchiveLastRun,
 	}
 }
 
@@ -251,6 +257,14 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
+	action := "view"
+	if strings.TrimSpace(r.URL.Query().Get("download")) != "" {
+		action = "download"
+	}
+	if status, message := s.validateRawLogLink(r, action); status != 0 {
+		writeError(w, status, message)
+		return
+	}
 	s.mu.RLock()
 	source := s.logSource
 	s.mu.RUnlock()
@@ -261,7 +275,8 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if r.URL.Query().Get("download") != "" {
+	w.Header().Set("Cache-Control", "no-store")
+	if action == "download" {
 		w.Header().Set("Content-Disposition", `attachment; filename="minihomemusic.log"`)
 	}
 	w.WriteHeader(http.StatusOK)
@@ -278,26 +293,28 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 	var patch struct {
-		Account           *string                    `json:"account"`
-		Password          *string                    `json:"password"`
-		Cookie            *string                    `json:"cookie"`
-		Hostname          *string                    `json:"hostname"`
-		MusicPath         *string                    `json:"music_path"`
-		DeviceDID         *string                    `json:"device_did"`
-		Proxy             *string                    `json:"proxy"`
-		ExcludeDirs       *[]string                  `json:"exclude_dirs"`
-		PluginListURL     *string                    `json:"plugin_list_url"`
-		UpgradeURL        *string                    `json:"upgrade_url"`
-		MigrateMusicFiles *bool                      `json:"migrate_music_files"`
-		VoiceEnabled      *bool                      `json:"voice_enabled"`
-		FadeEnabled       *bool                      `json:"fade_enabled"`
-		PlaylistStartMode *string                    `json:"playlist_start_mode"`
-		PlaylistPlayMode  *string                    `json:"playlist_play_mode"`
-		AISelectEnabled   *bool                      `json:"ai_select_enabled"`
-		AIAPIURL          *string                    `json:"ai_api_url"`
-		AIAPIKey          *string                    `json:"ai_api_key"`
-		AIModel           *string                    `json:"ai_model"`
-		AIRecommendThemes *[]config.AIRecommendTheme `json:"ai_recommend_themes"`
+		Account                *string                    `json:"account"`
+		Password               *string                    `json:"password"`
+		Cookie                 *string                    `json:"cookie"`
+		Hostname               *string                    `json:"hostname"`
+		MusicPath              *string                    `json:"music_path"`
+		DeviceDID              *string                    `json:"device_did"`
+		Proxy                  *string                    `json:"proxy"`
+		ExcludeDirs            *[]string                  `json:"exclude_dirs"`
+		PluginListURL          *string                    `json:"plugin_list_url"`
+		UpgradeURL             *string                    `json:"upgrade_url"`
+		MigrateMusicFiles      *bool                      `json:"migrate_music_files"`
+		VoiceEnabled           *bool                      `json:"voice_enabled"`
+		FadeEnabled            *bool                      `json:"fade_enabled"`
+		PlaylistStartMode      *string                    `json:"playlist_start_mode"`
+		PlaylistPlayMode       *string                    `json:"playlist_play_mode"`
+		AISelectEnabled        *bool                      `json:"ai_select_enabled"`
+		AIAPIURL               *string                    `json:"ai_api_url"`
+		AIAPIKey               *string                    `json:"ai_api_key"`
+		AIModel                *string                    `json:"ai_model"`
+		AIRecommendThemes      *[]config.AIRecommendTheme `json:"ai_recommend_themes"`
+		LogArchiveEnabled      *bool                      `json:"log_archive_enabled"`
+		LogArchiveIntervalDays *int                       `json:"log_archive_interval_days"`
 	}
 	if err := decodeJSON(r, &patch); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
@@ -409,6 +426,19 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.AIModel != nil {
 			c.AIModel = strings.TrimSpace(*patch.AIModel)
+		}
+		if patch.LogArchiveEnabled != nil {
+			if !c.LogArchiveEnabled && *patch.LogArchiveEnabled {
+				c.LogArchiveLastRun = time.Now().Format(time.RFC3339)
+			}
+			c.LogArchiveEnabled = *patch.LogArchiveEnabled
+		}
+		if patch.LogArchiveIntervalDays != nil {
+			value := *patch.LogArchiveIntervalDays
+			if value < 1 || value > 365 {
+				return errors.New("日志归档周期需在 1-365 天之间")
+			}
+			c.LogArchiveIntervalDays = value
 		}
 		if patch.AIRecommendThemes != nil {
 			existing := make(map[string]config.AIRecommendTheme, len(c.AIRecommendThemes))

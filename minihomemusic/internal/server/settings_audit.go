@@ -81,6 +81,10 @@ func (s *Server) auditSettingsChanges(r *http.Request, before, after config.Conf
 		recordSensitive("AI API Key", before.AIAPIKey != "", after.AIAPIKey != "")
 	}
 	recordIfChanged("AI 模型", before.AIModel, after.AIModel, nil)
+	recordBool("启用系统日志定时归档", before.LogArchiveEnabled, after.LogArchiveEnabled)
+	if before.LogArchiveIntervalDays != after.LogArchiveIntervalDays {
+		record("日志归档周期（天）", fmt.Sprintf("%d", before.LogArchiveIntervalDays), fmt.Sprintf("%d", after.LogArchiveIntervalDays))
+	}
 	if !reflect.DeepEqual(before.AIRecommendThemes, after.AIRecommendThemes) {
 		oldNames := make([]string, 0, len(before.AIRecommendThemes))
 		oldIDs := make(map[string]config.AIRecommendTheme, len(before.AIRecommendThemes))

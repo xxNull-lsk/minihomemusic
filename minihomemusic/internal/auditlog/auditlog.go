@@ -287,34 +287,13 @@ func (s *Store) Export(filter Filter) []Entry {
 func (s *Store) match(filter Filter) []Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	typ := strings.ToLower(strings.TrimSpace(filter.Type))
-	if typ == "all" {
-		typ = ""
-	}
-	status := strings.ToLower(strings.TrimSpace(filter.Status))
-	if status == "all" {
-		status = ""
-	}
-	keyword := strings.ToLower(strings.TrimSpace(filter.Keyword))
+	matcher := normalizeFilter(filter)
 	out := make([]Entry, 0, len(s.entries))
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		entry := s.entries[i]
-		if typ != "" && entry.Type != typ {
-			continue
+		if matcher.match(entry) {
+			out = append(out, entry)
 		}
-		if status != "" && entry.Status != status {
-			continue
-		}
-		if !filter.From.IsZero() && entry.Time.Before(filter.From) {
-			continue
-		}
-		if !filter.To.IsZero() && !entry.Time.Before(filter.To) {
-			continue
-		}
-		if keyword != "" && !entryMatchesKeyword(entry, keyword) {
-			continue
-		}
-		out = append(out, entry)
 	}
 	return out
 }

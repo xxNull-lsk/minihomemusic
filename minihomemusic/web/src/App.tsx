@@ -1195,7 +1195,11 @@ function App() {
             />
           </section>
           <section hidden={view !== 'logs'}>
-            <LogsView />
+            <LogsView
+              settings={settings}
+              onSettingsSaved={handleSettingsSaved}
+              onToast={showToast}
+            />
           </section>
           <section hidden={view !== 'settings'}>
             <SettingsView

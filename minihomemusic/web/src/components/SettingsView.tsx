@@ -2018,6 +2018,34 @@ export function SettingsView({
     }
   }
 
+  const openDiagnosticLog = async (action: 'view' | 'download') => {
+    let popup: Window | null = null
+    if (action === 'view') popup = window.open('', '_blank')
+    try {
+      const link = await api.rawLogLink(action)
+      if (action === 'view') {
+        if (popup) {
+          popup.opener = null
+          popup.location.href = link.url
+        } else {
+          window.location.href = link.url
+        }
+      } else {
+        const anchor = document.createElement('a')
+        anchor.href = link.url
+        anchor.download = 'minihomemusic.log'
+        anchor.style.display = 'none'
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+      }
+      onToast('info', `诊断日志链接已生成，${Math.round(link.ttl_seconds / 60)} 分钟内有效`)
+    } catch (err) {
+      popup?.close()
+      onToast('error', err instanceof Error ? err.message : '生成诊断日志链接失败')
+    }
+  }
+
   const handleTTS = async () => {
     const did = form.deviceDid || devices.selected_did || devices.devices[0]?.did || ''
     if (!did) {
@@ -4067,13 +4095,23 @@ export function SettingsView({
           ) : null}
         </div>
         <div className="about-actions">
-          <a className="btn btn-outline" href="/api/logs?download=1">
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => void openDiagnosticLog('download')}
+          >
             下载诊断日志
-          </a>
-          <a className="btn btn-ghost" href="/api/logs" target="_blank" rel="noreferrer">
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void openDiagnosticLog('view')}
+          >
             查看最近日志
-          </a>
-          <span className="about-actions-note">日志已脱敏，不包含密码、Cookie 或 token。</span>
+          </button>
+          <span className="about-actions-note">
+            日志已脱敏，不包含密码、Cookie 或 token；链接自点击起 15 分钟内有效。
+          </span>
         </div>
       </section>
         </div>

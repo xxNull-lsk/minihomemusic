@@ -59,11 +59,13 @@ type Server struct {
 	devices speaker.DeviceService
 	speaker speaker.SpeakerController
 
-	player       *player.Player
-	plugins      *plugins.Manager
-	voicePlugins *voiceplugins.Manager
-	updateMgr    *updater.Manager
-	audit        *auditlog.Store
+	player        *player.Player
+	plugins       *plugins.Manager
+	voicePlugins  *voiceplugins.Manager
+	updateMgr     *updater.Manager
+	audit         *auditlog.Store
+	auditArchives *auditlog.ArchiveManager
+	logArchiveMu  sync.Mutex
 
 	playbackAuditMu        sync.Mutex
 	lastPlaybackToken      int64
@@ -152,27 +154,29 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		logger.Warn("初始化系统日志存储失败，改用内存模式", "err", err)
 		auditStore, _ = auditlog.NewStore("", 5000)
 	}
+	auditArchives := auditlog.NewArchiveManager(filepath.Join(cfg.Dir(), "logs", "archives"))
 	streamSecret, err := newStreamSecret()
 	if err != nil {
 		return nil, err
 	}
 
 	s := &Server{
-		cfg:          cfg,
-		version:      version,
-		logger:       logger,
-		started:      time.Now(),
-		broker:       broker,
-		lib:          lib,
-		online:       onlineSvc,
-		devices:      deviceAdapter,
-		speaker:      deviceAdapter,
-		player:       p,
-		plugins:      pluginMgr,
-		voicePlugins: voicePluginMgr,
-		updateMgr:    updateMgr,
-		audit:        auditStore,
-		staticFS:     web.DistFS(),
+		cfg:           cfg,
+		version:       version,
+		logger:        logger,
+		started:       time.Now(),
+		broker:        broker,
+		lib:           lib,
+		online:        onlineSvc,
+		devices:       deviceAdapter,
+		speaker:       deviceAdapter,
+		player:        p,
+		plugins:       pluginMgr,
+		voicePlugins:  voicePluginMgr,
+		updateMgr:     updateMgr,
+		audit:         auditStore,
+		auditArchives: auditArchives,
+		staticFS:      web.DistFS(),
 
 		sessions:     auth.NewManager(),
 		loginLimiter: auth.NewLimiter(),
@@ -271,6 +275,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 	s.startScan(s.getLibrary(), "startup")
 	go s.voiceLoop(ctx)
 	go s.aiRecommendLoop(ctx)
+	go s.logArchiveLoop(ctx)
 	c := s.cfg.Get()
 	tokenExists := false
 	if _, err := os.Stat(filepath.Join(s.cfg.Dir(), ".mi.token")); err == nil {
@@ -408,8 +413,13 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/system/update/apply", s.handleUpdateApply)
 	mux.HandleFunc("GET /api/system/update/status", s.handleUpdateStatus)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
+	mux.HandleFunc("POST /api/logs/raw-link", s.handleRawLogLink)
 	mux.HandleFunc("GET /api/logs/audit", s.handleAuditLogs)
 	mux.HandleFunc("GET /api/logs/audit/export", s.handleAuditLogsExport)
+	mux.HandleFunc("GET /api/logs/archives", s.handleAuditArchivesList)
+	mux.HandleFunc("POST /api/logs/archives", s.handleAuditArchiveCreate)
+	mux.HandleFunc("GET /api/logs/archives/query", s.handleAuditArchiveQuery)
+	mux.HandleFunc("GET /api/logs/archives/download", s.handleAuditArchiveDownload)
 
 	// Settings
 	mux.HandleFunc("GET /api/settings", s.handleSettingsGet)

@@ -170,6 +170,9 @@ export interface Settings {
   ai_model: string
   ai_recommend_themes: AIRecommendTheme[]
   upgrade_url: string
+  log_archive_enabled: boolean
+  log_archive_interval_days: number
+  log_archive_last_run?: string
 }
 
 export interface ChangelogResponse {
@@ -443,6 +446,8 @@ export interface SettingsPatch {
   ai_model?: string
   ai_recommend_themes?: AIRecommendTheme[]
   upgrade_url?: string
+  log_archive_enabled?: boolean
+  log_archive_interval_days?: number
 }
 
 export type View = 'library' | 'search' | 'queue' | 'help' | 'logs' | 'settings'
@@ -467,6 +472,45 @@ export interface AuditLogResponse {
   total: number
   limit: number
   offset: number
+}
+
+export interface AuditArchiveInfo {
+  id: string
+  file_name?: string
+  created_at: string
+  entry_count: number
+  first_entry_at?: string
+  last_entry_at?: string
+  size_bytes: number
+  trigger?: string
+}
+
+export interface AuditArchiveListResponse {
+  archives: AuditArchiveInfo[]
+}
+
+export interface AuditArchivedLogEntry extends AuditLogEntry {
+  archive_id: string
+}
+
+export interface AuditArchiveQueryResponse {
+  entries: AuditArchivedLogEntry[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface AuditArchiveCreateResponse {
+  ok: boolean
+  archived: number
+  archive: AuditArchiveInfo
+}
+
+export interface RawLogLinkResponse {
+  action: string
+  url: string
+  expires_at: string
+  ttl_seconds: number
 }
 
 export interface ToastMessage {
