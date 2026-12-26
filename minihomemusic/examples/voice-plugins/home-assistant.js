@@ -108,6 +108,11 @@ const GLOBAL_ROOM_WORDS = {
   "屋里": true
 };
 
+// 智能灯设备常常同时暴露很多设置项 / 模式开关（如“凌动开关”“助眠模式”
+// “设置默认灯光”），批量控制“所有的灯”时不应把这些配置实体当成真实灯具；
+// 普通名称带“灯”的 switch（如“餐厅灯开关”）仍然按灯处理。
+const AUXILIARY_LIGHT_LABEL = /(?:设置|配置|参数|模式|延时|延迟|定时|默认|凌动|唤醒|助眠|记忆|校准|重置|复位|情景|场景|指示|夜灯开关|联动)/;
+
 const STATE_LABELS = {
   on: "开启",
   off: "关闭",
@@ -298,8 +303,45 @@ function ensureConfigured(ctx) {
   return { base: base, token: token };
 }
 
+function logHAComm(ctx, message) {
+  if (!ctx || typeof ctx.log !== "function") {
+    return;
+  }
+  let text = "HA通信：" + message;
+  if (text.length > 1900) {
+    text = text.slice(0, 1900) + "...(截断)";
+  }
+  ctx.log(text);
+}
+
+function formatHAPayload(payload) {
+  if (payload === undefined || payload === null) {
+    return "";
+  }
+  let text;
+  try {
+    text = JSON.stringify(payload);
+  } catch (_) {
+    text = String(payload);
+  }
+  if (text.length > 400) {
+    text = text.slice(0, 400) + "...(截断)";
+  }
+  return text;
+}
+
+function formatHAResponseBody(body) {
+  const raw = String(body === undefined || body === null ? "" : body);
+  let text = raw.replace(/\s+/g, " ").trim();
+  if (text.length > 600) {
+    text = text.slice(0, 600) + "...(截断，总长度" + raw.length + ")";
+  }
+  return text;
+}
+
 function haRequest(ctx, method, path, payload) {
   const cfg = ensureConfigured(ctx);
+  const timeoutMS = DEFAULTS.http_timeout_ms || 10000;
   const opts = {
     url: cfg.base + path,
     method: method,
@@ -307,32 +349,56 @@ function haRequest(ctx, method, path, payload) {
       "Authorization": "Bearer " + cfg.token,
       "Accept": "application/json"
     },
-    timeout_ms: DEFAULTS.http_timeout_ms || 10000
+    timeout_ms: timeoutMS
   };
   if (payload !== undefined && payload !== null) {
     opts.json = payload;
   }
+  const payloadText = formatHAPayload(payload);
+  // 不记录 baseUrl 与令牌：日志统一脱敏会隐藏配置值，这里只记录请求方法和路径。
+  const requestDesc =
+    method + " " + path +
+    (payloadText ? " 请求=" + payloadText : "") +
+    " 超时=" + timeoutMS + "ms";
+  const startedAt = Date.now();
   let res;
   try {
     res = ctx.http.request(opts);
   } catch (err) {
     const message = err && err.message ? err.message : String(err);
+    logHAComm(ctx, "失败 " + requestDesc + " 耗时=" + (Date.now() - startedAt) + "ms 错误=" + message);
     throw new Error("无法连接 Home Assistant：" + message);
   }
+  const elapsed = Date.now() - startedAt;
+  const bodyText = formatHAResponseBody(res.body);
+  let detail =
+    (res.ok ? "成功 " : "失败 ") + requestDesc +
+    " HTTP=" + res.status +
+    " 耗时=" + elapsed + "ms" +
+    " 响应长度=" + String(res.body === undefined || res.body === null ? 0 : String(res.body).length);
+  const isNormalStatesResponse =
+    res.ok && method === "GET" && path === "/api/states" &&
+    /^\s*\[/.test(String(res.body === undefined || res.body === null ? "" : res.body));
+  if (!isNormalStatesResponse) {
+    if (bodyText) {
+      detail += " 响应=" + bodyText;
+    }
+  }
+  logHAComm(ctx, detail);
   if (res.status === 401 || res.status === 403) {
     throw new Error("Home Assistant 认证失败，请检查长期访问令牌");
   }
   if (!res.ok) {
-    let detail = "";
+    let detailText = "";
     try {
       const data = JSON.parse(res.body);
       if (data && (data.message || data.error)) {
-        detail = String(data.message || data.error);
+        detailText = String(data.message || data.error);
       }
     } catch (_) {
       // 忽略非 JSON 错误响应体
     }
-    throw new Error("Home Assistant 请求失败（HTTP " + res.status + "）" + (detail ? "：" + detail : ""));
+    throw new Error("Home Assistant 请求失败（HTTP " + res.status + "）" + (detailText ? "：" + detailText : ""));
   }
   return res;
 }
@@ -381,6 +447,7 @@ function fetchStates(ctx, force) {
     });
   }
   stateCache = { at: now, base: cfg.base, states: states };
+  logHAComm(ctx, "解析 /api/states 成功，实体数=" + states.length);
   return states;
 }
 
@@ -714,7 +781,7 @@ function parseAggregateIntent(rawName) {
   };
 }
 
-function entityResolutionLabels(entity, aliasMap) {
+function candidateLabels(entity, aliasMap) {
   const labels = [entity.name];
   const dot = entity.entity_id.indexOf(".");
   if (dot >= 0) {
@@ -725,6 +792,15 @@ function entityResolutionLabels(entity, aliasMap) {
     labels.push(aliases[i]);
   }
   return labels;
+}
+
+function isAuxiliaryLightLabel(labels) {
+  for (let i = 0; i < labels.length; i++) {
+    if (AUXILIARY_LIGHT_LABEL.test(String(labels[i] || ""))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function entityMatchesAggregateDomain(entity, intent, labels) {
@@ -745,11 +821,18 @@ function entityMatchesAggregateDomain(entity, intent, labels) {
       lightLike = true;
     }
     if (entity.domain === domain) {
+      // 批量控制灯光时排除配置/模式类附属实体。
+      if (domain === "light" && isAuxiliaryLightLabel(labels)) {
+        return false;
+      }
       return true;
     }
   }
-  // 很多灯通过智能开关接入 Home Assistant（entity_id 是 switch.*），按名称识别为灯。
+  // 名称或别名带“灯”的 switch 也按灯处理（排除设置/模式类的配置开关）。
   if (lightLike && entity.domain === "switch") {
+    if (isAuxiliaryLightLabel(labels)) {
+      return false;
+    }
     for (let i = 0; i < labels.length; i++) {
       if (/灯|lamp|light|照明/i.test(String(labels[i] || ""))) {
         return true;
@@ -763,7 +846,7 @@ function resolveAggregateEntities(states, intent, aliasMap) {
   const matched = [];
   for (let i = 0; i < states.length; i++) {
     const entity = states[i];
-    const labels = entityResolutionLabels(entity, aliasMap);
+    const labels = candidateLabels(entity, aliasMap);
     if (!entityMatchesAggregateDomain(entity, intent, labels)) {
       continue;
     }
@@ -806,7 +889,7 @@ function resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap) {
     if (seen[member.entity_id]) {
       continue;
     }
-    const labels = entityResolutionLabels(member, aliasMap);
+    const labels = candidateLabels(member, aliasMap);
     if (entityMatchesAggregateDomain(member, intent, labels)) {
       seen[member.entity_id] = true;
       matched.push(member);
@@ -937,16 +1020,62 @@ function resolveEntities(ctx, rawName, includeAllDomains) {
   return [matches[0].entity];
 }
 
-function ensureAvailable(entities) {
-  for (let i = 0; i < entities.length; i++) {
-    const entity = entities[i];
-    if (entity.state === "unavailable") {
-      throw new Error(
-        "设备“" + entity.name + "”（" + entity.entity_id + "）在 Home Assistant 中当前不可用（unavailable），" +
-        "请检查设备电源、米家 / Home Assistant 集成连接后重试"
-      );
+function entityStateText(entity) {
+  return String(entity && entity.state !== undefined && entity.state !== null ? entity.state : "")
+    .trim()
+    .toLowerCase();
+}
+
+function isUnusableEntityState(state) {
+  return state === "" || state === "unavailable" || state === "unknown" || state === "none";
+}
+
+function errorText(err) {
+  if (err && err.message) {
+    return String(err.message);
+  }
+  return String(err);
+}
+
+function entityLogLabel(entity) {
+  return entity.name + "（" + entity.entity_id + "）";
+}
+
+function logControlDevice(ctx, action, entity, ok, detail) {
+  if (!ctx || typeof ctx.log !== "function") {
+    return;
+  }
+  const label = entityLogLabel(entity);
+  if (ok) {
+    ctx.log("控制成功：" + action + " " + label + (detail ? "（" + detail + "）" : ""));
+  } else {
+    ctx.log("控制失败：" + action + " " + label + (detail ? "：" + detail : ""));
+  }
+}
+
+function logControlSummary(ctx, action, successes, failures) {
+  if (!ctx || typeof ctx.log !== "function") {
+    return;
+  }
+  ctx.log("控制汇总：" + action + "，成功 " + successes + " 个，失败 " + failures + " 个");
+}
+
+function formatControlResult(successParts, failures, failureAction) {
+  const parts = [];
+  for (let i = 0; i < successParts.length; i++) {
+    if (successParts[i]) {
+      parts.push(successParts[i]);
     }
   }
+  if (failures > 0) {
+    parts.push("存在" + failures + "个设备没有" + failureAction);
+  }
+  return parts.join("，");
+}
+
+function unusableStateReason(entity) {
+  const state = entityStateText(entity);
+  return "当前状态不可用（" + (state || "unavailable") + "）";
 }
 
 function callService(ctx, domain, service, data) {
@@ -981,44 +1110,44 @@ function serviceForToggle(entity, on) {
   return on ? "turn_on" : "turn_off";
 }
 
+function toggleSuccessMessage(entity, on) {
+  let verb = on ? "已打开" : "已关闭";
+  if (entity.domain === "lock") {
+    verb = on ? "已开锁" : "已上锁";
+  } else if (entity.domain === "button") {
+    verb = "已按下";
+  } else if (entity.domain === "scene") {
+    verb = "已执行";
+  }
+  return verb + entity.name;
+}
+
 function toggleEntities(ctx, entities, on) {
-  ensureAvailable(entities);
-  const groups = {};
-  const order = [];
+  const action = on ? "开启" : "关闭";
+  const successParts = [];
+  let failures = 0;
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
-    const service = serviceForToggle(entity, on);
+    if (isUnusableEntityState(entityStateText(entity))) {
+      logControlDevice(ctx, action, entity, false, unusableStateReason(entity));
+      failures++;
+      continue;
+    }
     const callDomain = entity.domain === "group" ? "homeassistant" : entity.domain;
-    const key = callDomain + "/" + service;
-    if (!groups[key]) {
-      groups[key] = { domain: callDomain, service: service, ids: [], names: [] };
-      order.push(key);
+    let service = "";
+    try {
+      service = serviceForToggle(entity, on);
+      callService(ctx, callDomain, service, { entity_id: entity.entity_id });
+    } catch (err) {
+      logControlDevice(ctx, action, entity, false, errorText(err));
+      failures++;
+      continue;
     }
-    groups[key].ids.push(entity.entity_id);
-    groups[key].names.push(entity.name);
+    logControlDevice(ctx, action, entity, true, "服务 " + callDomain + "." + service);
+    successParts.push(toggleSuccessMessage(entity, on));
   }
-
-  for (let i = 0; i < order.length; i++) {
-    const group = groups[order[i]];
-    callService(ctx, group.domain, group.service, {
-      entity_id: group.ids.length === 1 ? group.ids[0] : group.ids
-    });
-  }
-
-  const parts = [];
-  for (let i = 0; i < entities.length; i++) {
-    const entity = entities[i];
-    let verb = on ? "已打开" : "已关闭";
-    if (entity.domain === "lock") {
-      verb = on ? "已开锁" : "已上锁";
-    } else if (entity.domain === "button") {
-      verb = "已按下";
-    } else if (entity.domain === "scene") {
-      verb = "已执行";
-    }
-    parts.push(verb + entity.name);
-  }
-  return parts.join("，");
+  logControlSummary(ctx, action, successParts.length, failures);
+  return formatControlResult(successParts, failures, action);
 }
 
 function setBrightness(ctx, rawName, rawValue) {
@@ -1031,27 +1160,45 @@ function setBrightness(ctx, rawName, rawValue) {
     throw new Error("亮度百分比应在 0 到 100 之间");
   }
   const entities = resolveEntities(ctx, rawName, false);
-  ensureAvailable(entities);
-  for (let i = 0; i < entities.length; i++) {
-    if (entities[i].domain !== "light") {
-      throw new Error("“" + entities[i].name + "”不是灯光设备，不能调节亮度");
-    }
-  }
-  const messages = [];
+  const action = percent === 0 ? "关闭" : "调节亮度至" + percent + "%";
+  const successParts = [];
+  let failures = 0;
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
+    if (isUnusableEntityState(entityStateText(entity))) {
+      logControlDevice(ctx, action, entity, false, unusableStateReason(entity));
+      failures++;
+      continue;
+    }
+    if (entity.domain !== "light") {
+      logControlDevice(ctx, action, entity, false, "不是灯光设备，不能调节亮度");
+      failures++;
+      continue;
+    }
+    try {
+      if (percent === 0) {
+        callService(ctx, "light", "turn_off", { entity_id: entity.entity_id });
+      } else {
+        callService(ctx, "light", "turn_on", {
+          entity_id: entity.entity_id,
+          brightness_pct: percent
+        });
+      }
+    } catch (err) {
+      logControlDevice(ctx, action, entity, false, errorText(err));
+      failures++;
+      continue;
+    }
     if (percent === 0) {
-      callService(ctx, "light", "turn_off", { entity_id: entity.entity_id });
-      messages.push("已关闭" + entity.name);
+      logControlDevice(ctx, action, entity, true, "服务 light.turn_off");
+      successParts.push("已关闭" + entity.name);
     } else {
-      callService(ctx, "light", "turn_on", {
-        entity_id: entity.entity_id,
-        brightness_pct: percent
-      });
-      messages.push("已将" + entity.name + "亮度调至" + percent + "%");
+      logControlDevice(ctx, action, entity, true, "服务 light.turn_on");
+      successParts.push("已将" + entity.name + "亮度调至" + percent + "%");
     }
   }
-  return messages.join("，");
+  logControlSummary(ctx, action, successParts.length, failures);
+  return formatControlResult(successParts, failures, percent === 0 ? "关闭" : "调节成功");
 }
 
 function setTemperature(ctx, rawName, rawValue) {
@@ -1060,23 +1207,36 @@ function setTemperature(ctx, rawName, rawValue) {
     throw new Error("温度数值无效：" + rawValue);
   }
   const entities = resolveEntities(ctx, rawName, false);
-  ensureAvailable(entities);
+  const action = "设置温度至" + value + "度";
+  const successParts = [];
+  let failures = 0;
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
-    if (entity.domain !== "climate" && entity.domain !== "water_heater") {
-      throw new Error("“" + entity.name + "”不是空调或温控设备，不能设置温度");
+    if (isUnusableEntityState(entityStateText(entity))) {
+      logControlDevice(ctx, action, entity, false, unusableStateReason(entity));
+      failures++;
+      continue;
     }
+    if (entity.domain !== "climate" && entity.domain !== "water_heater") {
+      logControlDevice(ctx, action, entity, false, "不是空调或温控设备，不能设置温度");
+      failures++;
+      continue;
+    }
+    try {
+      callService(ctx, entity.domain, "set_temperature", {
+        entity_id: entity.entity_id,
+        temperature: value
+      });
+    } catch (err) {
+      logControlDevice(ctx, action, entity, false, errorText(err));
+      failures++;
+      continue;
+    }
+    logControlDevice(ctx, action, entity, true, "服务 " + entity.domain + ".set_temperature");
+    successParts.push("已将" + entity.name + "温度调至" + value + "度");
   }
-  const messages = [];
-  for (let i = 0; i < entities.length; i++) {
-    const entity = entities[i];
-    callService(ctx, entity.domain, "set_temperature", {
-      entity_id: entity.entity_id,
-      temperature: value
-    });
-    messages.push("已将" + entity.name + "温度调至" + value + "度");
-  }
-  return messages.join("，");
+  logControlSummary(ctx, action, successParts.length, failures);
+  return formatControlResult(successParts, failures, "调节成功");
 }
 
 function describeState(entity) {
@@ -1322,7 +1482,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "Home Assistant 语音控制",
-  version: "1.1.0",
+  version: "1.1.5",
   author: "MiniHomeMusic",
   description: "让小爱音箱听懂你的话，用来打开、关闭、查询和调节 Home Assistant 里的灯光、空调、插座、窗帘等智能家居设备，支持设备组和按房间批量控制",
   help: {
@@ -1362,9 +1522,9 @@ module.exports = {
           "语音没反应或提示找不到设备：先在“设备列表”点击“刷新设备列表”，再确认插件已启用、设备别名或设备组填写正确。",
           "提示认证失败：长期访问令牌可能已失效，请在 Home Assistant 重新创建一个令牌并保存插件配置。",
           "Home Assistant 里新增、改名或删除了设备：对小爱音箱说“刷新智能家居设备”，或在“设备列表”点击“刷新设备列表”。",
-          "按房间批量控制没找到设备：确认设备名称或别名里包含房间名（例如“餐厅灯”“餐厅吊灯”），或把设备加入设备组后用组名控制。",
-          "无法连接 Home Assistant：确认当前的电脑或服务器能打开填写的地址和端口，地址需要以 http:// 或 https:// 开头。",
-          "提示设备当前不可用（unavailable）：设备在 Home Assistant 中已离线，Home Assistant 收到指令也不会执行操作或写日志；请检查设备电源、米家 / Home Assistant 集成连接后重试。"
+          "按房间批量控制没找到设备：确认设备名称或别名里包含房间名（例如“餐厅灯”“餐厅吊灯”），或把设备加入设备组后用组名控制；批量控制“灯”时会操作 light 实体以及名称 / 别名带“灯”的 switch 实体，并排除设置 / 模式类配置开关。",
+          "控制部分设备没成功：单个设备失败不会中断，会继续控制其他设备；语音只播报成功的设备名称和“存在X个设备没有开启/关闭”（亮度 / 温度同样只播报成功设备与失败数量），每个设备的成功结果、失败原因和汇总都可以在系统日志中查看；每次与 Home Assistant 的 HTTP 通信也会记录请求路径、请求内容、状态码、耗时和响应摘要，便于排查超时、认证或接口异常。",
+          "无法连接 Home Assistant：确认当前的电脑或服务器能打开填写的地址和端口，地址需要以 http:// 或 https:// 开头。"
         ]
       },
       {

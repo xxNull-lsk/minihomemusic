@@ -1,6 +1,7 @@
 package voiceplugins
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -387,7 +388,7 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 
 	const token = "test-ha-token-123"
 	var mu sync.Mutex
-	serviceCalls := 0
+	var calls []homeAssistantCall
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -397,11 +398,32 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/states":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `[{"entity_id":"light.offline_lamp","state":"unavailable","attributes":{"friendly_name":"离线灯"}}]`)
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"entity_id": "light.offline_lamp", "state": "unavailable", "attributes": map[string]any{"friendly_name": "离线灯"}},
+				{"entity_id": "light.dining_main", "state": "on", "attributes": map[string]any{"friendly_name": "餐厅主灯"}},
+				{"entity_id": "light.dining_broken", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅故障灯"}},
+				{"entity_id": "light.dining_strip", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅灯带"}},
+				{"entity_id": "light.dining_offline", "state": "unavailable", "attributes": map[string]any{"friendly_name": "餐厅离线灯"}},
+				{"entity_id": "switch.dining_plug", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅插座"}},
+			})
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/services/"):
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/services/"), "/")
+			if len(parts) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			body := map[string]any{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode service body: %v", err)
+			}
 			mu.Lock()
-			serviceCalls++
+			calls = append(calls, homeAssistantCall{Domain: parts[0], Service: parts[1], Body: body})
 			mu.Unlock()
+			if body["entity_id"] == "light.dining_broken" {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"message":"simulated device failure"}`)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `[]`)
 		default:
@@ -410,7 +432,8 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 	}))
 	defer fixture.Close()
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 	m, err := New(t.TempDir(), "", logger)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -422,8 +445,19 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 	if _, err := m.SetVariables(info.ID, map[string]string{
 		"baseUrl": fixture.URL,
 		"token":   token,
+		"groups":  `{"餐厅灯组": ["light.dining_main", "light.dining_offline"], "坏灯组": ["light.dining_offline"]}`,
 	}); err != nil {
 		t.Fatalf("SetVariables: %v", err)
+	}
+	resetCalls := func() {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+	}
+	takeCalls := func() []homeAssistantCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]homeAssistantCall(nil), calls...)
 	}
 
 	// State queries still describe unavailable devices.
@@ -432,18 +466,291 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 		t.Fatalf("query unavailable result = %+v", query)
 	}
 
-	// Control commands must not report success while Home Assistant keeps the entity unavailable.
-	for _, command := range []string{"打开离线灯", "关闭离线灯", "把离线灯亮度调到50%"} {
-		res := runWithManager(t, m, command)
-		if res.Error == "" || !strings.Contains(res.Error, "不可用（unavailable）") || !strings.Contains(res.Error, "light.offline_lamp") {
-			t.Fatalf("%q result = %+v", command, res)
+	// Single unavailable target reports the failure count without issuing a call.
+	for _, tc := range []struct {
+		command string
+		want    string
+	}{
+		{"打开离线灯", "存在1个设备没有开启"},
+		{"关闭离线灯", "存在1个设备没有关闭"},
+		{"把离线灯亮度调到50%", "存在1个设备没有调节成功"},
+	} {
+		logBuf.Reset()
+		res := runWithManager(t, m, tc.command)
+		if res.Error != "" || res.Result != tc.want {
+			t.Fatalf("%q result = %+v, want %q", tc.command, res, tc.want)
+		}
+		if logs := logBuf.String(); !strings.Contains(logs, "控制失败") || !strings.Contains(logs, "light.offline_lamp") {
+			t.Fatalf("%q failure log = %q", tc.command, logs)
 		}
 	}
-	mu.Lock()
-	calls := serviceCalls
-	mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("service calls = %d, want 0 for unavailable entities", calls)
+	if got := takeCalls(); len(got) != 0 {
+		t.Fatalf("single unavailable target service calls = %d, want 0", len(got))
+	}
+
+	// Communication with Home Assistant is logged with request/response details.
+	resetCalls()
+	logBuf.Reset()
+	if refreshRes := runWithManager(t, m, "刷新智能家居设备"); refreshRes.Error != "" {
+		t.Fatalf("refresh result = %+v", refreshRes)
+	}
+	if logs := logBuf.String(); !strings.Contains(logs, "HA通信：成功 GET /api/states") ||
+		!strings.Contains(logs, "HTTP=200") || !strings.Contains(logs, "解析 /api/states 成功，实体数=6") {
+		t.Fatalf("GET states communication log = %q", logs)
+	}
+
+	// Batch commands continue after a per-device failure or invalid state, report
+	// only successful device names plus a failure count, and log every attempt.
+	resetCalls()
+	logBuf.Reset()
+	res := runWithManager(t, m, "关闭餐厅的所有灯")
+	if res.Error != "" || res.Result != "已关闭餐厅主灯，已关闭餐厅灯带，存在2个设备没有关闭" {
+		t.Fatalf("aggregate with failures result = %+v", res)
+	}
+	got := takeCalls()
+	if len(got) != 3 {
+		t.Fatalf("aggregate with failures calls = %+v, want 3", got)
+	}
+	wantOrderedIDs := []string{"light.dining_main", "light.dining_broken", "light.dining_strip"}
+	for i, call := range got {
+		if call.Domain != "light" || call.Service != "turn_off" || call.Body["entity_id"] != wantOrderedIDs[i] {
+			t.Fatalf("aggregate call %d = %+v, want turn_off %s", i, call, wantOrderedIDs[i])
+		}
+	}
+	logs := logBuf.String()
+	for _, want := range []string{
+		"HA通信：失败 POST /api/services/light/turn_off",
+		`请求={\"entity_id\":\"light.dining_broken\"}`,
+		"超时=10000ms",
+		"HTTP=500",
+		"simulated device failure",
+		"控制成功：关闭 餐厅主灯（light.dining_main）",
+		"控制失败：关闭 餐厅故障灯（light.dining_broken）",
+		"控制失败：关闭 餐厅离线灯（light.dining_offline）",
+		"当前状态不可用（unavailable）",
+		"控制汇总：关闭，成功 2 个，失败 2 个",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("aggregate failure log missing %q: %q", want, logs)
+		}
+	}
+	if strings.Contains(logs, "跳过不可用设备") {
+		t.Fatalf("aggregate should log detailed failure, not skip message: %q", logs)
+	}
+
+	resetCalls()
+	logBuf.Reset()
+	res = runWithManager(t, m, "打开餐厅灯组")
+	if res.Error != "" || res.Result != "已打开餐厅主灯，存在1个设备没有开启" {
+		t.Fatalf("group with unavailable result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 1 || got[0].Domain != "light" || got[0].Service != "turn_on" ||
+		got[0].Body["entity_id"] != "light.dining_main" {
+		t.Fatalf("group with unavailable calls = %+v", got)
+	}
+	if logs := logBuf.String(); !strings.Contains(logs, "控制失败") || !strings.Contains(logs, "餐厅离线灯") ||
+		!strings.Contains(logs, "控制成功") || !strings.Contains(logs, "餐厅主灯") ||
+		!strings.Contains(logs, "控制汇总：开启，成功 1 个，失败 1 个") {
+		t.Fatalf("group failure log = %q", logs)
+	}
+
+	// If every matched target is unavailable, only the failure count is reported.
+	resetCalls()
+	logBuf.Reset()
+	res = runWithManager(t, m, "打开坏灯组")
+	if res.Error != "" || res.Result != "存在1个设备没有开启" {
+		t.Fatalf("all-unavailable group result = %+v", res)
+	}
+	if got := takeCalls(); len(got) != 0 {
+		t.Fatalf("all-unavailable group service calls = %d, want 0", len(got))
+	}
+	if logs := logBuf.String(); !strings.Contains(logs, "控制失败") || !strings.Contains(logs, "light.dining_offline") ||
+		!strings.Contains(logs, "控制汇总：开启，成功 0 个，失败 1 个") {
+		t.Fatalf("all-unavailable group log = %q", logs)
+	}
+}
+
+func TestHomeAssistantExamplePluginAggregateLightsFilterInvalidEntities(t *testing.T) {
+	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	if err != nil {
+		t.Fatalf("read example plugin: %v", err)
+	}
+
+	const token = "test-ha-token-789"
+	var mu sync.Mutex
+	var calls []homeAssistantCall
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"Unauthorized"}`)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/states":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"entity_id": "light.dining_strip", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅灯带"}},
+				{"entity_id": "light.dining_main", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅大灯"}},
+				{"entity_id": "light.dining_spot", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅射灯"}},
+				{"entity_id": "switch.dining_lamp_switch", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅灯开关"}},
+				{"entity_id": "light.dining_master", "state": "unknown", "attributes": map[string]any{"friendly_name": "餐厅  灯"}},
+				{"entity_id": "light.dining_ambient", "state": "unavailable", "attributes": map[string]any{"friendly_name": "餐厅  氛围灯"}},
+				{"entity_id": "light.dining_setting", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅  灯 设置 默认灯光"}},
+				{"entity_id": "switch.dining_dynamic", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅  灯 凌动开关"}},
+				{"entity_id": "switch.dining_sleep", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅  灯 助眠模式"}},
+				{"entity_id": "switch.dining_wake", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅  灯 唤醒模式"}},
+				{"entity_id": "switch.dining_night", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅  灯 夜灯开关"}},
+				{"entity_id": "switch.dining_default", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅 * 设置 默认灯光"}},
+				{"entity_id": "switch.dining_delay", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅 * 设置 夜灯延时关闭开关"}},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/services/"):
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/services/"), "/")
+			if len(parts) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			body := map[string]any{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode service body: %v", err)
+			}
+			mu.Lock()
+			calls = append(calls, homeAssistantCall{Domain: parts[0], Service: parts[1], Body: body})
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fixture.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	m, err := New(t.TempDir(), "", logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	info, err := m.Save("ha-filter", "home-assistant.js", string(scriptBytes), nil)
+	if err != nil {
+		t.Fatalf("Save plugin: %v", err)
+	}
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+	}); err != nil {
+		t.Fatalf("SetVariables: %v", err)
+	}
+	resetCalls := func() {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+	}
+	takeCalls := func() []homeAssistantCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]homeAssistantCall(nil), calls...)
+	}
+
+	realDiningLights := map[string]bool{
+		"light.dining_strip":        true,
+		"light.dining_main":         true,
+		"light.dining_spot":         true,
+		"switch.dining_lamp_switch": true,
+	}
+	wantResult := "已关闭餐厅灯带，已关闭餐厅大灯，已关闭餐厅射灯，已关闭餐厅灯开关，存在2个设备没有关闭"
+
+	// Light-domain lights plus switches whose name contains 灯 are controlled;
+	// configuration/mode entities are excluded and invalid targets become failures.
+	resetCalls()
+	logBuf.Reset()
+	res := runWithManager(t, m, "关闭餐厅的所有灯")
+	if res.Error != "" || res.Result != wantResult {
+		t.Fatalf("filtered room lights result = %+v, want %q", res, wantResult)
+	}
+	got := takeCalls()
+	if len(got) != 4 {
+		t.Fatalf("filtered room lights calls = %+v, want 4", got)
+	}
+	seenIDs := map[string]bool{}
+	for _, call := range got {
+		ids := callEntityIDs(call.Body)
+		if len(ids) != 1 || !realDiningLights[ids[0]] {
+			t.Fatalf("filtered room lights call = %+v", call)
+		}
+		if call.Domain == "light" && call.Service != "turn_off" {
+			t.Fatalf("filtered room lights call = %+v", call)
+		}
+		if call.Domain == "switch" && call.Service != "turn_off" {
+			t.Fatalf("filtered room lights call = %+v", call)
+		}
+		seenIDs[ids[0]] = true
+	}
+	for id := range realDiningLights {
+		if !seenIDs[id] {
+			t.Fatalf("filtered room lights missing call for %s: %+v", id, got)
+		}
+	}
+	logs := logBuf.String()
+	for _, want := range []string{
+		"控制成功：关闭 餐厅灯带（light.dining_strip）",
+		"控制成功：关闭 餐厅灯开关（switch.dining_lamp_switch）",
+		"控制失败：关闭 餐厅  灯（light.dining_master）",
+		"当前状态不可用（unknown）",
+		"控制失败：关闭 餐厅  氛围灯（light.dining_ambient）",
+		"当前状态不可用（unavailable）",
+		"控制汇总：关闭，成功 4 个，失败 2 个",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("filtered failure log missing %q: %q", want, logs)
+		}
+	}
+	for _, unwanted := range []string{"凌动开关", "助眠模式", "唤醒模式", "夜灯开关", "默认灯光", "light.dining_setting"} {
+		if strings.Contains(logs, "控制成功") && strings.Contains(logs, unwanted) {
+			t.Fatalf("auxiliary entity %q should not be controlled: %q", unwanted, logs)
+		}
+	}
+
+	// Whole-home lights apply the same filtering.
+	resetCalls()
+	logBuf.Reset()
+	res = runWithManager(t, m, "关闭所有灯")
+	if res.Error != "" || res.Result != wantResult {
+		t.Fatalf("filtered all lights result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 4 {
+		t.Fatalf("filtered all lights calls = %+v", got)
+	}
+
+	// Brightness controls the 3 actual lights and reports the remaining failures.
+	resetCalls()
+	logBuf.Reset()
+	res = runWithManager(t, m, "把餐厅所有灯亮度调到50%")
+	if res.Error != "" ||
+		res.Result != "已将餐厅灯带亮度调至50%，已将餐厅大灯亮度调至50%，已将餐厅射灯亮度调至50%，存在3个设备没有调节成功" {
+		t.Fatalf("filtered brightness result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 3 {
+		t.Fatalf("filtered brightness calls = %+v", got)
+	}
+	for _, call := range got {
+		if call.Domain != "light" || call.Service != "turn_on" || call.Body["brightness_pct"] != float64(50) {
+			t.Fatalf("filtered brightness call = %+v", call)
+		}
+	}
+
+	// Auxiliary entities can still be controlled when explicitly named.
+	resetCalls()
+	res = runWithManager(t, m, "关闭餐厅  灯 凌动开关")
+	if res.Error != "" || res.Result != "已关闭餐厅  灯 凌动开关" {
+		t.Fatalf("explicit auxiliary switch result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 1 || got[0].Domain != "switch" || got[0].Service != "turn_off" ||
+		got[0].Body["entity_id"] != "switch.dining_dynamic" {
+		t.Fatalf("explicit auxiliary switch calls = %+v", got)
 	}
 }
 
@@ -565,9 +872,14 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 	}
 	assertCalls := func(t *testing.T, got []homeAssistantCall, want map[string]map[string]bool) {
 		t.Helper()
-		if len(got) != len(want) {
-			t.Fatalf("service calls = %+v, want %d grouped calls", got, len(want))
+		total := 0
+		for _, ids := range want {
+			total += len(ids)
 		}
+		if len(got) != total {
+			t.Fatalf("service calls = %+v, want %d per-device calls", got, total)
+		}
+		seen := map[string]bool{}
 		for _, call := range got {
 			key := call.Domain + "/" + call.Service
 			expected, ok := want[key]
@@ -575,18 +887,25 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 				t.Fatalf("unexpected service call = %+v", call)
 			}
 			ids := callEntityIDs(call.Body)
-			if len(ids) != len(expected) {
-				t.Fatalf("call %s entity ids = %v, want %v", key, ids, expected)
+			if len(ids) != 1 {
+				t.Fatalf("call %s entity ids = %v, want single entity per call", key, ids)
 			}
-			for _, id := range ids {
-				if !expected[id] {
-					t.Fatalf("call %s unexpected entity id %q (want %v)", key, id, expected)
+			id := ids[0]
+			if !expected[id] {
+				t.Fatalf("call %s unexpected entity id %q (want %v)", key, id, expected)
+			}
+			seenKey := key + "|" + id
+			if seen[seenKey] {
+				t.Fatalf("duplicate service call for %s", seenKey)
+			}
+			seen[seenKey] = true
+		}
+		for key, ids := range want {
+			for id := range ids {
+				if !seen[key+"|"+id] {
+					t.Fatalf("missing service call %s for %s", key, id)
 				}
 			}
-			delete(want, key)
-		}
-		if len(want) != 0 {
-			t.Fatalf("missing service calls: %+v", want)
 		}
 	}
 
@@ -647,26 +966,28 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 		"switch/turn_on": sortedIDsSet([]string{"switch.coffee_machine"}),
 	})
 
-	// Brightness on a group containing a non-light device fails before any service call.
+	// Brightness on a group containing a non-light device controls the light and
+	// reports the remaining failure count without stopping.
 	resetCalls()
-	if res := run("把客厅灯组亮度调到50%"); res.Error == "" || !strings.Contains(res.Error, "不是灯光设备") {
+	if res := run("把客厅灯组亮度调到50%"); res.Error != "" || res.Result != "已将客厅灯亮度调至50%，存在1个设备没有调节成功" {
 		t.Fatalf("mixed group brightness result = %+v", res)
 	}
-	if len(takeCalls()) != 0 {
-		t.Fatal("mixed group brightness issued service calls before validation")
+	gotCalls := takeCalls()
+	if len(gotCalls) != 1 || gotCalls[0].Domain != "light" || gotCalls[0].Service != "turn_on" ||
+		gotCalls[0].Body["entity_id"] != "light.living_room" || gotCalls[0].Body["brightness_pct"] != float64(50) {
+		t.Fatalf("mixed group brightness calls = %+v", gotCalls)
 	}
 
-	// Room + category aggregate commands: only lights in the dining room, including
-	// switch-based lamps and lights from the same-name "餐厅" group, and never the
-	// dining room plug.
+	// Room + category aggregate commands: light-domain lights plus switch entities
+	// whose name contains 灯, but never plugs or config/mode switches.
 	diningLights := map[string]map[string]bool{
 		"light/turn_off":  sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.pendant"}),
 		"switch/turn_off": sortedIDsSet([]string{"switch.dining_wall_lamp"}),
 	}
 	resetCalls()
 	if res := run("关闭餐厅所有的灯"); res.Error != "" ||
-		!strings.Contains(res.Result, "餐厅主灯") || !strings.Contains(res.Result, "餐厅灯带") || !strings.Contains(res.Result, "餐厅壁灯") ||
-		!strings.Contains(res.Result, "小吊灯") ||
+		!strings.Contains(res.Result, "餐厅主灯") || !strings.Contains(res.Result, "餐厅灯带") ||
+		!strings.Contains(res.Result, "小吊灯") || !strings.Contains(res.Result, "餐厅壁灯") ||
 		strings.Contains(res.Result, "餐厅插座") || strings.Contains(res.Result, "客厅灯") {
 		t.Fatalf("dining all lights result = %+v", res)
 	}
@@ -677,7 +998,8 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 		"switch/turn_on": sortedIDsSet([]string{"switch.dining_wall_lamp"}),
 	}
 	resetCalls()
-	if res := run("打开餐厅所有的灯"); res.Error != "" || !strings.Contains(res.Result, "餐厅壁灯") || !strings.Contains(res.Result, "小吊灯") || strings.Contains(res.Result, "餐厅插座") {
+	if res := run("打开餐厅所有的灯"); res.Error != "" || !strings.Contains(res.Result, "小吊灯") || !strings.Contains(res.Result, "餐厅壁灯") ||
+		strings.Contains(res.Result, "餐厅插座") {
 		t.Fatalf("dining all lights on result = %+v", res)
 	}
 	assertCalls(t, takeCalls(), diningLightsOn)
@@ -685,7 +1007,8 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 	// Suffix phrasing without 所有 also aggregates by room + category when no exact
 	// device name matches.
 	resetCalls()
-	if res := run("把餐厅的灯都关掉"); res.Error != "" || !strings.Contains(res.Result, "餐厅壁灯") || !strings.Contains(res.Result, "小吊灯") || strings.Contains(res.Result, "餐厅插座") {
+	if res := run("把餐厅的灯都关掉"); res.Error != "" || !strings.Contains(res.Result, "小吊灯") || !strings.Contains(res.Result, "餐厅壁灯") ||
+		strings.Contains(res.Result, "餐厅插座") {
 		t.Fatalf("suffix dining lights result = %+v", res)
 	}
 	assertCalls(t, takeCalls(), map[string]map[string]bool{
@@ -707,7 +1030,8 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 	assertCalls(t, takeCalls(), allLights)
 
 	resetCalls()
-	if res := run("打开家里所有的灯"); res.Error != "" || !strings.Contains(res.Result, "卧室灯") || strings.Contains(res.Result, "咖啡机") {
+	if res := run("打开家里所有的灯"); res.Error != "" || !strings.Contains(res.Result, "卧室灯") || !strings.Contains(res.Result, "餐厅壁灯") ||
+		strings.Contains(res.Result, "咖啡机") {
 		t.Fatalf("home all lights on result = %+v", res)
 	}
 	assertCalls(t, takeCalls(), map[string]map[string]bool{
