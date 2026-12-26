@@ -20,7 +20,7 @@ func TestVoicePlaySpeakerSuppressesNativeReplyBeforePlaying(t *testing.T) {
 	}
 	speakerFake := &serverFakeSpeaker{}
 	env.srv.setSpeakerController(speakerFake)
-	devices := &fakeDeviceService{configured: true, nativeVoicePlaying: true}
+	devices := &fakeDeviceService{configured: true, nativeVoicePlaying: true, pauseNativeSupported: true}
 	env.srv.setDeviceService(devices)
 	t.Cleanup(func() { env.srv.player.ClearQueue(context.Background()) })
 
@@ -35,14 +35,13 @@ func TestVoicePlaySpeakerSuppressesNativeReplyBeforePlaying(t *testing.T) {
 	}
 	devices.mu.Lock()
 	stopCalls := append([]nativeStopCall(nil), devices.stopNativeCalls...)
+	pauseCalls := len(devices.pauseNativeCalls)
 	devices.mu.Unlock()
-	if len(stopCalls) == 0 {
-		t.Fatal("expected native reply stop attempt for speaker voice playback")
+	if pauseCalls == 0 {
+		t.Fatal("expected native pause before speaker voice playback")
 	}
-	for _, call := range stopCalls {
-		if call.DID != "did-1" || !call.AllowMedia {
-			t.Fatalf("stop call = %+v", call)
-		}
+	if len(stopCalls) != 0 {
+		t.Fatalf("expected pause-supported playback to skip MiNA suppression, got %+v", stopCalls)
 	}
 	if _, ok := speakerFake.last("PlayURL"); !ok {
 		t.Fatal("expected PlayURL after suppressing native reply")

@@ -408,7 +408,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 工作方式与注意点：
 
-- 服务端约每 0.25 秒通过小米对话记录接口读取最新一句语音（`userprofile.mina.mi.com/device_profile/v2/conversation`）；发现匹配口令后，会在执行指令的同时向各通道发送小爱原生回复停止指令（并行尝试 `mibrain stop_tts`、`mediaplayer player_play_operation stop`（`common` / `app_ios` / 不带 `media`）以及 `mediaplayer media_control stop`，即使播放状态接口未报告正在播放也会发送），并在播报或推送音频前短暂等待原生回复出现并停止。OH2 / OH2P / LX06 匹配到插件指令后会先通过 MIoT `play-control pause` 静音原生播报，执行插件后再用 MIoT `play-text`（siid/aiid 播报动作）播报插件结果；`play-text` 可直接打断仍在播放的小爱原生回复。随后推送服务器音频流，命中语音插件时由音箱播报插件返回的结果或错误信息。首次匹配通常在 0.25 秒左右完成，小爱可能先给出很短的起始原生回复。
+- 服务端约每 0.1 秒通过小米对话记录接口读取最新一句语音（`userprofile.mina.mi.com/device_profile/v2/conversation`）；发现匹配口令后，会在执行指令的同时向各通道发送小爱原生回复停止指令（并行尝试 `mibrain stop_tts`、`mediaplayer player_play_operation stop`（`common` / `app_ios` / 不带 `media`）以及 `mediaplayer media_control stop`，即使播放状态接口未报告正在播放也会发送），并在播报或推送音频前短暂等待原生回复出现并停止。OH2 / OH2P / LX06 匹配到插件指令后会先通过 MIoT `play-control pause` 静音原生播报，执行插件后再用 MIoT `play-text`（siid/aiid 播报动作）播报插件结果；`play-text` 可直接打断仍在播放的小爱原生回复。随后推送服务器音频流，命中语音插件时由音箱播报插件返回的结果或错误信息。首次匹配通常在 0.1 秒左右完成，小爱可能先给出很短的起始原生回复。
 - 语音播放需要小爱能访问 `hostname`；未填写 `hostname` 时会尝试使用检测到的第一个局域网地址。
 - 可在“系统设置 → 智能音箱 → 启用语音口令”中关闭；关闭后不再拉取对话记录。
 - 日志会记录 `语音识别到新指令`、`语音指令匹配`、`语音指令执行完成` / `未匹配`，曲库未命中时的 `开始在线搜索` / `开始下载在线歌曲` / `在线歌曲下载完成` / `在线歌曲下载失败`，以及播放指令和流请求来源 IP，可在设置页下载日志排查。

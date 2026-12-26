@@ -867,13 +867,14 @@ var nativePausePollInterval = 120 * time.Millisecond
 // via the MIoT play-control pause action while a plugin command executes, so
 // a stale native error is silenced before the plugin feedback is spoken.
 type nativeReplyPause struct {
-	query    string
-	device   model.Device
-	stop     chan struct{}
-	done     chan struct{}
-	cancel   context.CancelFunc
-	attempts int
-	finished bool
+	query     string
+	device    model.Device
+	stop      chan struct{}
+	done      chan struct{}
+	cancel    context.CancelFunc
+	attempts  int
+	supported bool
+	finished  bool
 }
 
 type nativeReplyPauseKey struct{}
@@ -900,8 +901,8 @@ func (s *Server) pauseNativeVoice(ctx context.Context, device model.Device) (boo
 	return svc.PauseNativeVoice(pauseCtx, device.DID)
 }
 
-func (s *Server) startNativePauseGuard(ctx context.Context, device model.Device, query string) *nativeReplyPause {
-	if s.speakerPlaybackActive(device.DID) {
+func (s *Server) startNativePauseGuard(ctx context.Context, device model.Device, query string, allowDuringPlayback bool) *nativeReplyPause {
+	if !allowDuringPlayback && s.speakerPlaybackActive(device.DID) {
 		return nil
 	}
 	pause := &nativeReplyPause{
@@ -919,6 +920,9 @@ func (s *Server) startNativePauseGuard(ctx context.Context, device model.Device,
 		for {
 			supported, err := s.pauseNativeVoice(guardCtx, device)
 			pause.attempts++
+			if err == nil {
+				pause.supported = supported
+			}
 			if err != nil {
 				s.logger.Debug("暂停小爱原生语音失败", "did", device.DID, "error", err.Error())
 			} else if !supported {
@@ -956,12 +960,38 @@ func (s *Server) finishNativePause(ctx context.Context, pause *nativeReplyPause)
 	if pause.cancel != nil {
 		pause.cancel()
 	}
+	if !pause.supported {
+		return
+	}
 	finalCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	supported, err := s.pauseNativeVoice(finalCtx, pause.device)
 	if err == nil && supported {
 		s.logger.Info("已暂停小爱原生语音回复",
 			"did", pause.device.DID, "query", pause.query, "attempts", pause.attempts+1)
+	}
+}
+
+func (s *Server) finishNativePauseForPlayback(ctx context.Context, pause *nativeReplyPause) {
+	if pause == nil || pause.finished {
+		return
+	}
+	pause.finished = true
+	close(pause.stop)
+	select {
+	case <-pause.done:
+	case <-ctx.Done():
+		if pause.cancel != nil {
+			pause.cancel()
+		}
+		return
+	}
+	if pause.cancel != nil {
+		pause.cancel()
+	}
+	if pause.supported {
+		s.logger.Info("已暂停小爱原生语音回复",
+			"did", pause.device.DID, "query", pause.query, "attempts", pause.attempts)
 	}
 }
 
@@ -1000,8 +1030,12 @@ func (s *Server) playOnSpeaker(ctx context.Context, device model.Device, queue [
 	if sup := nativeReplySuppressionFromContext(ctx); sup != nil {
 		s.finishNativeReplySuppression(ctx, sup)
 	}
-	// Stop any native XiaoAi response/playback before replacing it with our stream.
-	s.interruptSpeakerNativeResponse(ctx, device)
+	if pause := nativeReplyPauseFromContext(ctx); pause != nil {
+		s.finishNativePauseForPlayback(ctx, pause)
+	} else {
+		// Stop any native XiaoAi response/playback before replacing it with our stream.
+		s.interruptSpeakerNativeResponse(ctx, device)
+	}
 	_, err := s.withPlaybackAudit(nil, "voice", func() (player.State, error) {
 		return s.player.Play(ctx, player.PlayRequest{
 			Track:     &queue[index],
@@ -1202,7 +1236,7 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 				return
 			}
 			if ttsInterrupts {
-				pause = s.startNativePauseGuard(ctx, device, query)
+				pause = s.startNativePauseGuard(ctx, device, query, false)
 			} else {
 				sup = s.startNativeReplySuppression(
 					ctx,
@@ -1238,15 +1272,27 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 	s.logger.Info("语音指令匹配", "did", device.DID, "query", query, "intent", intent, "arg", arg)
 	if auditInfo.source == "speaker" {
 		expectReply := strings.TrimSpace(auditInfo.nativeAnswer) != "" || voiceIntentProducesOutput(intent)
-		sup := s.startNativeReplySuppression(
-			ctx,
-			device,
-			query,
-			expectReply,
-			nativeReplySuppressionAllowMedia(intent, s.speakerPlaybackActive(device.DID)),
-		)
-		ctx = withNativeReplySuppression(ctx, sup)
-		defer s.finishNativeReplySuppression(ctx, sup)
+		svc := s.getDeviceService()
+		pauseSupported := svc != nil && svc.NativeVoicePauseSupported(device.Hardware)
+		outputIntent := voiceIntentProducesOutput(intent)
+		if !(pauseSupported && outputIntent) {
+			sup := s.startNativeReplySuppression(
+				ctx,
+				device,
+				query,
+				expectReply,
+				nativeReplySuppressionAllowMedia(intent, s.speakerPlaybackActive(device.DID)),
+			)
+			ctx = withNativeReplySuppression(ctx, sup)
+			defer s.finishNativeReplySuppression(ctx, sup)
+		}
+		if outputIntent {
+			pause := s.startNativePauseGuard(ctx, device, query, true)
+			if pause != nil {
+				ctx = withNativeReplyPause(ctx, pause)
+				defer s.finishNativePause(ctx, pause)
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -1461,7 +1507,7 @@ func sleepWithContext(ctx context.Context, delay time.Duration) bool {
 }
 
 func (s *Server) voiceLoop(ctx context.Context) {
-	s.logger.Info("语音口令轮询已启动", "interval", "250ms")
+	s.logger.Info("语音口令轮询已启动", "interval", "80ms")
 	lastTimes := make(map[string]int64)
 	var lastErrAt time.Time
 	var lastErrText string
@@ -1487,7 +1533,7 @@ func (s *Server) voiceLoop(ctx context.Context) {
 		if _, seen := lastTimes[device.DID]; !seen {
 			lastTimes[device.DID] = time.Now().UnixMilli()
 			s.logger.Info("语音口令开始监听设备",
-				"did", device.DID, "name", device.Name, "hardware", device.Hardware, "interval", "250ms")
+				"did", device.DID, "name", device.Name, "hardware", device.Hardware, "interval", "80ms")
 			go func(dev model.Device) {
 				warmCtx, warmCancel := context.WithTimeout(ctx, 15*time.Second)
 				defer warmCancel()
@@ -1541,7 +1587,7 @@ func (s *Server) voiceLoop(ctx context.Context) {
 				s.logger.Info("语音指令执行完成", "query", query, "intent", intent, "result", result)
 			}
 		}
-		if !sleepWithContext(ctx, 250*time.Millisecond) {
+		if !sleepWithContext(ctx, 80*time.Millisecond) {
 			return
 		}
 	}

@@ -106,6 +106,13 @@ var pauseMiotCommands = map[string][2]int{
 	"LX06": {3, 2},
 }
 
+// NativeVoicePauseSupported reports whether the hardware has a MIoT
+// play-control pause action that can silently stop a native reply.
+func NativeVoicePauseSupported(hardware string) bool {
+	_, ok := pauseMiotCommands[strings.ToUpper(strings.TrimSpace(hardware))]
+	return ok
+}
+
 type miioAuth struct {
 	UserID       string
 	DeviceID     string

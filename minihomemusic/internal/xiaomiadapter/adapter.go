@@ -136,6 +136,10 @@ func (a *Adapter) PauseNativeVoice(ctx context.Context, did string) (bool, error
 	return supported, mapError(err)
 }
 
+func (a *Adapter) NativeVoicePauseSupported(hardware string) bool {
+	return xiaomi.NativeVoicePauseSupported(hardware)
+}
+
 func (a *Adapter) WarmupTTS(ctx context.Context, did string) error {
 	return mapError(a.client.WarmupTTS(ctx, did))
 }
