@@ -194,6 +194,77 @@ read_json_string_field() {
   sed -n 's/^[[:space:]]*"'"$field"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' "$file" | head -n 1
 }
 
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\t'/\\t}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\n'/\\n}"
+  printf '%s' "$s"
+}
+
+# Update music_path in setting.json. The -music flag is no longer passed in
+# service commands, so the configured directory is the single source of truth.
+write_config_music_path() {
+  local file="$1" value="$2" escaped tmp
+  escaped="$(json_escape "$value")"
+  mkdir -p "$(dirname "$file")" || return 1
+  if [ ! -f "$file" ]; then
+    tmp="$(mktemp "${file}.XXXXXX")" || return 1
+    printf '{\n  "music_path": "%s"\n}\n' "$escaped" > "$tmp" || {
+      rm -f "$tmp"
+      return 1
+    }
+    chmod 0600 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$file" || {
+      rm -f "$tmp"
+      return 1
+    }
+    return 0
+  fi
+  tmp="$(mktemp "${file}.XXXXXX")" || return 1
+  if ! MH_MUSIC_PATH_JSON="$escaped" awk '
+    BEGIN { done=0; key="\"music_path\""; repl=ENVIRON["MH_MUSIC_PATH_JSON"] }
+    {
+      line=$0
+      if (!done) {
+        p=index(line,key)
+        if (p>0) {
+          before=substr(line,1,p+length(key)-1)
+          rest=substr(line,p+length(key))
+          if (match(rest,/^[ \t]*:[ \t]*"/)) {
+            prefix=substr(rest,1,RLENGTH)
+            after=substr(rest,RLENGTH+1)
+            i=1; esc=0; endpos=0
+            while (i<=length(after)) {
+              ch=substr(after,i,1)
+              if (esc) { esc=0 }
+              else if (ch=="\\") { esc=1 }
+              else if (ch=="\"") { endpos=i; break }
+              i++
+            }
+            if (endpos>0) {
+              line=before prefix repl substr(after,endpos)
+              done=1
+            }
+          }
+        }
+      }
+      print line
+    }
+    END { if (!done) exit 3 }
+  ' "$file" > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod 0600 "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$file" || {
+    rm -f "$tmp"
+    return 1
+  }
+}
+
 DEFAULT_PREFIX="/opt/minihomemusic"
 if ! is_root; then
   DEFAULT_PREFIX="$HOME/minihomemusic"
@@ -360,6 +431,22 @@ if [ "${#EXISTING_RUNTIME_ARGS[@]}" -eq 0 ] && [ -f "$PID_FILE" ]; then
   fi
 fi
 
+CONFIG_EXISTED=0
+if [ -f "$CONFIG_PATH" ]; then
+  CONFIG_EXISTED=1
+fi
+CONFIG_MUSIC=""
+if [ "$CONFIG_EXISTED" -eq 1 ]; then
+  CONFIG_MUSIC="$(read_json_string_field "$CONFIG_PATH" music_path || true)"
+fi
+CONFIG_MUSIC_RESOLVED=""
+if [ -n "$CONFIG_MUSIC" ]; then
+  case "$CONFIG_MUSIC" in
+    /*) CONFIG_MUSIC_RESOLVED="$CONFIG_MUSIC" ;;
+    *) CONFIG_MUSIC_RESOLVED="$PREFIX/${CONFIG_MUSIC#./}" ;;
+  esac
+fi
+
 EXISTING_MUSIC=""
 EXISTING_PORT=""
 EXISTING_LISTEN=""
@@ -369,16 +456,15 @@ if [ "${#EXISTING_RUNTIME_ARGS[@]}" -gt 0 ]; then
   EXISTING_LISTEN="$(value_for_flag -listen "${EXISTING_RUNTIME_ARGS[@]}" || true)"
 fi
 
-if [ "$MUSIC_DIR_EXPLICIT" -ne 1 ] && [ -n "$EXISTING_MUSIC" ]; then
-  MUSIC_DIR="$EXISTING_MUSIC"
-fi
-if [ "$MUSIC_DIR_EXPLICIT" -ne 1 ] && [ -z "$MUSIC_DIR" ] && [ -f "$CONFIG_PATH" ]; then
-  config_music="$(read_json_string_field "$CONFIG_PATH" music_path || true)"
-  if [ -n "$config_music" ]; then
-    case "$config_music" in
-      /*) MUSIC_DIR="$config_music" ;;
-      *) MUSIC_DIR="$PREFIX/${config_music#./}" ;;
-    esac
+if [ "$MUSIC_DIR_EXPLICIT" -ne 1 ]; then
+  if [ -n "$CONFIG_MUSIC_RESOLVED" ] && [ "$CONFIG_MUSIC" != "./music" ] && [ "$CONFIG_MUSIC" != "music" ]; then
+    # A music directory saved in setting.json (e.g. from the web settings page)
+    # takes priority over the installation-time -music argument.
+    MUSIC_DIR="$CONFIG_MUSIC_RESOLVED"
+  elif [ -n "$EXISTING_MUSIC" ]; then
+    MUSIC_DIR="$EXISTING_MUSIC"
+  elif [ -n "$CONFIG_MUSIC_RESOLVED" ]; then
+    MUSIC_DIR="$CONFIG_MUSIC_RESOLVED"
   fi
 fi
 if [ -z "$MUSIC_DIR" ]; then
@@ -407,7 +493,25 @@ if [ "$MUSIC_DIR" = "$PREFIX" ]; then
   die "音乐目录不能与安装目录相同：$MUSIC_DIR"
 fi
 
-RUN_ARGS=(-config "$CONFIG_PATH" -music "$MUSIC_DIR")
+WRITE_CONFIG_MUSIC=0
+if [ "$MUSIC_DIR_EXPLICIT" -eq 1 ]; then
+  WRITE_CONFIG_MUSIC=1
+elif [ "$CONFIG_EXISTED" -eq 1 ]; then
+  if [ -z "$CONFIG_MUSIC" ] || [ "$CONFIG_MUSIC" = "./music" ] || [ "$CONFIG_MUSIC" = "music" ]; then
+    if [ "$MUSIC_DIR" != "$PREFIX/music" ]; then
+      WRITE_CONFIG_MUSIC=1
+    fi
+  fi
+elif [ "$MUSIC_DIR" != "$PREFIX/music" ]; then
+  WRITE_CONFIG_MUSIC=1
+fi
+if [ "$WRITE_CONFIG_MUSIC" -eq 1 ]; then
+  if ! write_config_music_path "$CONFIG_PATH" "$MUSIC_DIR"; then
+    warn "无法把音乐目录写入配置文件：$CONFIG_PATH，请在设置页面手动确认音乐目录"
+  fi
+fi
+
+RUN_ARGS=(-config "$CONFIG_PATH")
 if [ -n "$PORT" ]; then
   RUN_ARGS+=(-port "$PORT")
 fi
@@ -503,7 +607,7 @@ install_systemd_unit() {
 
   local cmd_line
   cmd_line="$(systemd_quote "$BIN_PATH")"
-  cmd_line="$cmd_line -config $(systemd_quote "$CONFIG_PATH") -music $(systemd_quote "$MUSIC_DIR")"
+  cmd_line="$cmd_line -config $(systemd_quote "$CONFIG_PATH")"
   if [ -n "$PORT" ]; then
     cmd_line="$cmd_line -port $(systemd_quote "$PORT")"
   fi
@@ -620,11 +724,15 @@ EOF
 start_background() {
   SERVICE_MODE="background"
   touch "$LOG_PATH"
-  nohup "$BIN_PATH" "${RUN_ARGS[@]}" >> "$LOG_PATH" 2>&1 < /dev/null &
-  local pid=$!
-  printf '%s\n' "$pid" > "$PID_FILE"
+  (
+    cd "$PREFIX" || exit 1
+    nohup "$BIN_PATH" "${RUN_ARGS[@]}" >> "$LOG_PATH" 2>&1 < /dev/null &
+    printf '%s\n' "$!" > "$PID_FILE"
+  )
   sleep 1
-  if kill -0 "$pid" 2>/dev/null; then
+  local pid
+  pid="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     START_OK=1
   else
     START_OK=0
@@ -857,7 +965,7 @@ UNINSTALL_BODY
 }
 
 UPGRADE_MODE=0
-if [ -f "$BIN_PATH" ] || [ -f "$CONFIG_PATH" ]; then
+if [ -f "$BIN_PATH" ] || [ "$CONFIG_EXISTED" -eq 1 ]; then
   UPGRADE_MODE=1
 fi
 OLD_VERSION_OUT=""
@@ -912,10 +1020,12 @@ if [ -d "$DOC_BASE/examples" ]; then
   cp -R "$DOC_BASE/examples/." "$PREFIX/examples/"
 fi
 
-if [ ! -f "$CONFIG_PATH" ]; then
-  info "首次运行将自动创建配置文件：$CONFIG_PATH"
-else
+if [ "$CONFIG_EXISTED" -eq 1 ]; then
   info "保留已有配置文件：$CONFIG_PATH"
+elif [ -f "$CONFIG_PATH" ]; then
+  info "已创建配置文件：$CONFIG_PATH"
+else
+  info "首次运行将自动创建配置文件：$CONFIG_PATH"
 fi
 
 if [ "$NO_SERVICE" -eq 1 ]; then
@@ -970,8 +1080,10 @@ echo
 echo "MiniHomeMusic 安装完成："
 printf '  版本：%s\n' "$BIN_VERSION_OUT"
 printf '  安装目录：%s\n' "$PREFIX"
-if [ "$UPGRADE_MODE" -eq 1 ] && [ -f "$CONFIG_PATH" ]; then
+if [ "$UPGRADE_MODE" -eq 1 ] && [ "$CONFIG_EXISTED" -eq 1 ]; then
   printf '  配置文件：%s（已保留，旧版本配置会在启动时自动迁移并备份）\n' "$CONFIG_PATH"
+elif [ "$CONFIG_EXISTED" -eq 1 ]; then
+  printf '  配置文件：%s（已保留）\n' "$CONFIG_PATH"
 elif [ -f "$CONFIG_PATH" ]; then
   printf '  配置文件：%s（已创建）\n' "$CONFIG_PATH"
 else
@@ -1004,7 +1116,7 @@ case "$SERVICE_MODE" in
     ;;
   none)
     printf '  服务：未安装，手动启动命令：\n'
-    printf '    '
+    printf '    cd %q && ' "$PREFIX"
     printf '%q' "$BIN_PATH"
     for run_arg in "${RUN_ARGS[@]}"; do
       printf ' %q' "$run_arg"

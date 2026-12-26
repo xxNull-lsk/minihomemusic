@@ -33,7 +33,7 @@ MiniHomeMusic 是一个可以在电脑、NAS 或小主机上运行的个人音�
 ```bash
 cd minihomemusic
 make build
-./bin/minihomemusic -config ./conf/setting.json -music ./music
+./bin/minihomemusic -config ./conf/setting.json
 ```
 
 如果你拿到的是打包好的发布包，支持 Linux（x86_64 / ARM64 / ARMv7）、macOS（Intel / Apple Silicon）和 Windows（x64 / ARM64）。Linux / macOS 的 `.tar.gz` 解压后可以直接运行一键部署脚本：
@@ -56,7 +56,7 @@ sudo ./install.sh
 
 首次打开会先进入初始化页面，需要在局域网内创建管理员账号（用户名 2-32 个字符，密码至少 8 位，并确认密码）。首次初始化仅允许从局域网访问，远程 / 公网客户端无法创建账号，请先在局域网内打开页面完成设置。
 
-> 想把音乐放在别处，把 `-music` 换成你的音乐目录即可；配置文件默认保存在 `-config` 指定的路径。
+> 想把音乐放在别处，可在首次引导或「系统设置 → 本地曲库」中修改音乐目录（保存到 `setting.json` 的 `music_path`）；配置文件默认保存在 `-config` 指定的路径。
 
 ### 2. 绑定小米账号（可先跳过）
 

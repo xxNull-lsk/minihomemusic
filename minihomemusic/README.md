@@ -97,7 +97,7 @@ minihomemusic/
 ```bash
 cd minihomemusic
 make build                 # 构建前端 + 编译单一二进制到 bin/minihomemusic
-./bin/minihomemusic -config ./conf/setting.json -music ./music
+./bin/minihomemusic -config ./conf/setting.json
 ```
 
 打开 `http://localhost:8090`。首次运行会自动创建配置目录、配置文件和音乐目录。首次访问页面时若尚未初始化访问账号，需要在局域网内创建管理员账号（用户名 2-32 个字符，密码至少 8 位并确认密码）；远程 / 公网客户端无法完成首次初始化。
@@ -150,7 +150,7 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 
 ### 单程序部署
 
-生成的 `bin/minihomemusic` 或发布包里的二进制已经内嵌前端，复制到目标设备即可。Linux、macOS 和 Windows 的配置目录与音乐目录都可以通过 `-config`、`-music` 指定，默认保存在运行目录下的 `conf/` 与 `music/`。
+生成的 `bin/minihomemusic` 或发布包里的二进制已经内嵌前端，复制到目标设备即可。Linux、macOS 和 Windows 的配置目录可以通过 `-config` 指定，默认保存在运行目录下的 `conf/`；音乐目录通过 `setting.json` 的 `music_path`（或网页「系统设置 → 本地曲库」）配置，默认是运行目录下的 `music/`。
 
 Linux / macOS 的 `.tar.gz` 发布包内还附带 `install.sh` 一键安装脚本（运行后在部署目录生成 `uninstall.sh`）和详细说明 `install.md`：解压后执行 `sudo ./install.sh` 即可安装并启动服务，普通用户直接运行则安装到 `~/minihomemusic`。完整选项、服务管理与卸载方式见仓库根目录 [`install.md`](../install.md)（发布包内为同目录 `install.md`）。
 
@@ -166,7 +166,8 @@ scp bin/minihomemusic nas:/opt/minihomemusic/
 # 在目标设备运行（配置与音乐可放在任意位置）
 ssh nas
 mkdir -p /opt/minihomemusic/conf /data/music
-/opt/minihomemusic/minihomemusic -config /opt/minihomemusic/conf/setting.json -music /data/music
+/opt/minihomemusic/minihomemusic -config /opt/minihomemusic/conf/setting.json
+# 如需使用 /data/music，请在首次引导或 setting.json 的 music_path 中设置为 /data/music
 ```
 
 浏览器访问 `http://NAS_IP:8090`。
@@ -176,7 +177,7 @@ Linux ARM 设备（树莓派、ARM 小主机、路由器等）请选择对应发
 ```bash
 tar -xzf minihomemusic-v<版本>-linux-arm64.tar.gz
 cd minihomemusic
-./minihomemusic -config ./conf/setting.json -music ./music
+./minihomemusic -config ./conf/setting.json
 ```
 
 使用 systemd 常驻（按实际目录修改 `ExecStart`，适用于各 Linux 架构）：
@@ -196,7 +197,7 @@ sudo systemctl enable --now minihomemusic
 ```bash
 tar -xzf minihomemusic-v<版本>-darwin-arm64.tar.gz
 cd minihomemusic
-./minihomemusic -config ./conf/setting.json -music ./music
+./minihomemusic -config ./conf/setting.json
 ```
 
 如果是浏览器下载的发布包，首次运行被 Gatekeeper 阻止时，可以执行 `xattr -dr com.apple.quarantine ./minihomemusic` 后再运行，或在“系统设置 → 隐私与安全性”中允许。发布包内的 `deploy/com.minihomemusic.plist` 是 launchd 常驻模板，按实际路径修改后复制到 `~/Library/LaunchAgents/` 或 `/Library/LaunchAgents/`，再执行 `launchctl load -w <plist 路径>` 即可开机启动。
@@ -207,7 +208,7 @@ cd minihomemusic
 
 ```powershell
 cd .\minihomemusic
-.\minihomemusic.exe -config .\conf\setting.json -music .\music
+.\minihomemusic.exe -config .\conf\setting.json
 ```
 
 浏览器打开 `http://localhost:8090`。首次运行时 Windows 防火墙会询问是否允许访问网络，如需手机或小爱音箱访问，请允许专用网络。发布包内的 `deploy/install-windows-task.ps1` 可以创建登录时自动启动的计划任务（按需传入 `-ConfigPath`、`-MusicPath`，建议在管理员 PowerShell 中执行）：
@@ -240,7 +241,6 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
 | 参数 | 环境变量 | 说明 |
 | --- | --- | --- |
 | `-config` | `MINIHOMEMUSIC_CONFIG` | 配置文件路径，默认 `./conf/setting.json` |
-| `-music` | `MINIHOMEMUSIC_MUSIC_PATH` | 运行时覆盖音乐目录 |
 | `-port` | `MINIHOMEMUSIC_PORT` | 运行时覆盖监听端口（默认 `8090`） |
 | `-listen` | `MINIHOMEMUSIC_BIND` | 运行时覆盖监听地址（默认 `0.0.0.0`） |
 | `-version` | — | 输出版本号 |
@@ -278,7 +278,7 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 \
 | `ai_model` | `""` | AI 模型名称，如 `gpt-4o-mini`、`deepseek-chat` |
 | `ai_recommend_themes` | 默认 1 个「热门歌曲」主题 | 智能推荐主题数组，每项包含 `id`、`name`、`keywords`（个人喜好）、`directory`（下载目录，相对音乐目录，默认为主题名称）、`schedule_time`（本地时间 HH:MM，可多个逗号分隔）、`schedule_mode`（定时模式：`daily` 每天（默认，兼容旧配置）、`weekdays` 每周指定星期、`interval` 每隔 N 天）、`schedule_weekdays`（`weekdays` 模式使用，1-7 表示周一至周日，如 `[1,3,5]` 即周一、三、五）、`schedule_interval_days`（`interval` 模式使用，间隔天数 1-365）、`schedule_start_date`（`interval` 模式可选起始日期 YYYY-MM-DD，从该日期起按间隔计算；留空则按自然日序号每 N 天执行）、`voice_command`（语音唤醒命令）、`count`（1-30 首）、`schedule_enabled`（是否启用该主题的定时任务）、`created_at`（主题创建时间，RFC3339，由服务端首次保存时写入，旧配置加载时自动补齐）、`last_refreshed_at`（最后一次成功刷新时间，RFC3339，由服务端在刷新成功后写入；尚未刷新时为空）；主题名称、下载目录、语音命令不能重复，编辑已有主题时服务端会保留这两个时间戳。旧版全局 `ai_recommend_enabled` 和 `ai_recommend_time/keywords/count` 会自动迁移到默认主题的 `schedule_enabled` 与相关字段 |
 
-> 为兼容旧部署，程序仍识别 `MIMUSIC_CONFIG`、`MIMUSIC_MUSIC_PATH`、`MIMUSIC_PORT`、`MIMUSIC_BIND`、`MIMUSIC_LOG_LEVEL` 等旧环境变量；新旧变量同时存在时优先使用 `MINIHOMEMUSIC_*`。
+> 为兼容旧部署，程序仍识别 `MIMUSIC_CONFIG`、`MIMUSIC_PORT`、`MIMUSIC_BIND`、`MIMUSIC_LOG_LEVEL` 等旧环境变量；新旧变量同时存在时优先使用 `MINIHOMEMUSIC_*`。
 
 ### 访问账号、会话与公网访问
 
@@ -408,7 +408,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 工作方式与注意点：
 
-- 服务端每 2 秒通过小米对话记录接口读取最新一句语音（`userprofile.mina.mi.com/device_profile/v2/conversation`）；发现匹配口令后，会先停止小爱原生响应（同时尝试 `mibrain stop_tts` 与 `mediaplayer` 暂停 / 停止，避免播放成功后小爱又播报“没有找到…”），再把服务器上的音频流地址推送给音箱。命中语音插件时也会先停止原生响应，再由音箱播报插件返回的结果或错误信息。首次匹配可能需要 1～2 秒，小爱可能先给出简短原生回复。
+- 服务端每 1 秒通过小米对话记录接口读取最新一句语音（`userprofile.mina.mi.com/device_profile/v2/conversation`）；发现匹配口令后，会在执行指令的同时检查音箱播放状态并停止小爱原生回复（优先 `mibrain stop_tts`，不支持时用 `mediaplayer` 停止兜底；播报或推送音频前若原生回复尚未开始，会短暂等待其出现并立即停止，避免播放成功后小爱又播报“没有找到…”）。随后推送服务器音频流，命中语音插件时由音箱播报插件返回的结果或错误信息。首次匹配可能需要约 1 秒，小爱可能先给出很短的起始原生回复。
 - 语音播放需要小爱能访问 `hostname`；未填写 `hostname` 时会尝试使用检测到的第一个局域网地址。
 - 可在“系统设置 → 智能音箱 → 启用语音口令”中关闭；关闭后不再拉取对话记录。
 - 日志会记录 `语音识别到新指令`、`语音指令匹配`、`语音指令执行完成` / `未匹配`，曲库未命中时的 `开始在线搜索` / `开始下载在线歌曲` / `在线歌曲下载完成` / `在线歌曲下载失败`，以及播放指令和流请求来源 IP，可在设置页下载日志排查。

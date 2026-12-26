@@ -9,9 +9,24 @@ $BinaryFull = (Resolve-Path -LiteralPath $BinaryPath).Path
 $ConfigFull = [System.IO.Path]::GetFullPath($ConfigPath)
 $MusicFull = [System.IO.Path]::GetFullPath($MusicPath)
 
+$ConfigDir = Split-Path -Parent $ConfigFull
+if (-not (Test-Path -LiteralPath $ConfigDir)) {
+    New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
+}
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+if (-not (Test-Path -LiteralPath $ConfigFull)) {
+    $ConfigJson = @{ music_path = $MusicFull } | ConvertTo-Json
+    [System.IO.File]::WriteAllText($ConfigFull, $ConfigJson + [Environment]::NewLine, $Utf8NoBom)
+} elseif ($PSBoundParameters.ContainsKey('MusicPath')) {
+    $ConfigObject = Get-Content -LiteralPath $ConfigFull -Raw | ConvertFrom-Json
+    $ConfigObject | Add-Member -NotePropertyName music_path -NotePropertyValue $MusicFull -Force
+    $ConfigJson = $ConfigObject | ConvertTo-Json -Depth 100
+    [System.IO.File]::WriteAllText($ConfigFull, $ConfigJson + [Environment]::NewLine, $Utf8NoBom)
+}
+
 $Action = New-ScheduledTaskAction `
     -Execute $BinaryFull `
-    -Argument "-config `"$ConfigFull`" -music `"$MusicFull`"" `
+    -Argument "-config `"$ConfigFull`"" `
     -WorkingDirectory (Split-Path -Parent $BinaryFull)
 $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $Settings = New-ScheduledTaskSettingsSet `

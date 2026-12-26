@@ -1479,17 +1479,161 @@ func (c *Client) playerActionMedia(ctx context.Context, device model.Device, med
 
 // stopNativeTTS asks the speaker's mibrain service to cancel its own voice
 // reply. This is separate from mediaplayer playback on models where the native
-// assistant TTS runs in the mibrain channel; firmware that does not expose the
-// method returns an error which is intentionally ignored.
-func (c *Client) stopNativeTTS(ctx context.Context, device model.Device) {
-	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+// assistant TTS runs in the mibrain channel.
+func (c *Client) stopNativeTTS(ctx context.Context, device model.Device) error {
+	reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	if _, err := c.ubusRequestQuiet(reqCtx, device.DeviceID, "stop_tts", "mibrain", map[string]any{}); err != nil {
 		c.log().Debug("小爱原生 TTS 停止指令不可用",
 			"hardware", device.Hardware,
 			"error", shortText(err.Error()),
 		)
+		return err
 	}
+	return nil
+}
+
+// StopNativeVoice interrupts the speaker's native XiaoAi reply if one is
+// playing. It checks playback state first so a silent speaker is left alone,
+// prefers mibrain stop_tts (which does not touch media playback), and falls
+// back to a mediaplayer stop on both namespaces when stop_tts fails or is slow
+// and allowMedia is true.
+func (c *Client) StopNativeVoice(ctx context.Context, did string, allowMedia bool) (bool, error) {
+	device, err := c.deviceByDID(ctx, did)
+	if err != nil {
+		return false, err
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	playing, err := c.nativeVoicePlaying(queryCtx, device)
+	if err != nil {
+		return false, err
+	}
+	if !playing {
+		return false, nil
+	}
+	stopCtx, cancelStop := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelStop()
+	if !allowMedia {
+		if err := c.stopNativeTTS(stopCtx, device); err == nil {
+			return true, nil
+		}
+		return false, nil
+	}
+	ttsResult := make(chan error, 1)
+	go func() {
+		ttsResult <- c.stopNativeTTS(stopCtx, device)
+	}()
+	select {
+	case err := <-ttsResult:
+		if err == nil {
+			return true, nil
+		}
+	case <-time.After(400 * time.Millisecond):
+	case <-stopCtx.Done():
+		return false, stopCtx.Err()
+	}
+	mediaOrder := []string{"app_ios", "common"}
+	if _, ok := commonMediaControlModels[device.Hardware]; ok {
+		mediaOrder = []string{"common", "app_ios"}
+	}
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		lastErr error
+		success bool
+	)
+	for _, media := range mediaOrder {
+		media := media
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, callErr := c.ubusRequestQuiet(stopCtx, device.DeviceID, "player_play_operation", "mediaplayer", map[string]any{
+				"action": "stop",
+				"media":  media,
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if callErr == nil {
+				success = true
+			} else if lastErr == nil {
+				lastErr = callErr
+			}
+		}()
+	}
+	wg.Wait()
+	if success {
+		return true, nil
+	}
+	select {
+	case err := <-ttsResult:
+		if err == nil {
+			return true, nil
+		}
+	default:
+	}
+	if lastErr != nil {
+		return false, lastErr
+	}
+	return false, errors.New("停止小爱原生播放失败")
+}
+
+func (c *Client) nativeVoicePlaying(ctx context.Context, device model.Device) (bool, error) {
+	mediaOrder := []string{"app_ios"}
+	if _, ok := commonMediaControlModels[device.Hardware]; ok {
+		mediaOrder = []string{"common", "app_ios"}
+	}
+	var (
+		lastErr     error
+		gotResponse bool
+	)
+	for _, media := range mediaOrder {
+		reqCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		data, err := c.ubusRequest(reqCtx, device.DeviceID, "player_get_play_status", "mediaplayer", map[string]any{"media": media})
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		gotResponse = true
+		if playStatusPlaying(parsePlayStatusInfo(data)) {
+			return true, nil
+		}
+	}
+	if gotResponse {
+		return false, nil
+	}
+	if lastErr != nil {
+		return false, lastErr
+	}
+	return false, nil
+}
+
+func playStatusPlaying(info map[string]any) bool {
+	if info == nil {
+		return false
+	}
+	value, ok := info["status"]
+	if !ok {
+		return false
+	}
+	switch v := value.(type) {
+	case float64:
+		return int(v) == 1
+	case int:
+		return v == 1
+	case int64:
+		return v == 1
+	case json.Number:
+		if parsed, err := v.Int64(); err == nil {
+			return parsed == 1
+		}
+	case string:
+		if parsed, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			return parsed == 1
+		}
+	}
+	return false
 }
 
 func (c *Client) Stop(ctx context.Context, did string) error {

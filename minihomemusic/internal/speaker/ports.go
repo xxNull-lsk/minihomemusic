@@ -61,6 +61,11 @@ type DeviceService interface {
 	StartQRLogin(ctx context.Context) (QRStart, error)
 	QRStatus(id string) (QRStatus, error)
 	TTS(ctx context.Context, did, text string) error
+	// StopNativeVoice stops a native XiaoAi voice reply that is currently
+	// playing and reports whether one was found and stopped. When allowMedia
+	// is true, implementations may fall back to stopping mediaplayer playback
+	// on firmware that does not support mibrain stop_tts.
+	StopNativeVoice(ctx context.Context, did string, allowMedia bool) (bool, error)
 	PlayerStatus(ctx context.Context, did string) (map[string]any, error)
 	LatestConversation(ctx context.Context, deviceID, hardware string) ([]ConversationRecord, error)
 }

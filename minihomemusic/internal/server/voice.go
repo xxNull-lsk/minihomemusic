@@ -683,6 +683,15 @@ func (s *Server) interruptSpeakerNativeResponse(ctx context.Context, device mode
 	if strings.TrimSpace(device.DID) == "" {
 		return
 	}
+	if svc := s.getDeviceService(); svc != nil {
+		stopCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		_, err := svc.StopNativeVoice(stopCtx, device.DID, true)
+		cancel()
+		if err == nil {
+			return
+		}
+		s.logger.Debug("停止小爱原生语音失败", "did", device.DID, "error", err.Error())
+	}
 	ctrl := s.getSpeakerController()
 	if ctrl == nil {
 		return
@@ -694,8 +703,143 @@ func (s *Server) interruptSpeakerNativeResponse(ctx context.Context, device mode
 	}
 }
 
+var (
+	nativeReplyPollInterval = 120 * time.Millisecond
+	nativeReplyWaitWindow   = 1200 * time.Millisecond
+)
+
+// nativeReplySuppression tracks one attempt to silence the speaker's own
+// XiaoAi reply for a handled voice command. A background guard stops the reply
+// as soon as it becomes active while the command runs; before MiniHomeMusic
+// speaks or plays, it waits briefly for a reply that has not started yet so
+// stale native answers do not overlap the response.
+type nativeReplySuppression struct {
+	query       string
+	device      model.Device
+	expectReply bool
+	allowMedia  bool
+	stop        chan struct{}
+	stopped     chan struct{}
+	done        chan struct{}
+	cancel      context.CancelFunc
+	finished    bool
+}
+
+type nativeReplySuppressionKey struct{}
+
+func withNativeReplySuppression(ctx context.Context, sup *nativeReplySuppression) context.Context {
+	if sup == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, nativeReplySuppressionKey{}, sup)
+}
+
+func nativeReplySuppressionFromContext(ctx context.Context) *nativeReplySuppression {
+	sup, _ := ctx.Value(nativeReplySuppressionKey{}).(*nativeReplySuppression)
+	return sup
+}
+
+func nativeReplySuppressionAllowMedia(intent string, playbackActive bool) bool {
+	switch intent {
+	case "play_song", "play_flexible", "play_artist", "play_playlist", "stop":
+		return true
+	}
+	return !playbackActive
+}
+
+func (s *Server) speakerPlaybackActive(did string) bool {
+	if s.player == nil || strings.TrimSpace(did) == "" {
+		return false
+	}
+	state := s.player.State()
+	return state.Playing && state.Target == player.TargetSpeaker && state.DeviceDID == did
+}
+
+func (s *Server) tryStopNativeVoice(ctx context.Context, device model.Device, allowMedia bool) (bool, error) {
+	svc := s.getDeviceService()
+	if svc == nil {
+		return false, errors.New("设备服务不可用")
+	}
+	stopCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	return svc.StopNativeVoice(stopCtx, device.DID, allowMedia)
+}
+
+func (s *Server) startNativeReplySuppression(ctx context.Context, device model.Device, query string, expectReply, allowMedia bool) *nativeReplySuppression {
+	sup := &nativeReplySuppression{
+		query:       query,
+		device:      device,
+		expectReply: expectReply,
+		allowMedia:  allowMedia,
+		stop:        make(chan struct{}),
+		stopped:     make(chan struct{}),
+		done:        make(chan struct{}),
+	}
+	guardCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	sup.cancel = cancel
+	go func() {
+		defer close(sup.done)
+		defer cancel()
+		for {
+			stopped, err := s.tryStopNativeVoice(guardCtx, device, allowMedia)
+			if err != nil {
+				s.logger.Debug("检查小爱原生语音状态失败", "did", device.DID, "error", err.Error())
+			}
+			if stopped {
+				close(sup.stopped)
+				s.logger.Info("已停止小爱原生语音回复", "did", device.DID, "query", query, "stage", "matched")
+				return
+			}
+			if !expectReply || !allowMedia {
+				return
+			}
+			select {
+			case <-sup.stop:
+				return
+			case <-guardCtx.Done():
+				return
+			case <-time.After(nativeReplyPollInterval):
+			}
+		}
+	}()
+	return sup
+}
+
+func (s *Server) finishNativeReplySuppression(ctx context.Context, sup *nativeReplySuppression) {
+	if sup == nil || sup.finished {
+		return
+	}
+	sup.finished = true
+	defer func() {
+		if sup.cancel != nil {
+			sup.cancel()
+		}
+		close(sup.stop)
+		select {
+		case <-sup.done:
+		case <-ctx.Done():
+		}
+	}()
+	if sup.expectReply && sup.allowMedia {
+		timer := time.NewTimer(nativeReplyWaitWindow)
+		defer timer.Stop()
+		select {
+		case <-sup.stopped:
+		case <-sup.done:
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		return
+	}
+	select {
+	case <-sup.done:
+	case <-ctx.Done():
+	}
+}
+
 // speakVoiceFeedback reports a matched voice plugin result on the speaker.
 func (s *Server) speakVoiceFeedback(ctx context.Context, device model.Device, text string) {
+	s.finishNativeReplySuppression(ctx, nativeReplySuppressionFromContext(ctx))
 	text = strings.TrimSpace(text)
 	if text == "" || strings.TrimSpace(device.DID) == "" {
 		return
@@ -723,6 +867,9 @@ func (s *Server) playOnSpeaker(ctx context.Context, device model.Device, queue [
 	}
 	if index < 0 || index >= len(queue) {
 		index = 0
+	}
+	if sup := nativeReplySuppressionFromContext(ctx); sup != nil {
+		s.finishNativeReplySuppression(ctx, sup)
 	}
 	// Stop any native XiaoAi response/playback before replacing it with our stream.
 	s.interruptSpeakerNativeResponse(ctx, device)
@@ -838,8 +985,9 @@ func voiceArtistTracks(tracks []model.Track, query string) []model.Track {
 type voiceAuditContextKey struct{}
 
 type voiceAuditInfo struct {
-	source string
-	r      *http.Request
+	source       string
+	r            *http.Request
+	nativeAnswer string
 }
 
 // handleVoiceQuery parses and executes one spoken command. A zero intent with
@@ -916,13 +1064,24 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 	}
 	if intent == "" {
 		fromSpeaker := auditInfo.source == "speaker"
+		var sup *nativeReplySuppression
 		if result, pluginErr, matched, info := s.runVoicePluginQuery(ctx, device, query, func() {
 			if fromSpeaker {
-				s.interruptSpeakerNativeResponse(ctx, device)
+				sup = s.startNativeReplySuppression(
+					ctx,
+					device,
+					query,
+					strings.TrimSpace(auditInfo.nativeAnswer) != "",
+					true,
+				)
 			}
 		}); matched {
 			pluginInfo = info
 			if fromSpeaker {
+				if sup != nil {
+					ctx = withNativeReplySuppression(ctx, sup)
+					defer s.finishNativeReplySuppression(ctx, sup)
+				}
 				feedback := result
 				if pluginErr != nil {
 					feedback = pluginErr.Error()
@@ -936,6 +1095,17 @@ func (s *Server) handleVoiceQuery(ctx context.Context, device model.Device, quer
 		return "", "", nil
 	}
 	s.logger.Info("语音指令匹配", "did", device.DID, "query", query, "intent", intent, "arg", arg)
+	if auditInfo.source == "speaker" {
+		sup := s.startNativeReplySuppression(
+			ctx,
+			device,
+			query,
+			strings.TrimSpace(auditInfo.nativeAnswer) != "",
+			nativeReplySuppressionAllowMedia(intent, s.speakerPlaybackActive(device.DID)),
+		)
+		ctx = withNativeReplySuppression(ctx, sup)
+		defer s.finishNativeReplySuppression(ctx, sup)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	lib := s.getLibrary()
@@ -1149,7 +1319,7 @@ func sleepWithContext(ctx context.Context, delay time.Duration) bool {
 }
 
 func (s *Server) voiceLoop(ctx context.Context) {
-	s.logger.Info("语音口令轮询已启动", "interval", "2s")
+	s.logger.Info("语音口令轮询已启动", "interval", "1s")
 	lastTimes := make(map[string]int64)
 	var lastErrAt time.Time
 	var lastErrText string
@@ -1175,7 +1345,7 @@ func (s *Server) voiceLoop(ctx context.Context) {
 		if _, seen := lastTimes[device.DID]; !seen {
 			lastTimes[device.DID] = time.Now().UnixMilli()
 			s.logger.Info("语音口令开始监听设备",
-				"did", device.DID, "name", device.Name, "hardware", device.Hardware, "interval", "2s")
+				"did", device.DID, "name", device.Name, "hardware", device.Hardware, "interval", "1s")
 		}
 
 		pollCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -1209,7 +1379,10 @@ func (s *Server) voiceLoop(ctx context.Context) {
 				continue
 			}
 			s.logger.Info("语音识别到新指令", "did", device.DID, "query", query)
-			voiceCtx := context.WithValue(ctx, voiceAuditContextKey{}, voiceAuditInfo{source: "speaker"})
+			voiceCtx := context.WithValue(ctx, voiceAuditContextKey{}, voiceAuditInfo{
+				source:       "speaker",
+				nativeAnswer: record.Answer,
+			})
 			intent, result, handleErr := s.handleVoiceQuery(voiceCtx, device, query, cfg)
 			if handleErr != nil {
 				s.logger.Warn("语音指令执行失败", "query", query, "intent", intent, "error", handleErr.Error())
@@ -1219,7 +1392,7 @@ func (s *Server) voiceLoop(ctx context.Context) {
 				s.logger.Info("语音指令执行完成", "query", query, "intent", intent, "result", result)
 			}
 		}
-		if !sleepWithContext(ctx, 2*time.Second) {
+		if !sleepWithContext(ctx, 1*time.Second) {
 			return
 		}
 	}

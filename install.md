@@ -59,7 +59,7 @@ sudo ./install.sh
 
 - 未显式指定 `--prefix` 时，脚本会从现有 systemd / launchd 服务配置中识别原安装目录，避免旧版本装在自定义目录时被重复安装到默认目录。
 - 保留已有 `conf/` 目录（`setting.json`、`.mi.token`、`favorites.json`、`plugins/`、`voice_plugins/` 等）和音乐目录，不会覆盖访问账号、收藏与插件数据。
-- 未显式指定 `--music`、`--port`、`--listen` 时，沿用现有服务定义或后台进程中的启动参数；显式传入的选项优先。
+- 未显式指定 `--music`、`--port`、`--listen` 时，沿用现有服务定义或后台进程中的启动参数；显式传入的选项优先。`--music` 会写入 `conf/setting.json` 的 `music_path`，配置文件中的自定义音乐目录优先于旧服务的 `-music` 启动参数。
 - 旧版本程序会备份为 `<安装目录>/minihomemusic.bak`，新程序先写入同目录临时文件再原子替换，避免中断留下损坏文件。
 - 新版本服务启动后会检查运行状态；如启动失败，自动恢复 `minihomemusic.bak` 并尝试重启旧版本服务，同时返回非零退出码。
 - 旧版本生成的 `setting.json` 在新程序首次启动时会自动补齐/迁移新字段，迁移后的文件仍保留原权限；原配置会先备份为 `conf/setting.json.bak`。
@@ -109,7 +109,7 @@ cd ..
 | 选项 | 说明 |
 | --- | --- |
 | `-d, --dir, --prefix DIR` | 安装目录。root 默认 `/opt/minihomemusic`，普通用户默认 `~/minihomemusic` |
-| `-m, --music DIR` | 音乐目录，默认 `<安装目录>/music`。如果指定已有音乐文件夹，建议确认其中的文件可被当前服务用户读写 |
+| `-m, --music DIR` | 音乐目录，默认 `<安装目录>/music`；目录会写入 `conf/setting.json` 的 `music_path`。如果指定已有音乐文件夹，建议确认其中的文件可被当前服务用户读写 |
 | `-p, --port PORT` | 在服务启动参数中追加 `-port PORT`；不指定时使用配置文件中的端口（默认 `8090`） |
 | `--listen ADDR` | 在服务启动参数中追加 `-listen ADDR`（如 `0.0.0.0`、`127.0.0.1`） |
 | `--background` | 不安装 systemd / launchd 服务，直接使用 `nohup` 在后台运行 |

@@ -32,7 +32,6 @@ func run() int {
 	flags := flag.NewFlagSet("MiniHomeMusic", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	configPath := flags.String("config", config.DefaultPath(), "配置文件路径 (setting.json)")
-	musicPath := flags.String("music", "", "音乐目录（运行时覆盖配置）")
 	listen := flags.String("listen", "", "监听地址（运行时覆盖配置，如 0.0.0.0 或 127.0.0.1）")
 	portFlag := flags.Int("port", 0, "监听端口（运行时覆盖配置）")
 	showVersion := flags.Bool("version", false, "显示版本并退出")
@@ -40,7 +39,7 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "MiniHomeMusic（小家音乐台）- 本地音乐库 + 在线搜歌 + 小爱音箱控制\n\n用法:\n  minihomemusic [选项]\n\n选项:\n")
 		flags.PrintDefaults()
 	}
-	if err := flags.Parse(os.Args[1:]); err != nil {
+	if err := flags.Parse(stripLegacyMusicFlag(os.Args[1:])); err != nil {
 		return 2
 	}
 	if *showVersion {
@@ -65,7 +64,7 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "加载配置失败:", err)
 		return 1
 	}
-	applyRuntimeOverrides(cfg, *musicPath, *listen, *portFlag, flags)
+	applyRuntimeOverrides(cfg, *listen, *portFlag, flags)
 
 	srv, err := server.New(cfg, version, logger)
 	if err != nil {
@@ -213,11 +212,7 @@ func listenWithRestartRetry(addr string) (net.Listener, error) {
 	return nil, err
 }
 
-func applyRuntimeOverrides(cfg *config.Store, musicFlag, listenFlag string, portFlag int, flags *flag.FlagSet) {
-	music := musicFlag
-	if music == "" {
-		music = envFirst("MINIHOMEMUSIC_MUSIC_PATH", "MIMUSIC_MUSIC_PATH")
-	}
+func applyRuntimeOverrides(cfg *config.Store, listenFlag string, portFlag int, flags *flag.FlagSet) {
 	bind := listenFlag
 	if bind == "" {
 		bind = envFirst("MINIHOMEMUSIC_BIND", "MIMUSIC_BIND")
@@ -230,13 +225,10 @@ func applyRuntimeOverrides(cfg *config.Store, musicFlag, listenFlag string, port
 			}
 		}
 	}
-	if music == "" && bind == "" && port == 0 {
+	if bind == "" && port == 0 {
 		return
 	}
 	cfg.Override(func(c *config.Config) {
-		if music != "" {
-			c.MusicPath = music
-		}
 		if bind != "" {
 			c.Bind = bind
 		}
@@ -245,6 +237,27 @@ func applyRuntimeOverrides(cfg *config.Store, musicFlag, listenFlag string, port
 		}
 	})
 	_ = flags
+}
+
+// stripLegacyMusicFlag drops the removed -music argument so existing service
+// units that still pass it keep starting; the music directory now comes only
+// from setting.json / the settings API.
+func stripLegacyMusicFlag(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-music" || arg == "--music" {
+			if i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-music=") || strings.HasPrefix(arg, "--music=") {
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out
 }
 
 func envFirst(names ...string) string {

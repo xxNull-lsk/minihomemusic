@@ -41,8 +41,8 @@ go test -race ./internal/server
 Run a built binary:
 
 ```bash
-./bin/minihomemusic -config ./conf/setting.json -music ./music
-# flags: -config -music -listen -port -version; env MINIHOMEMUSIC_* (legacy MIMUSIC_* still read)
+./bin/minihomemusic -config ./conf/setting.json
+# flags: -config -listen -port -version (music directory comes from setting.json / settings API); env MINIHOMEMUSIC_* (legacy MIMUSIC_* still read)
 ```
 
 Packaging (from repo root): `./package.sh` (or `make package`) builds the frontend once and cross-compiles all supported platforms by default (Linux amd64/arm64/armv7, macOS amd64/arm64, Windows amd64/arm64) into `dist/minihomemusic-v<ver>-<platform>` raw binaries plus `.tar.gz`/`.zip` release archives, a host symlink when applicable, and `SHA256SUMS`. Pass targets such as `./package.sh linux/arm64 windows/amd64`, `TARGETS=...`, `host`, or `GOOS/GOARCH` to build a subset. It also increments the last number in root `VERSION` on success — be aware of this side effect. Build version is injected via `-X main.version=$(VERSION)`.

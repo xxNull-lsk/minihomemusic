@@ -127,6 +127,11 @@ func (a *Adapter) TTS(ctx context.Context, did, text string) error {
 	return mapError(a.client.TTS(ctx, did, text))
 }
 
+func (a *Adapter) StopNativeVoice(ctx context.Context, did string, allowMedia bool) (bool, error) {
+	stopped, err := a.client.StopNativeVoice(ctx, did, allowMedia)
+	return stopped, mapError(err)
+}
+
 func (a *Adapter) PlayerStatus(ctx context.Context, did string) (map[string]any, error) {
 	status, err := a.client.PlayerStatus(ctx, did)
 	return status, mapError(err)

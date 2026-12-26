@@ -9,8 +9,6 @@
     <string>/usr/local/bin/minihomemusic</string>
     <string>-config</string>
     <string>/usr/local/etc/minihomemusic/setting.json</string>
-    <string>-music</string>
-    <string>/Users/Shared/Music</string>
   </array>
   <key>WorkingDirectory</key>
   <string>/usr/local/etc/minihomemusic</string>
