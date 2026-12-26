@@ -11,6 +11,8 @@
 //
 // 支持的口令示例：
 //   打开客厅灯 / 关闭客厅灯 / 开客厅灯 / 关客厅灯
+//   打开客厅灯组 / 关闭客厅灯组（多个设备组成的设备组）
+//   关闭餐厅所有的灯 / 打开餐厅所有的灯 / 关闭所有灯（按房间或全屋批量控制）
 //   把客厅灯亮度调到 50% / 客厅灯亮度百分之五十
 //   把主卧空调调到 26 度 / 主卧空调温度设为 26
 //   查询客厅灯状态 / 客厅灯怎么样了 / 客厅温度多少
@@ -28,6 +30,9 @@ const DEFAULTS = {
   // 设备别名由详情页面的“设备列表 / 保存别名”写入，格式 {"entity_id": "别名"}，
   // 例如 {"light.living_room":"客厅灯"}；也兼容旧格式 {"别名": "entity_id"} 或数组
   aliases: "",
+  // 设备组由详情页面的“设备组 / 保存设备组”写入，格式 {"设备组名称": ["entity_id1", "entity_id2"]}，
+  // 例如 {"客厅灯组": ["light.living_room", "light.living_strip"]}
+  groups: "",
   // 可在界面“语音指令关键词”中修改的默认口令关键词（用逗号分隔）
   onWords: "打开,开启,启动,开",
   offWords: "关闭,关掉,关上,停用,关",
@@ -63,6 +68,44 @@ const CONTROL_DOMAINS = {
   valve: true,
   lawn_mower: true,
   group: true
+};
+
+// 按房间批量控制时识别的设备类别（“关闭餐厅所有的灯”“打开所有空调”等）。
+// "__controllable__" 表示所有可控设备。
+const CATEGORY_DOMAINS = {
+  "灯光": ["light"],
+  "电灯": ["light"],
+  "照明": ["light"],
+  "灯饰": ["light"],
+  "灯": ["light"],
+  "空调": ["climate"],
+  "温控": ["climate", "water_heater"],
+  "热水器": ["water_heater"],
+  "窗帘": ["cover"],
+  "门窗": ["cover"],
+  "插座": ["switch"],
+  "开关": ["switch"],
+  "电扇": ["fan"],
+  "风扇": ["fan"],
+  "加湿器": ["humidifier"],
+  "扫地机器人": ["vacuum"],
+  "扫地机": ["vacuum"],
+  "门锁": ["lock"],
+  "智能设备": ["__controllable__"],
+  "电器": ["__controllable__"],
+  "设备": ["__controllable__"]
+};
+
+// 这些房间说法表示“整个家”，不做房间过滤。
+const GLOBAL_ROOM_WORDS = {
+  "家里": true,
+  "家中": true,
+  "家": true,
+  "全屋": true,
+  "全家": true,
+  "整屋": true,
+  "整个家": true,
+  "屋里": true
 };
 
 const STATE_LABELS = {
@@ -148,6 +191,99 @@ function configuredAliases(ctx) {
   }
   aliasCache = { raw: raw, parsed: parsed };
   return parsed;
+}
+
+let groupCache = { raw: null, parsed: [] };
+
+function configuredGroups(ctx) {
+  const raw = configString(ctx, "groups", DEFAULTS.groups);
+  if (raw === groupCache.raw) {
+    return groupCache.parsed;
+  }
+  const groups = [];
+  if (raw) {
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch (_) {
+      throw new Error("设备组配置不是有效 JSON，请重新在设备组中保存");
+    }
+    const indexByName = {};
+    const addGroup = function (name, rawTargets) {
+      const label = String(name === undefined || name === null ? "" : name).trim();
+      const key = normalizeName(label);
+      if (!key) {
+        return;
+      }
+      let source = rawTargets;
+      if (source && typeof source === "object" && !Array.isArray(source)) {
+        source = source.entities || source.members || source.devices || source.targets;
+      }
+      if (typeof source === "string") {
+        source = source.split(/[,，、\n]/);
+      }
+      if (!Array.isArray(source)) {
+        return;
+      }
+      const targets = [];
+      const seenTargets = {};
+      for (let i = 0; i < source.length; i++) {
+        const ref = String(source[i] === undefined || source[i] === null ? "" : source[i]).trim();
+        if (!ref || seenTargets[ref]) {
+          continue;
+        }
+        seenTargets[ref] = true;
+        targets.push(ref);
+      }
+      if (targets.length === 0) {
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(indexByName, key)) {
+        const existing = groups[indexByName[key]];
+        for (let i = 0; i < targets.length; i++) {
+          if (existing.targets.indexOf(targets[i]) < 0) {
+            existing.targets.push(targets[i]);
+          }
+        }
+        return;
+      }
+      indexByName[key] = groups.length;
+      groups.push({ name: label, targets: targets });
+    };
+
+    if (Array.isArray(data)) {
+      for (let i = 0; i < data.length; i++) {
+        const item = data[i];
+        if (!item || typeof item !== "object") {
+          continue;
+        }
+        addGroup(item.name || item.group || item.id, item);
+      }
+    } else if (data && typeof data === "object") {
+      const keys = Object.keys(data);
+      for (let i = 0; i < keys.length; i++) {
+        addGroup(keys[i], data[keys[i]]);
+      }
+    } else {
+      throw new Error("设备组配置必须是 JSON 对象，例如 {\"客厅灯组\":[\"light.a\",\"light.b\"]}");
+    }
+  }
+  groupCache = { raw: raw, parsed: groups };
+  return groups;
+}
+
+function groupTargetsFor(ctx, cleanName) {
+  const q = normalizeName(cleanName);
+  if (!q) {
+    return null;
+  }
+  const groups = configuredGroups(ctx);
+  for (let i = 0; i < groups.length; i++) {
+    if (normalizeName(groups[i].name) === q) {
+      return groups[i].targets;
+    }
+  }
+  return null;
 }
 
 function ensureConfigured(ctx) {
@@ -425,6 +561,273 @@ function resolveAliasEntities(states, targets) {
   return resolved;
 }
 
+function aliasNamesByEntity(ctx, states) {
+  const aliases = configuredAliases(ctx);
+  const stateIDs = {};
+  for (let i = 0; i < states.length; i++) {
+    stateIDs[states[i].entity_id] = true;
+  }
+  const map = {};
+  const push = function (entityID, name) {
+    const text = String(name === undefined || name === null ? "" : name).trim();
+    if (!stateIDs[entityID] || !text) {
+      return;
+    }
+    if (!map[entityID]) {
+      map[entityID] = [];
+    }
+    if (map[entityID].indexOf(text) < 0) {
+      map[entityID].push(text);
+    }
+  };
+  const keys = Object.keys(aliases);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const value = aliases[key];
+    if (stateIDs[key]) {
+      const names = Array.isArray(value) ? value : [value];
+      for (let j = 0; j < names.length; j++) {
+        push(key, names[j]);
+      }
+      continue;
+    }
+    const targets = Array.isArray(value) ? value : [value];
+    for (let j = 0; j < targets.length; j++) {
+      const target = String(targets[j] === undefined || targets[j] === null ? "" : targets[j]).trim();
+      if (target) {
+        push(target, key);
+      }
+    }
+  }
+  return map;
+}
+
+function resolveGroupMembers(ctx, states, targets, visitedGroups) {
+  visitedGroups = visitedGroups || {};
+  const stateByID = {};
+  for (let i = 0; i < states.length; i++) {
+    stateByID[states[i].entity_id] = states[i];
+  }
+  const resolved = [];
+  const seen = {};
+  const addEntity = function (entity) {
+    if (!entity || seen[entity.entity_id]) {
+      return false;
+    }
+    seen[entity.entity_id] = true;
+    resolved.push(entity);
+    return true;
+  };
+
+  for (let i = 0; i < targets.length; i++) {
+    const ref = String(targets[i] === undefined || targets[i] === null ? "" : targets[i]).trim();
+    if (!ref) {
+      continue;
+    }
+    if (stateByID[ref]) {
+      addEntity(stateByID[ref]);
+      continue;
+    }
+    const nestedTargets = groupTargetsFor(ctx, ref);
+    if (nestedTargets) {
+      const groupKey = normalizeName(ref);
+      if (!visitedGroups[groupKey]) {
+        visitedGroups[groupKey] = true;
+        const nested = resolveGroupMembers(ctx, states, nestedTargets, visitedGroups);
+        for (let j = 0; j < nested.length; j++) {
+          addEntity(nested[j]);
+        }
+      }
+      continue;
+    }
+    const aliasTargets = aliasTargetList(ctx, states, ref);
+    if (aliasTargets) {
+      const viaAlias = resolveAliasEntities(states, aliasTargets);
+      if (viaAlias.length > 0) {
+        for (let j = 0; j < viaAlias.length; j++) {
+          addEntity(viaAlias[j]);
+        }
+        continue;
+      }
+    }
+    const norm = normalizeName(ref);
+    if (!norm) {
+      continue;
+    }
+    let matched = false;
+    for (let j = 0; j < states.length; j++) {
+      const entity = states[j];
+      const dot = entity.entity_id.indexOf(".");
+      const objectID = dot >= 0 ? normalizeName(entity.entity_id.slice(dot + 1).replace(/_/g, "")) : "";
+      if (normalizeName(entity.name) === norm || (objectID && objectID === norm)) {
+        addEntity(entity);
+        matched = true;
+      }
+    }
+    if (matched) {
+      continue;
+    }
+  }
+  return resolved;
+}
+
+function parseAggregateIntent(rawName) {
+  let s = cleanArg(rawName);
+  if (!s) {
+    return null;
+  }
+  s = s.replace(/(?:都|全都|全部|全)$/, "");
+  const catWords = Object.keys(CATEGORY_DOMAINS).sort(function (a, b) {
+    return b.length - a.length;
+  });
+  let category = "";
+  for (let i = 0; i < catWords.length; i++) {
+    const word = catWords[i];
+    if (s.length >= word.length && s.slice(s.length - word.length) === word) {
+      category = word;
+      s = s.slice(0, s.length - word.length);
+      break;
+    }
+  }
+  let rest = s.replace(/[的\s\u3000]+$/g, "");
+  let hasQuantity = false;
+  const quantityMatch = /(?:所有|全部|全都|都|全)$/.exec(rest);
+  if (quantityMatch) {
+    hasQuantity = true;
+    rest = rest.slice(0, rest.length - quantityMatch[0].length);
+  }
+  rest = rest.replace(/[的\s\u3000]+$/g, "");
+  rest = rest.replace(/(?:里面|里|中|内)$/g, "");
+  rest = rest.replace(/^[的\s\u3000]+/g, "");
+  if (!category && !hasQuantity) {
+    return null;
+  }
+  const room = rest.trim();
+  const roomNorm = normalizeName(room);
+  const globalRoom = Boolean(roomNorm && GLOBAL_ROOM_WORDS[roomNorm]);
+  return {
+    room: globalRoom ? "" : room,
+    roomNorm: globalRoom ? "" : roomNorm,
+    category: category,
+    domains: category ? CATEGORY_DOMAINS[category] : null,
+    hasQuantity: hasQuantity
+  };
+}
+
+function entityResolutionLabels(entity, aliasMap) {
+  const labels = [entity.name];
+  const dot = entity.entity_id.indexOf(".");
+  if (dot >= 0) {
+    labels.push(entity.entity_id.slice(dot + 1).replace(/_/g, ""));
+  }
+  const aliases = aliasMap && aliasMap[entity.entity_id] ? aliasMap[entity.entity_id] : [];
+  for (let i = 0; i < aliases.length; i++) {
+    labels.push(aliases[i]);
+  }
+  return labels;
+}
+
+function entityMatchesAggregateDomain(entity, intent, labels) {
+  if (!intent.category) {
+    return Boolean(CONTROL_DOMAINS[entity.domain]);
+  }
+  const domains = intent.domains || [];
+  let lightLike = false;
+  for (let i = 0; i < domains.length; i++) {
+    const domain = domains[i];
+    if (domain === "__controllable__") {
+      if (CONTROL_DOMAINS[entity.domain]) {
+        return true;
+      }
+      continue;
+    }
+    if (domain === "light") {
+      lightLike = true;
+    }
+    if (entity.domain === domain) {
+      return true;
+    }
+  }
+  // 很多灯通过智能开关接入 Home Assistant（entity_id 是 switch.*），按名称识别为灯。
+  if (lightLike && entity.domain === "switch") {
+    for (let i = 0; i < labels.length; i++) {
+      if (/灯|lamp|light|照明/i.test(String(labels[i] || ""))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function resolveAggregateEntities(states, intent, aliasMap) {
+  const matched = [];
+  for (let i = 0; i < states.length; i++) {
+    const entity = states[i];
+    const labels = entityResolutionLabels(entity, aliasMap);
+    if (!entityMatchesAggregateDomain(entity, intent, labels)) {
+      continue;
+    }
+    if (intent.roomNorm) {
+      let roomMatched = false;
+      for (let j = 0; j < labels.length; j++) {
+        const label = normalizeName(labels[j]);
+        if (label && label.indexOf(intent.roomNorm) >= 0) {
+          roomMatched = true;
+          break;
+        }
+      }
+      if (!roomMatched) {
+        continue;
+      }
+    }
+    matched.push(entity);
+  }
+  return matched;
+}
+
+function resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap) {
+  const matched = resolveAggregateEntities(states, intent, aliasMap);
+  if (!intent.roomNorm) {
+    return matched;
+  }
+  // 允许用同名设备组定义一个房间：例如设备组“餐厅”包含各种设备，
+  // “关闭餐厅所有的灯”会取其中属于灯的成员。
+  const roomGroupTargets = groupTargetsFor(ctx, intent.room);
+  if (!roomGroupTargets) {
+    return matched;
+  }
+  const seen = {};
+  for (let i = 0; i < matched.length; i++) {
+    seen[matched[i].entity_id] = true;
+  }
+  const members = resolveGroupMembers(ctx, states, roomGroupTargets, {});
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i];
+    if (seen[member.entity_id]) {
+      continue;
+    }
+    const labels = entityResolutionLabels(member, aliasMap);
+    if (entityMatchesAggregateDomain(member, intent, labels)) {
+      seen[member.entity_id] = true;
+      matched.push(member);
+    }
+  }
+  return matched;
+}
+
+function aggregateMissingMessage(intent) {
+  if (intent.room && intent.category) {
+    return "没有找到“" + intent.room + "”里的" + intent.category;
+  }
+  if (intent.room) {
+    return "没有找到“" + intent.room + "”里的可控设备";
+  }
+  if (intent.category) {
+    return "没有找到可控的" + intent.category;
+  }
+  return "没有找到可控的智能设备";
+}
+
 function rankEntities(states, cleanName, includeAllDomains) {
   const matches = [];
   for (let i = 0; i < states.length; i++) {
@@ -450,6 +853,20 @@ function resolveEntities(ctx, rawName, includeAllDomains) {
   }
   let states = fetchStates(ctx, false);
 
+  // 1. 设备组优先：把组内所有设备一起返回。
+  const groupTargets = groupTargetsFor(ctx, name);
+  if (groupTargets) {
+    let resolved = resolveGroupMembers(ctx, states, groupTargets, {});
+    if (resolved.length === 0) {
+      states = fetchStates(ctx, true);
+      resolved = resolveGroupMembers(ctx, states, groupTargets, {});
+    }
+    if (resolved.length === 0) {
+      throw new Error("设备组“" + name + "”中没有找到可用设备");
+    }
+    return resolved;
+  }
+
   const aliasTargets = aliasTargetList(ctx, states, name);
   if (aliasTargets) {
     let resolved = resolveAliasEntities(states, aliasTargets);
@@ -463,13 +880,35 @@ function resolveEntities(ctx, rawName, includeAllDomains) {
     return resolved;
   }
 
+  // 2. 明确的批量指令（“关闭餐厅所有的灯”“关闭所有灯”“打开全部设备”）。
+  const intent = parseAggregateIntent(name);
+  let aliasMap = null;
+  if (intent && intent.hasQuantity) {
+    aliasMap = aliasNamesByEntity(ctx, states);
+    let aggregated = resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap);
+    if (aggregated.length === 0) {
+      states = fetchStates(ctx, true);
+      aliasMap = aliasNamesByEntity(ctx, states);
+      aggregated = resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap);
+    }
+    if (aggregated.length === 0) {
+      throw new Error(aggregateMissingMessage(intent));
+    }
+    return aggregated;
+  }
+
   let matches = rankEntities(states, name, includeAllDomains);
   if (matches.length === 0) {
     // 设备可能是刚添加到 Home Assistant 的，强制刷新一次缓存再查找。
     states = fetchStates(ctx, true);
     matches = rankEntities(states, name, includeAllDomains);
-  }
-  if (matches.length === 0) {
+    if (matches.length === 0 && intent && (intent.category || intent.roomNorm)) {
+      aliasMap = aliasNamesByEntity(ctx, states);
+      const aggregated = resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap);
+      if (aggregated.length > 0) {
+        return aggregated;
+      }
+    }
     throw new Error("没有找到名为“" + name + "”的设备");
   }
   const topScore = matches[0].score;
@@ -477,6 +916,14 @@ function resolveEntities(ctx, rawName, includeAllDomains) {
   for (let i = 0; i < matches.length; i++) {
     if (matches[i].score === topScore) {
       top.push(matches[i].entity);
+    }
+  }
+  // “餐厅灯”“客厅灯”没有精确同名设备时，按房间 + 类别批量匹配。
+  if (topScore < 1000 && intent && (intent.category || intent.roomNorm)) {
+    aliasMap = aliasNamesByEntity(ctx, states);
+    const aggregated = resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap);
+    if (aggregated.length > 0) {
+      return aggregated;
     }
   }
   if (top.length > 1) {
@@ -541,9 +988,10 @@ function toggleEntities(ctx, entities, on) {
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     const service = serviceForToggle(entity, on);
-    const key = entity.domain + "/" + service;
+    const callDomain = entity.domain === "group" ? "homeassistant" : entity.domain;
+    const key = callDomain + "/" + service;
     if (!groups[key]) {
-      groups[key] = { domain: entity.domain, service: service, ids: [], names: [] };
+      groups[key] = { domain: callDomain, service: service, ids: [], names: [] };
       order.push(key);
     }
     groups[key].ids.push(entity.entity_id);
@@ -584,12 +1032,14 @@ function setBrightness(ctx, rawName, rawValue) {
   }
   const entities = resolveEntities(ctx, rawName, false);
   ensureAvailable(entities);
+  for (let i = 0; i < entities.length; i++) {
+    if (entities[i].domain !== "light") {
+      throw new Error("“" + entities[i].name + "”不是灯光设备，不能调节亮度");
+    }
+  }
   const messages = [];
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
-    if (entity.domain !== "light") {
-      throw new Error("“" + entity.name + "”不是灯光设备，不能调节亮度");
-    }
     if (percent === 0) {
       callService(ctx, "light", "turn_off", { entity_id: entity.entity_id });
       messages.push("已关闭" + entity.name);
@@ -611,12 +1061,15 @@ function setTemperature(ctx, rawName, rawValue) {
   }
   const entities = resolveEntities(ctx, rawName, false);
   ensureAvailable(entities);
-  const messages = [];
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     if (entity.domain !== "climate" && entity.domain !== "water_heater") {
       throw new Error("“" + entity.name + "”不是空调或温控设备，不能设置温度");
     }
+  }
+  const messages = [];
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
     callService(ctx, entity.domain, "set_temperature", {
       entity_id: entity.entity_id,
       temperature: value
@@ -798,6 +1251,22 @@ function matchDynamicQuery(ctx, query) {
     return { id: "turn_off", arg: offArg, match: [q, offArg] };
   }
 
+  // 后置开关说法：“把餐厅的灯都关掉”“客厅灯打开”“餐厅所有灯全部关闭”。
+  const suffixOnPattern = wordsPattern(onWords);
+  let suffix = new RegExp(
+    "^(?:把|将)?(.+?)(?:都|全部|全都|全)?(?:" + suffixOnPattern + ")$"
+  ).exec(q);
+  if (suffix && suffix[1].trim()) {
+    return { id: "turn_on", arg: suffix[1].trim(), match: [q, suffix[1].trim()] };
+  }
+  const suffixOffPattern = wordsPattern(offWords);
+  suffix = new RegExp(
+    "^(?:把|将)?(.+?)(?:都|全部|全都|全)?(?:" + suffixOffPattern + ")$"
+  ).exec(q);
+  if (suffix && suffix[1].trim()) {
+    return { id: "turn_off", arg: suffix[1].trim(), match: [q, suffix[1].trim()] };
+  }
+
   const setPattern = wordsPattern(configuredWords(ctx, "setWords", DEFAULTS.setWords));
   const queryPattern = wordsPattern(configuredWords(ctx, "queryWords", DEFAULTS.queryWords));
   let m = new RegExp(
@@ -853,18 +1322,18 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "Home Assistant 语音控制",
-  version: "1.0.0",
+  version: "1.1.0",
   author: "MiniHomeMusic",
-  description: "让小爱音箱听懂你的话，用来打开、关闭、查询和调节 Home Assistant 里的灯光、空调、插座、窗帘等智能家居设备",
+  description: "让小爱音箱听懂你的话，用来打开、关闭、查询和调节 Home Assistant 里的灯光、空调、插座、窗帘等智能家居设备，支持设备组和按房间批量控制",
   help: {
-    intro: "装好并填好 Home Assistant 地址和令牌后，就可以直接对小爱音箱说“打开客厅灯”“把主卧空调调到 26 度”来控制家里的智能设备。",
+    intro: "装好并填好 Home Assistant 地址和令牌后，就可以直接对小爱音箱说“打开客厅灯”“把主卧空调调到 26 度”“关闭餐厅所有的灯”，也可以把多个设备设成设备组后一句口令一起控制。",
     sections: [
       {
         title: "首次使用（4 步）",
         items: [
           "在 Home Assistant 网页左下角点击个人头像 → 个人资料 → 安全 → 长期访问令牌，创建一个令牌并复制。",
           "切到本页的“插件配置”标签页，在“连接配置”填入 Home Assistant 地址（例如 http://192.168.1.10:8123）和刚才复制的长期访问令牌，点击“保存插件配置”。",
-          "保存后，在同一页的“设备列表”点击“刷新设备列表”，确认能看到家里的设备；需要的话可以给设备填写简短别名（例如“客厅灯”）并点击“保存别名”。",
+          "保存后，在同一页的“设备列表”点击“刷新设备列表”，确认能看到家里的设备；需要的话可以给设备填写简短别名（例如“客厅灯”）并点击“保存别名”；也可以在“设备组”里勾选多个设备创建“客厅灯组”并点击“保存设备组”。",
           "返回“系统设置 → 语音插件”列表，在页面下方的“测试语音指令”输入“打开客厅灯”测试；成功后就可以直接对小爱音箱说这句话。"
         ]
       },
@@ -872,24 +1341,28 @@ module.exports = {
         title: "可以怎么用",
         items: [
           "开关和调节：打开客厅灯、关闭客厅灯、把客厅灯亮度调到 60%、把主卧空调调到 26 度。",
-          "查询状态：查询客厅灯状态、客厅温度多少、主卧空调怎么样了。",
+          "设备组：在“设备组”里把多个设备设成一个组（例如“客厅灯组”），之后说“打开客厅灯组”“关闭客厅灯组”“把客厅灯组亮度调到 50%”即可同时控制组内所有设备。",
+          "按房间批量控制：关闭餐厅所有的灯、打开餐厅所有的灯、关闭所有灯、把餐厅的灯都关掉；也可以说“打开所有设备”控制家里全部可控设备。",
+          "查询状态：查询客厅灯状态、客厅灯组状态、餐厅所有的灯状态、客厅温度多少、主卧空调怎么样了。",
           "查看设备：家里有哪些设备。",
           "更多说法见“语音指令”标签页；如果习惯别的说法，可以在“插件配置”里修改对应关键词。"
         ]
       },
       {
-        title: "设备别名",
+        title: "设备别名与设备组",
         items: [
           "Home Assistant 里的设备名称太长或不好读时，可以在“设备列表”里给它起一个简短别名，例如把 light.living_room 叫作“客厅灯”，之后直接说“打开客厅灯”即可。",
-          "别名和 Home Assistant 里的设备一一对应保存；如果有两个同名设备，请用更具体的别名区分，例如“客厅主灯”“书房台灯”。"
+          "需要一次控制多个设备时，在“设备组”里填写组名并勾选设备，点击“保存设备组”；之后用组名发指令，组内所有设备会一起执行。",
+          "别名和设备组都保存在插件配置的 aliases / groups 中；如果有两个同名设备，请用更具体的别名区分，例如“客厅主灯”“书房台灯”。"
         ]
       },
       {
         title: "遇到问题",
         items: [
-          "语音没反应或提示找不到设备：先在“设备列表”点击“刷新设备列表”，再确认插件已启用、设备别名填写正确。",
+          "语音没反应或提示找不到设备：先在“设备列表”点击“刷新设备列表”，再确认插件已启用、设备别名或设备组填写正确。",
           "提示认证失败：长期访问令牌可能已失效，请在 Home Assistant 重新创建一个令牌并保存插件配置。",
           "Home Assistant 里新增、改名或删除了设备：对小爱音箱说“刷新智能家居设备”，或在“设备列表”点击“刷新设备列表”。",
+          "按房间批量控制没找到设备：确认设备名称或别名里包含房间名（例如“餐厅灯”“餐厅吊灯”），或把设备加入设备组后用组名控制。",
           "无法连接 Home Assistant：确认当前的电脑或服务器能打开填写的地址和端口，地址需要以 http:// 或 https:// 开头。",
           "提示设备当前不可用（unavailable）：设备在 Home Assistant 中已离线，Home Assistant 收到指令也不会执行操作或写日志；请检查设备电源、米家 / Home Assistant 集成连接后重试。"
         ]
@@ -1016,9 +1489,13 @@ module.exports = {
     },
     {
       id: "turn_on",
-      description: "打开灯光、插座、空调、窗帘等设备",
-      match: [/^(?:打开|开启|启动)(.+)$/, /^开(.+)$/],
-      examples: ["打开客厅灯", "开启咖啡机"],
+      description: "打开灯光、插座、空调、窗帘等设备；也说设备组或“餐厅所有的灯”“所有灯”批量打开",
+      match: [
+        /^(?:打开|开启|启动)(.+)$/,
+        /^开(.+)$/,
+        /^(?:把|将)?(.+?)(?:都|全部|全都|全)?(?:打开|开启|启动|开)$/
+      ],
+      examples: ["打开客厅灯", "打开客厅灯组", "打开餐厅所有的灯"],
       handler(ctx, match) {
         const entities = resolveEntities(ctx, match[1], false);
         return toggleEntities(ctx, entities, true);
@@ -1026,9 +1503,13 @@ module.exports = {
     },
     {
       id: "turn_off",
-      description: "关闭灯光、插座、空调、窗帘等设备",
-      match: [/^(?:关闭|关掉|关上|停用)(.+)$/, /^关(.+)$/],
-      examples: ["关闭客厅灯", "关掉客厅窗帘"],
+      description: "关闭灯光、插座、空调、窗帘等设备；也说设备组或“关闭餐厅所有的灯”“关闭所有灯”批量关闭",
+      match: [
+        /^(?:关闭|关掉|关上|停用)(.+)$/,
+        /^关(.+)$/,
+        /^(?:把|将)?(.+?)(?:都|全部|全都|全)?(?:关闭|关掉|关上|停用|关)$/
+      ],
+      examples: ["关闭客厅灯", "关闭客厅灯组", "关闭餐厅所有的灯"],
       handler(ctx, match) {
         const entities = resolveEntities(ctx, match[1], false);
         return toggleEntities(ctx, entities, false);
@@ -1036,14 +1517,14 @@ module.exports = {
     },
     {
       id: "query_state",
-      description: "问它灯、空调等设备现在开着还是关着、温度/亮度是多少",
+      description: "问它灯、空调等设备或设备组现在开着还是关着、温度/亮度是多少",
       match: [
         /^(?:查询|查看|看看|检查)(.+?)(?:的)?(?:状态|情况|怎么样了|状态怎么样)$/,
         /^(.+?)(?:的)?(?:状态|情况|怎么样了)$/,
         /^(?:查询|查看|看看|检查)(.+?(?:温度|湿度|亮度|电量))$/,
         /^(.+?)(?:是多少|多少|几度)$/
       ],
-      examples: ["查询客厅灯状态", "客厅温度多少", "主卧空调怎么样了"],
+      examples: ["查询客厅灯状态", "查询客厅灯组状态", "客厅温度多少", "主卧空调怎么样了"],
       handler(ctx, match) {
         // 查询状态时强制读取最新实体状态，避免 30 秒缓存导致刚操作完看到旧状态。
         fetchStates(ctx, true);

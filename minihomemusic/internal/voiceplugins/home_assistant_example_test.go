@@ -447,6 +447,315 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 	}
 }
 
+func callEntityIDs(body map[string]any) []string {
+	switch value := body["entity_id"].(type) {
+	case string:
+		return []string{value}
+	case []any:
+		out := make([]string, 0, len(value))
+		for _, item := range value {
+			if id, ok := item.(string); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func sortedIDsSet(ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
+}
+
+func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
+	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	if err != nil {
+		t.Fatalf("read example plugin: %v", err)
+	}
+
+	const token = "test-ha-token-456"
+	var mu sync.Mutex
+	var calls []homeAssistantCall
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"Unauthorized"}`)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/states":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"entity_id": "light.dining_main", "state": "on", "attributes": map[string]any{"friendly_name": "餐厅主灯", "brightness": 255}},
+				{"entity_id": "light.dining_strip", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅灯带"}},
+				{"entity_id": "switch.dining_wall_lamp", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅壁灯"}},
+				{"entity_id": "light.pendant", "state": "off", "attributes": map[string]any{"friendly_name": "小吊灯"}},
+				{"entity_id": "switch.dining_plug", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅插座"}},
+				{"entity_id": "light.living_room", "state": "off", "attributes": map[string]any{"friendly_name": "客厅灯"}},
+				{"entity_id": "light.bedroom", "state": "off", "attributes": map[string]any{"friendly_name": "卧室灯"}},
+				{"entity_id": "switch.coffee_machine", "state": "off", "attributes": map[string]any{"friendly_name": "咖啡机"}},
+				{"entity_id": "climate.living_ac", "state": "cool", "attributes": map[string]any{"friendly_name": "客厅空调"}},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/services/"):
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/services/"), "/")
+			if len(parts) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			body := map[string]any{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode service body: %v", err)
+			}
+			mu.Lock()
+			calls = append(calls, homeAssistantCall{Domain: parts[0], Service: parts[1], Body: body})
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fixture.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m, err := New(t.TempDir(), "", logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	info, err := m.Save("ha-groups", "home-assistant.js", string(scriptBytes), nil)
+	if err != nil {
+		t.Fatalf("Save plugin: %v", err)
+	}
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+		"aliases": `{"light.living_room": "客厅大灯"}`,
+		"groups":  `{"餐厅灯组": ["light.dining_main", "light.dining_strip"], "客厅灯组": ["客厅大灯", "switch.coffee_machine"], "全屋组": ["餐厅灯组", "客厅灯"], "餐厅": ["light.pendant", "light.dining_main", "switch.dining_plug"]}`,
+	}); err != nil {
+		t.Fatalf("SetVariables: %v", err)
+	}
+
+	resetCalls := func() {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+	}
+	takeCalls := func() []homeAssistantCall {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		out := append([]homeAssistantCall(nil), calls...)
+		return out
+	}
+	run := func(query string) ExecResult {
+		t.Helper()
+		res, err := m.Run(context.Background(), query, DeviceInfo{DID: "did-1", Name: "测试音箱"}, RunOptions{})
+		if err != nil {
+			t.Fatalf("Run(%q): %v", query, err)
+		}
+		if !res.Matched || res.PluginID != info.ID {
+			t.Fatalf("Run(%q) not matched: %+v", query, res)
+		}
+		return res
+	}
+	assertCalls := func(t *testing.T, got []homeAssistantCall, want map[string]map[string]bool) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("service calls = %+v, want %d grouped calls", got, len(want))
+		}
+		for _, call := range got {
+			key := call.Domain + "/" + call.Service
+			expected, ok := want[key]
+			if !ok {
+				t.Fatalf("unexpected service call = %+v", call)
+			}
+			ids := callEntityIDs(call.Body)
+			if len(ids) != len(expected) {
+				t.Fatalf("call %s entity ids = %v, want %v", key, ids, expected)
+			}
+			for _, id := range ids {
+				if !expected[id] {
+					t.Fatalf("call %s unexpected entity id %q (want %v)", key, id, expected)
+				}
+			}
+			delete(want, key)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing service calls: %+v", want)
+		}
+	}
+
+	// Device group commands apply to every member.
+	resetCalls()
+	if res := run("打开餐厅灯组"); res.Error != "" || !strings.Contains(res.Result, "餐厅主灯") || !strings.Contains(res.Result, "餐厅灯带") {
+		t.Fatalf("turn on group result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), map[string]map[string]bool{
+		"light/turn_on": sortedIDsSet([]string{"light.dining_main", "light.dining_strip"}),
+	})
+
+	resetCalls()
+	if res := run("关闭餐厅灯组"); res.Error != "" || !strings.Contains(res.Result, "餐厅主灯") || !strings.Contains(res.Result, "餐厅灯带") {
+		t.Fatalf("turn off group result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), map[string]map[string]bool{
+		"light/turn_off": sortedIDsSet([]string{"light.dining_main", "light.dining_strip"}),
+	})
+
+	// Group query reports each member state.
+	if res := run("查询餐厅灯组状态"); res.Error != "" ||
+		!strings.Contains(res.Result, "餐厅主灯当前状态：开启") ||
+		!strings.Contains(res.Result, "餐厅灯带当前状态：关闭") {
+		t.Fatalf("query group result = %+v", res)
+	}
+
+	// Group brightness applies to every member light.
+	resetCalls()
+	if res := run("把餐厅灯组亮度调到50%"); res.Error != "" || !strings.Contains(res.Result, "餐厅主灯") || !strings.Contains(res.Result, "餐厅灯带") {
+		t.Fatalf("group brightness result = %+v", res)
+	}
+	got := takeCalls()
+	if len(got) != 2 {
+		t.Fatalf("group brightness calls = %+v, want 2", got)
+	}
+	for _, call := range got {
+		if call.Domain != "light" || call.Service != "turn_on" || call.Body["brightness_pct"] != float64(50) {
+			t.Fatalf("group brightness call = %+v", call)
+		}
+	}
+
+	// Groups can reference aliases, device names, and other groups.
+	resetCalls()
+	if res := run("打开全屋组"); res.Error != "" || !strings.Contains(res.Result, "客厅灯") {
+		t.Fatalf("nested group result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), map[string]map[string]bool{
+		"light/turn_on": sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.living_room"}),
+	})
+
+	resetCalls()
+	if res := run("打开客厅灯组"); res.Error != "" || !strings.Contains(res.Result, "客厅灯") || !strings.Contains(res.Result, "咖啡机") {
+		t.Fatalf("alias/mixed group result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), map[string]map[string]bool{
+		"light/turn_on":  sortedIDsSet([]string{"light.living_room"}),
+		"switch/turn_on": sortedIDsSet([]string{"switch.coffee_machine"}),
+	})
+
+	// Brightness on a group containing a non-light device fails before any service call.
+	resetCalls()
+	if res := run("把客厅灯组亮度调到50%"); res.Error == "" || !strings.Contains(res.Error, "不是灯光设备") {
+		t.Fatalf("mixed group brightness result = %+v", res)
+	}
+	if len(takeCalls()) != 0 {
+		t.Fatal("mixed group brightness issued service calls before validation")
+	}
+
+	// Room + category aggregate commands: only lights in the dining room, including
+	// switch-based lamps and lights from the same-name "餐厅" group, and never the
+	// dining room plug.
+	diningLights := map[string]map[string]bool{
+		"light/turn_off":  sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.pendant"}),
+		"switch/turn_off": sortedIDsSet([]string{"switch.dining_wall_lamp"}),
+	}
+	resetCalls()
+	if res := run("关闭餐厅所有的灯"); res.Error != "" ||
+		!strings.Contains(res.Result, "餐厅主灯") || !strings.Contains(res.Result, "餐厅灯带") || !strings.Contains(res.Result, "餐厅壁灯") ||
+		!strings.Contains(res.Result, "小吊灯") ||
+		strings.Contains(res.Result, "餐厅插座") || strings.Contains(res.Result, "客厅灯") {
+		t.Fatalf("dining all lights result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), diningLights)
+
+	diningLightsOn := map[string]map[string]bool{
+		"light/turn_on":  sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.pendant"}),
+		"switch/turn_on": sortedIDsSet([]string{"switch.dining_wall_lamp"}),
+	}
+	resetCalls()
+	if res := run("打开餐厅所有的灯"); res.Error != "" || !strings.Contains(res.Result, "餐厅壁灯") || !strings.Contains(res.Result, "小吊灯") || strings.Contains(res.Result, "餐厅插座") {
+		t.Fatalf("dining all lights on result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), diningLightsOn)
+
+	// Suffix phrasing without 所有 also aggregates by room + category when no exact
+	// device name matches.
+	resetCalls()
+	if res := run("把餐厅的灯都关掉"); res.Error != "" || !strings.Contains(res.Result, "餐厅壁灯") || !strings.Contains(res.Result, "小吊灯") || strings.Contains(res.Result, "餐厅插座") {
+		t.Fatalf("suffix dining lights result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), map[string]map[string]bool{
+		"light/turn_off":  sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.pendant"}),
+		"switch/turn_off": sortedIDsSet([]string{"switch.dining_wall_lamp"}),
+	})
+
+	// Whole-home lights and all controllable devices.
+	allLights := map[string]map[string]bool{
+		"light/turn_off":  sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.pendant", "light.living_room", "light.bedroom"}),
+		"switch/turn_off": sortedIDsSet([]string{"switch.dining_wall_lamp"}),
+	}
+	resetCalls()
+	if res := run("关闭所有灯"); res.Error != "" ||
+		!strings.Contains(res.Result, "卧室灯") || !strings.Contains(res.Result, "餐厅壁灯") ||
+		strings.Contains(res.Result, "咖啡机") || strings.Contains(res.Result, "餐厅插座") || strings.Contains(res.Result, "客厅空调") {
+		t.Fatalf("all lights off result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), allLights)
+
+	resetCalls()
+	if res := run("打开家里所有的灯"); res.Error != "" || !strings.Contains(res.Result, "卧室灯") || strings.Contains(res.Result, "咖啡机") {
+		t.Fatalf("home all lights on result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), map[string]map[string]bool{
+		"light/turn_on":  sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.pendant", "light.living_room", "light.bedroom"}),
+		"switch/turn_on": sortedIDsSet([]string{"switch.dining_wall_lamp"}),
+	})
+
+	resetCalls()
+	if res := run("关闭所有设备"); res.Error != "" ||
+		!strings.Contains(res.Result, "咖啡机") || !strings.Contains(res.Result, "餐厅插座") || !strings.Contains(res.Result, "客厅空调") {
+		t.Fatalf("all devices off result = %+v", res)
+	}
+	assertCalls(t, takeCalls(), map[string]map[string]bool{
+		"light/turn_off":   sortedIDsSet([]string{"light.dining_main", "light.dining_strip", "light.pendant", "light.living_room", "light.bedroom"}),
+		"switch/turn_off":  sortedIDsSet([]string{"switch.dining_wall_lamp", "switch.dining_plug", "switch.coffee_machine"}),
+		"climate/turn_off": sortedIDsSet([]string{"climate.living_ac"}),
+	})
+
+	// Query all lights in a room.
+	if res := run("查询餐厅所有的灯状态"); res.Error != "" ||
+		!strings.Contains(res.Result, "餐厅主灯") || !strings.Contains(res.Result, "餐厅灯带") || !strings.Contains(res.Result, "餐厅壁灯") ||
+		!strings.Contains(res.Result, "小吊灯") ||
+		strings.Contains(res.Result, "餐厅插座") || strings.Contains(res.Result, "客厅灯") {
+		t.Fatalf("query dining all lights result = %+v", res)
+	}
+
+	// Unknown room/category target reports a clear error and issues no calls.
+	resetCalls()
+	if res := run("关闭书房所有的灯"); res.Error == "" || !strings.Contains(res.Error, "没有找到“书房”里的灯") {
+		t.Fatalf("missing room lights result = %+v", res)
+	}
+	if len(takeCalls()) != 0 {
+		t.Fatal("missing aggregate target issued service calls")
+	}
+
+	// Invalid group configuration is reported instead of silently ignoring groups.
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+		"groups":  `{not-json`,
+	}); err != nil {
+		t.Fatalf("SetVariables invalid groups: %v", err)
+	}
+	if res := run("打开客厅灯"); res.Error == "" || !strings.Contains(res.Error, "设备组配置不是有效 JSON") {
+		t.Fatalf("invalid groups config result = %+v", res)
+	}
+}
+
 func runWithManager(t *testing.T, m *Manager, query string) ExecResult {
 	t.Helper()
 	res, err := m.Run(context.Background(), query, DeviceInfo{DID: "did-1", Name: "测试音箱"}, RunOptions{})

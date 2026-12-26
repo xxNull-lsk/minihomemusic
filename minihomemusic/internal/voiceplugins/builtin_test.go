@@ -22,7 +22,7 @@ func TestBuiltinHomeAssistantPluginSeededDisabled(t *testing.T) {
 	if !ok {
 		t.Fatalf("builtin plugin %q was not seeded", BuiltinHomeAssistantID)
 	}
-	if info.Enabled || info.Name != "Home Assistant 语音控制" || info.Version != "1.0.0" ||
+	if info.Enabled || info.Name != "Home Assistant 语音控制" || info.Version != "1.1.0" ||
 		info.FileName != "home-assistant.js" || info.Error != "" ||
 		len(info.Commands) != 7 || len(info.Variables) != 8 ||
 		len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {

@@ -275,6 +275,80 @@ function parseVoiceDeviceAliases(
   return map
 }
 
+interface VoicePluginDeviceGroup {
+  name: string
+  entity_ids: string[]
+}
+
+function normalizeVoiceGroupMemberList(value: unknown): string[] {
+  const raw =
+    typeof value === 'string'
+      ? value.split(/[,，\n]/)
+      : Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string')
+        : []
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const item of raw) {
+    const id = item.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids
+}
+
+function parseVoiceDeviceGroups(raw: string | undefined): VoicePluginDeviceGroup[] {
+  if (!raw || !raw.trim()) return []
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!data || typeof data !== 'object') return []
+  const groups: VoicePluginDeviceGroup[] = []
+  const pushGroup = (name: unknown, members: unknown) => {
+    const groupName = typeof name === 'string' ? name.trim() : ''
+    if (!groupName) return
+    const entityIds = normalizeVoiceGroupMemberList(members)
+    if (entityIds.length === 0) return
+    const existingIndex = groups.findIndex((group) => group.name === groupName)
+    if (existingIndex >= 0) {
+      groups[existingIndex] = { name: groupName, entity_ids: entityIds }
+    } else {
+      groups.push({ name: groupName, entity_ids: entityIds })
+    }
+  }
+  if (Array.isArray(data)) {
+    for (const item of data) {
+      if (!item || typeof item !== 'object') continue
+      const record = item as Record<string, unknown>
+      pushGroup(
+        record.name ?? record.group ?? record.title,
+        record.entities ?? record.members ?? record.devices ?? record.targets,
+      )
+    }
+    return groups
+  }
+  for (const [name, value] of Object.entries(data as Record<string, unknown>)) {
+    pushGroup(name, value)
+  }
+  return groups
+}
+
+function serializeVoiceDeviceGroups(groups: VoicePluginDeviceGroup[]): Record<string, string[]> {
+  const map: Record<string, string[]> = {}
+  for (const group of groups) {
+    const name = group.name.trim()
+    if (!name) continue
+    const entityIds = normalizeVoiceGroupMemberList(group.entity_ids)
+    if (entityIds.length === 0) continue
+    map[name] = entityIds
+  }
+  return map
+}
+
 interface VoiceTestResultDisplay {
   kind: 'success' | 'error' | 'info'
   text: string
@@ -438,6 +512,10 @@ export function SettingsView({
   const [voiceDevicesError, setVoiceDevicesError] = useState('')
   const [voiceDeviceFilter, setVoiceDeviceFilter] = useState('')
   const [voiceAliasDrafts, setVoiceAliasDrafts] = useState<Record<string, string>>({})
+  const [voiceGroupDrafts, setVoiceGroupDrafts] = useState<VoicePluginDeviceGroup[]>([])
+  const [voiceNewGroupName, setVoiceNewGroupName] = useState('')
+  const [voiceNewGroupMembers, setVoiceNewGroupMembers] = useState<Record<string, boolean>>({})
+  const [voiceGroupError, setVoiceGroupError] = useState('')
   const [voiceTestQuery, setVoiceTestQuery] = useState('')
   const [voiceTestScope, setVoiceTestScope] = useState('')
   const [voiceTestBusy, setVoiceTestBusy] = useState(false)
@@ -1317,11 +1395,19 @@ export function SettingsView({
         : []
       setVoiceDevices(list)
       setVoiceAliasDrafts(parseVoiceDeviceAliases(plugin.variable_values?.aliases, list))
+      setVoiceGroupDrafts(parseVoiceDeviceGroups(plugin.variable_values?.groups))
+      setVoiceNewGroupName('')
+      setVoiceNewGroupMembers({})
+      setVoiceGroupError('')
       setVoiceDeviceFilter('')
     } catch (err) {
       const message = err instanceof Error ? err.message : '读取 Home Assistant 设备列表失败'
       setVoiceDevices([])
       setVoiceAliasDrafts({})
+      setVoiceGroupDrafts([])
+      setVoiceNewGroupName('')
+      setVoiceNewGroupMembers({})
+      setVoiceGroupError('')
       setVoiceDevicesError(message)
     } finally {
       setVoiceDevicesLoading(false)
@@ -1359,6 +1445,69 @@ export function SettingsView({
     })
   }
 
+  const handleAddVoiceGroup = () => {
+    const name = voiceNewGroupName.trim()
+    if (!name) {
+      setVoiceGroupError('请填写设备组名称')
+      return
+    }
+    const memberIds = voiceDevices
+      .map((device) => device.entity_id)
+      .filter((entityId) => voiceNewGroupMembers[entityId])
+    const extraIds = Object.keys(voiceNewGroupMembers).filter(
+      (entityId) => voiceNewGroupMembers[entityId] && !memberIds.includes(entityId),
+    )
+    const entityIds = normalizeVoiceGroupMemberList([...memberIds, ...extraIds])
+    if (entityIds.length === 0) {
+      setVoiceGroupError('请至少选择一个设备加入设备组')
+      return
+    }
+    setVoiceGroupDrafts((prev) => {
+      const next = prev.filter((group) => group.name !== name)
+      next.push({ name, entity_ids: entityIds })
+      return next
+    })
+    setVoiceNewGroupName('')
+    setVoiceNewGroupMembers({})
+    setVoiceGroupError('')
+    onToast('success', `已添加设备组「${name}」，记得点击“保存设备组”`)
+  }
+
+  const handleRemoveVoiceGroup = (name: string) => {
+    setVoiceGroupDrafts((prev) => prev.filter((group) => group.name !== name))
+    setVoiceGroupError('')
+  }
+
+  const handleSaveVoicePluginGroups = (plugin: VoicePluginInfo) => {
+    const groupMap = serializeVoiceDeviceGroups(voiceGroupDrafts)
+    const canonicalGroups: VoicePluginDeviceGroup[] = Object.entries(groupMap).map(
+      ([name, entityIds]) => ({ name, entity_ids: entityIds }),
+    )
+    const values: Record<string, string> = { ...(plugin.variable_values || {}) }
+    for (const variable of plugin.variables || []) {
+      values[variable.key] = plugin.variable_values?.[variable.key] || ''
+    }
+    values.groups = JSON.stringify(groupMap)
+    void runVoicePluginAction(`groups:${plugin.id}`, async () => {
+      await api.saveVoicePluginVariables(plugin.id, values)
+      setVoiceGroupDrafts(canonicalGroups)
+      setVoiceVariableDrafts((prev) => {
+        const draft = prev[plugin.id]
+        if (!draft || !('groups' in draft)) return prev
+        const nextDraft = { ...draft }
+        delete nextDraft.groups
+        const next = { ...prev }
+        if (Object.keys(nextDraft).length === 0) {
+          delete next[plugin.id]
+        } else {
+          next[plugin.id] = nextDraft
+        }
+        return next
+      })
+      onToast('success', `语音插件「${plugin.name}」设备组已保存`)
+    })
+  }
+
   const openVoicePluginDetail = (plugin: VoicePluginInfo) => {
     const hasConfig = Boolean(plugin.variables?.length || plugin.config_actions?.length)
     setVoiceDetailPluginId(plugin.id)
@@ -1368,6 +1517,10 @@ export function SettingsView({
     setVoiceDevicesError('')
     setVoiceDeviceFilter('')
     setVoiceAliasDrafts({})
+    setVoiceGroupDrafts([])
+    setVoiceNewGroupName('')
+    setVoiceNewGroupMembers({})
+    setVoiceGroupError('')
   }
 
   const closeVoicePluginDetail = () => {
@@ -1377,6 +1530,10 @@ export function SettingsView({
     setVoiceDevicesError('')
     setVoiceDeviceFilter('')
     setVoiceAliasDrafts({})
+    setVoiceGroupDrafts([])
+    setVoiceNewGroupName('')
+    setVoiceNewGroupMembers({})
+    setVoiceGroupError('')
   }
 
   const openEditVoicePlugin = (plugin: VoicePluginInfo) => {
@@ -1547,7 +1704,11 @@ export function SettingsView({
   }, [voiceDetailPluginId, voiceDetailCanListDevices, voiceDetailBaseUrl, voiceDetailToken])
 
   const voiceDetailConfigVariables = (voiceDetailPlugin?.variables || []).filter(
-    (variable) => !(voiceDetailCanListDevices && variable.key === 'aliases'),
+    (variable) =>
+      !(
+        voiceDetailCanListDevices &&
+        (variable.key === 'aliases' || variable.key === 'groups')
+      ),
   )
   const voiceDetailVariableGroups: Array<{
     name: string
@@ -2231,6 +2392,121 @@ export function SettingsView({
                             ? '保存中…'
                             : '保存别名'}
                         </button>
+                      </div>
+                      <div className="voice-plugin-group-section">
+                        <h4>设备组</h4>
+                        <p className="field-hint">
+                          把多个设备编成一组后，可以用一句语音指令（例如“打开客厅灯组”）同时控制组内设备。
+                        </p>
+                        {voiceGroupDrafts.length > 0 ? (
+                          <div className="voice-plugin-group-list">
+                            {voiceGroupDrafts.map((group) => (
+                              <div className="voice-plugin-group-row" key={group.name}>
+                                <div className="voice-plugin-group-info">
+                                  <strong>{group.name}</strong>
+                                  <div className="voice-plugin-group-members">
+                                    {group.entity_ids.map((entityId) => {
+                                      const device = voiceDevices.find(
+                                        (item) => item.entity_id === entityId,
+                                      )
+                                      return (
+                                        <span
+                                          className="voice-plugin-group-member"
+                                          key={`${group.name}-${entityId}`}
+                                        >
+                                          {device?.name ? `${device.name} ` : ''}
+                                          <code>{entityId}</code>
+                                        </span>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-ghost"
+                                  onClick={() => handleRemoveVoiceGroup(group.name)}
+                                  disabled={Boolean(voicePluginBusy)}
+                                >
+                                  删除
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="field-hint">还没有设备组。</p>
+                        )}
+                        <div className="voice-plugin-group-form">
+                          <label className="field voice-plugin-group-name-field">
+                            <span>设备组名称</span>
+                            <input
+                              type="text"
+                              value={voiceNewGroupName}
+                              onChange={(event) => {
+                                setVoiceNewGroupName(event.target.value)
+                                setVoiceGroupError('')
+                              }}
+                              placeholder="例如：客厅灯组"
+                              spellCheck={false}
+                              disabled={Boolean(voicePluginBusy)}
+                            />
+                          </label>
+                          <div className="voice-plugin-group-picker">
+                            <span className="voice-plugin-group-picker-label">选择设备</span>
+                            {filteredVoiceDevices.length > 0 ? (
+                              <div className="voice-plugin-group-checklist">
+                                {filteredVoiceDevices.map((device) => (
+                                  <label
+                                    className="voice-plugin-group-check"
+                                    key={device.entity_id}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(voiceNewGroupMembers[device.entity_id])}
+                                      onChange={(event) =>
+                                        setVoiceNewGroupMembers((prev) => ({
+                                          ...prev,
+                                          [device.entity_id]: event.target.checked,
+                                        }))
+                                      }
+                                      disabled={Boolean(voicePluginBusy)}
+                                    />
+                                    <span>
+                                      <strong>{device.name || device.entity_id}</strong>
+                                      <code>{device.entity_id}</code>
+                                    </span>
+                                  </label>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="field-hint">没有匹配的设备。</p>
+                            )}
+                          </div>
+                          {voiceGroupError ? (
+                            <p className="field-error" role="alert">
+                              {voiceGroupError}
+                            </p>
+                          ) : null}
+                          <div className="voice-plugin-group-actions">
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              onClick={handleAddVoiceGroup}
+                              disabled={Boolean(voicePluginBusy)}
+                            >
+                              添加设备组
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              onClick={() => handleSaveVoicePluginGroups(voiceDetailPlugin)}
+                              disabled={Boolean(voicePluginBusy)}
+                            >
+                              {voicePluginBusy === `groups:${voiceDetailPlugin.id}`
+                                ? '保存中…'
+                                : '保存设备组'}
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </>
                   ) : !voiceDevicesLoading && !voiceDevicesError ? (
