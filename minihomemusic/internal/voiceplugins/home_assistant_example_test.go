@@ -779,6 +779,176 @@ func sortedIDsSet(ids []string) map[string]bool {
 	return out
 }
 
+func TestHomeAssistantExamplePluginMultiDeviceCommand(t *testing.T) {
+	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	if err != nil {
+		t.Fatalf("read example plugin: %v", err)
+	}
+
+	const token = "test-ha-token-multi"
+	var mu sync.Mutex
+	var calls []homeAssistantCall
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"Unauthorized"}`)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/states":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"entity_id": "light.dining_main", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅大灯"}},
+				{"entity_id": "light.dining_strip", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅灯带"}},
+				{"entity_id": "light.dining_spot", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅射灯"}},
+				{"entity_id": "light.living_room", "state": "off", "attributes": map[string]any{"friendly_name": "客厅灯"}},
+				{"entity_id": "switch.dining_plug", "state": "off", "attributes": map[string]any{"friendly_name": "餐厅插座"}},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/services/"):
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/services/"), "/")
+			if len(parts) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			body := map[string]any{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode service body: %v", err)
+			}
+			mu.Lock()
+			calls = append(calls, homeAssistantCall{Domain: parts[0], Service: parts[1], Body: body})
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fixture.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	m, err := New(t.TempDir(), "", logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	info, err := m.Save("ha-multi", "home-assistant.js", string(scriptBytes), nil)
+	if err != nil {
+		t.Fatalf("Save plugin: %v", err)
+	}
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+	}); err != nil {
+		t.Fatalf("SetVariables: %v", err)
+	}
+	resetCalls := func() {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+	}
+	takeCalls := func() []homeAssistantCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]homeAssistantCall(nil), calls...)
+	}
+	diningIDs := []string{"light.dining_main", "light.dining_strip", "light.dining_spot"}
+
+	// Shared room prefix applies to subsequent bare items in the list.
+	resetCalls()
+	res := runWithManager(t, m, "关闭餐厅的大灯、灯带和射灯")
+	if res.Error != "" || res.Result != "已关闭餐厅大灯，已关闭餐厅灯带，已关闭餐厅射灯" {
+		t.Fatalf("multi turn off result = %+v", res)
+	}
+	got := takeCalls()
+	if len(got) != 3 {
+		t.Fatalf("multi turn off calls = %+v", got)
+	}
+	for i, call := range got {
+		if call.Domain != "light" || call.Service != "turn_off" || call.Body["entity_id"] != diningIDs[i] {
+			t.Fatalf("multi turn off call %d = %+v", i, call)
+		}
+	}
+
+	resetCalls()
+	res = runWithManager(t, m, "打开餐厅的大灯、灯带和射灯")
+	if res.Error != "" || res.Result != "已打开餐厅大灯，已打开餐厅灯带，已打开餐厅射灯" {
+		t.Fatalf("multi turn on result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 3 {
+		t.Fatalf("multi turn on calls = %+v", got)
+	}
+	for i, call := range got {
+		if call.Domain != "light" || call.Service != "turn_on" || call.Body["entity_id"] != diningIDs[i] {
+			t.Fatalf("multi turn on call %d = %+v", i, call)
+		}
+	}
+
+	resetCalls()
+	res = runWithManager(t, m, "把餐厅的大灯、灯带和射灯都关掉")
+	if res.Error != "" || res.Result != "已关闭餐厅大灯，已关闭餐厅灯带，已关闭餐厅射灯" {
+		t.Fatalf("multi suffix off result = %+v", res)
+	}
+	if got = takeCalls(); len(got) != 3 {
+		t.Fatalf("multi suffix off calls = %+v", got)
+	}
+
+	resetCalls()
+	res = runWithManager(t, m, "把餐厅的大灯、灯带和射灯亮度调到50%")
+	if res.Error != "" ||
+		res.Result != "已将餐厅大灯亮度调至50%，已将餐厅灯带亮度调至50%，已将餐厅射灯亮度调至50%" {
+		t.Fatalf("multi brightness result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 3 {
+		t.Fatalf("multi brightness calls = %+v", got)
+	}
+	for i, call := range got {
+		if call.Domain != "light" || call.Service != "turn_on" ||
+			call.Body["entity_id"] != diningIDs[i] || call.Body["brightness_pct"] != float64(50) {
+			t.Fatalf("multi brightness call %d = %+v", i, call)
+		}
+	}
+
+	resetCalls()
+	res = runWithManager(t, m, "查询餐厅的大灯、灯带和射灯状态")
+	if res.Error != "" || !strings.Contains(res.Result, "餐厅大灯当前状态：关闭") ||
+		!strings.Contains(res.Result, "餐厅灯带当前状态：关闭") ||
+		!strings.Contains(res.Result, "餐厅射灯当前状态：关闭") {
+		t.Fatalf("multi query result = %+v", res)
+	}
+	if got = takeCalls(); len(got) != 0 {
+		t.Fatalf("multi query calls = %+v", got)
+	}
+
+	// Explicit full names from different rooms work without a shared prefix.
+	resetCalls()
+	res = runWithManager(t, m, "关闭客厅灯和餐厅大灯")
+	if res.Error != "" || res.Result != "已关闭客厅灯，已关闭餐厅大灯" {
+		t.Fatalf("multi explicit names result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 2 || got[0].Body["entity_id"] != "light.living_room" ||
+		got[1].Body["entity_id"] != "light.dining_main" {
+		t.Fatalf("multi explicit names calls = %+v", got)
+	}
+
+	// A target item that cannot be matched becomes a failed device count and is
+	// logged, while the other items still execute.
+	resetCalls()
+	logBuf.Reset()
+	res = runWithManager(t, m, "关闭餐厅的大灯、灯带和不存在灯")
+	if res.Error != "" || res.Result != "已关闭餐厅大灯，已关闭餐厅灯带，存在1个设备没有关闭" {
+		t.Fatalf("multi partial match result = %+v", res)
+	}
+	if got = takeCalls(); len(got) != 2 {
+		t.Fatalf("multi partial match calls = %+v", got)
+	}
+	if logs := logBuf.String(); !strings.Contains(logs, "多设备指令匹配失败") || !strings.Contains(logs, "不存在灯") {
+		t.Fatalf("multi partial match log = %q", logs)
+	}
+}
+
 func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
 	if err != nil {

@@ -929,7 +929,92 @@ function rankEntities(states, cleanName, includeAllDomains) {
   return matches;
 }
 
+function splitMultiTargets(rawName) {
+  const text = String(rawName || "").trim();
+  if (!text) {
+    return [];
+  }
+  const parts = text.split(/\s*(?:、|，|,|；|;|以及|还有|和|及|与|跟)\s*/);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i].trim();
+    if (part) {
+      out.push(part);
+    }
+  }
+  return out.length >= 2 ? out : [];
+}
+
+function resolveMultiEntities(ctx, rawName, includeAllDomains) {
+  const name = cleanArg(rawName);
+  if (!name) {
+    return null;
+  }
+  const parts = splitMultiTargets(name);
+  if (parts.length < 2) {
+    return null;
+  }
+  let prefix = "";
+  const firstDe = /^(.+?)的(.+)$/.exec(parts[0]);
+  if (firstDe) {
+    const candidate = firstDe[1].trim();
+    if (candidate && !/^(?:所有|全部|全都|都|全)$/.test(candidate)) {
+      prefix = candidate;
+    }
+  }
+  const prefixNorm = prefix ? normalizeName(prefix) : "";
+  const resolved = [];
+  const seen = {};
+  let failed = 0;
+  let firstError = null;
+  for (let i = 0; i < parts.length; i++) {
+    let part = parts[i];
+    if (i > 0 && prefix) {
+      const norm = normalizeName(part);
+      if (part.indexOf("的") < 0 && !(prefixNorm && norm.indexOf(prefixNorm) === 0)) {
+        part = prefix + part;
+      }
+    }
+    try {
+      const list = resolveEntitiesSingle(ctx, part, includeAllDomains);
+      for (let j = 0; j < list.length; j++) {
+        const entity = list[j];
+        if (!seen[entity.entity_id]) {
+          seen[entity.entity_id] = true;
+          resolved.push(entity);
+        }
+      }
+    } catch (err) {
+      failed++;
+      if (!firstError) {
+        firstError = err;
+      }
+      if (ctx && typeof ctx.log === "function") {
+        ctx.log("多设备指令匹配失败：" + part + "：" + errorText(err));
+      }
+    }
+  }
+  if (resolved.length === 0) {
+    if (firstError) {
+      throw firstError;
+    }
+    return null;
+  }
+  if (failed > 0) {
+    resolved.__failedTargets = failed;
+  }
+  return resolved;
+}
+
 function resolveEntities(ctx, rawName, includeAllDomains) {
+  const multi = resolveMultiEntities(ctx, rawName, includeAllDomains);
+  if (multi) {
+    return multi;
+  }
+  return resolveEntitiesSingle(ctx, rawName, includeAllDomains);
+}
+
+function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
   const name = cleanArg(rawName);
   if (!name) {
     throw new Error("没有指定设备名称");
@@ -1125,7 +1210,7 @@ function toggleSuccessMessage(entity, on) {
 function toggleEntities(ctx, entities, on) {
   const action = on ? "开启" : "关闭";
   const successParts = [];
-  let failures = 0;
+  let failures = entities.__failedTargets || 0;
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     if (isUnusableEntityState(entityStateText(entity))) {
@@ -1162,7 +1247,7 @@ function setBrightness(ctx, rawName, rawValue) {
   const entities = resolveEntities(ctx, rawName, false);
   const action = percent === 0 ? "关闭" : "调节亮度至" + percent + "%";
   const successParts = [];
-  let failures = 0;
+  let failures = entities.__failedTargets || 0;
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     if (isUnusableEntityState(entityStateText(entity))) {
@@ -1209,7 +1294,7 @@ function setTemperature(ctx, rawName, rawValue) {
   const entities = resolveEntities(ctx, rawName, false);
   const action = "设置温度至" + value + "度";
   const successParts = [];
-  let failures = 0;
+  let failures = entities.__failedTargets || 0;
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     if (isUnusableEntityState(entityStateText(entity))) {
@@ -1482,7 +1567,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "Home Assistant 语音控制",
-  version: "1.1.5",
+  version: "1.1.6",
   author: "MiniHomeMusic",
   description: "让小爱音箱听懂你的话，用来打开、关闭、查询和调节 Home Assistant 里的灯光、空调、插座、窗帘等智能家居设备，支持设备组和按房间批量控制",
   help: {
@@ -1503,6 +1588,7 @@ module.exports = {
           "开关和调节：打开客厅灯、关闭客厅灯、把客厅灯亮度调到 60%、把主卧空调调到 26 度。",
           "设备组：在“设备组”里把多个设备设成一个组（例如“客厅灯组”），之后说“打开客厅灯组”“关闭客厅灯组”“把客厅灯组亮度调到 50%”即可同时控制组内所有设备。",
           "按房间批量控制：关闭餐厅所有的灯、打开餐厅所有的灯、关闭所有灯、把餐厅的灯都关掉；也可以说“打开所有设备”控制家里全部可控设备。",
+          "多个设备一起控制：关闭餐厅的大灯、灯带和射灯；用顿号、逗号、分号或“和 / 及 / 与 / 跟 / 以及 / 还有”分隔多个设备，第一项带“的”时后续项目会自动沿用房间前缀（如“餐厅的”）；亮度、温度和状态查询同样支持多个设备。",
           "查询状态：查询客厅灯状态、客厅灯组状态、餐厅所有的灯状态、客厅温度多少、主卧空调怎么样了。",
           "查看设备：家里有哪些设备。",
           "更多说法见“语音指令”标签页；如果习惯别的说法，可以在“插件配置”里修改对应关键词。"
