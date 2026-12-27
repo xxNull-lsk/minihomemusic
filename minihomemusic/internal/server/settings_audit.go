@@ -72,6 +72,7 @@ func (s *Server) auditSettingsChanges(r *http.Request, before, after config.Conf
 	recordIfChanged("插件列表地址", before.PluginListURL, after.PluginListURL, redact.URL)
 	recordIfChanged("升级服务器地址", before.UpgradeURL, after.UpgradeURL, redact.URL)
 	recordBool("启用语音口令", before.VoiceEnabled, after.VoiceEnabled)
+	recordBool("自动升级内置语音插件", before.VoicePluginAutoUpgrade, after.VoicePluginAutoUpgrade)
 	recordBool("播放淡入淡出", before.FadeEnabled, after.FadeEnabled)
 	recordIfChanged("歌单起始模式", before.PlaylistStartMode, after.PlaylistStartMode, nil)
 	recordIfChanged("歌单播放模式", before.PlaylistPlayMode, after.PlaylistPlayMode, nil)

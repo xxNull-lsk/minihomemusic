@@ -51,7 +51,12 @@ func TestVoicePluginSharedConfigAPIAndExecution(t *testing.T) {
 			},
 		},
 		Scenes: []voiceplugins.SharedScene{
-			{Name: "跨插件模式", Steps: []string{"甲命令", "乙命令"}},
+			{Name: "跨插件模式", Aliases: []string{"影院模式"}, Steps: []voiceplugins.SharedSceneStep{
+				{Command: "甲命令"},
+				{Command: "乙命令"},
+			}, ExitSteps: []voiceplugins.SharedSceneStep{
+				{Command: "乙命令"},
+			}},
 		},
 	}
 	saveResp := env.request(http.MethodPost, "/api/voice/plugins/shared/save", payload)
@@ -62,6 +67,12 @@ func TestVoicePluginSharedConfigAPIAndExecution(t *testing.T) {
 	}
 	if len(saved.Scenes) != 1 || saved.Scenes[0].Name != "跨插件模式" || len(saved.Scenes[0].Steps) != 2 {
 		t.Fatalf("saved shared config = %+v", saved)
+	}
+	if len(saved.Scenes[0].ExitSteps) != 1 || saved.Scenes[0].ExitSteps[0].Command != "乙命令" {
+		t.Fatalf("saved shared scene exit steps = %+v", saved.Scenes[0].ExitSteps)
+	}
+	if len(saved.Scenes[0].Aliases) != 1 || saved.Scenes[0].Aliases[0] != "影院模式" {
+		t.Fatalf("saved shared scene aliases = %+v", saved.Scenes[0].Aliases)
 	}
 	listResp := env.request(http.MethodGet, "/api/voice/plugins/shared", nil)
 	env.expectStatus(listResp, http.StatusOK)
@@ -86,5 +97,13 @@ func TestVoicePluginSharedConfigAPIAndExecution(t *testing.T) {
 	intent, result, err = env.srv.handleVoiceQuery(context.Background(), device, "跨插件模式", env.store.Get())
 	if err != nil || intent != "voice_plugin" || result != "已执行情景模式“跨插件模式”：甲命令完成；乙命令完成" {
 		t.Fatalf("handleVoiceQuery scene = %q / %q / %v", intent, result, err)
+	}
+	intent, result, err = env.srv.handleVoiceQuery(context.Background(), device, "影院模式", env.store.Get())
+	if err != nil || intent != "voice_plugin" || result != "已执行情景模式“跨插件模式”：甲命令完成；乙命令完成" {
+		t.Fatalf("handleVoiceQuery scene alias = %q / %q / %v", intent, result, err)
+	}
+	intent, result, err = env.srv.handleVoiceQuery(context.Background(), device, "退出跨插件模式", env.store.Get())
+	if err != nil || intent != "voice_plugin" || result != "已退出情景模式“跨插件模式”：乙命令完成" {
+		t.Fatalf("handleVoiceQuery exit scene = %q / %q / %v", intent, result, err)
 	}
 }

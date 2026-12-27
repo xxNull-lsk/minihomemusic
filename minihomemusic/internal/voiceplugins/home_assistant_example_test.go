@@ -120,7 +120,7 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	if len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
 		t.Fatalf("plugin config actions = %+v", info.ConfigActions)
 	}
-	if info.Help == nil || info.Help.Intro == "" || len(info.Help.Sections) != 5 ||
+	if info.Help == nil || info.Help.Intro == "" || len(info.Help.Sections) != 6 ||
 		info.Help.Sections[0].Title != "首次使用（4 步）" || len(info.Help.Sections[0].Items) != 4 {
 		t.Fatalf("plugin help = %+v", info.Help)
 	}
@@ -1436,6 +1436,86 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 	}
 	if res := run("打开客厅灯"); res.Error == "" || !strings.Contains(res.Error, "设备组配置不是有效 JSON") {
 		t.Fatalf("invalid groups config result = %+v", res)
+	}
+
+	// Device access whitelist blocks devices outside the list; config action still lists all.
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl":          fixture.URL,
+		"token":            token,
+		"deviceAccessMode": "whitelist",
+		"deviceAccessList": `["light.living_room"]`,
+	}); err != nil {
+		t.Fatalf("SetVariables whitelist: %v", err)
+	}
+	resetCalls()
+	if res := run("打开客厅灯"); res.Error != "" || !strings.Contains(res.Result, "客厅灯") {
+		t.Fatalf("whitelist allowed result = %+v", res)
+	}
+	if len(takeCalls()) != 1 {
+		t.Fatalf("whitelist allowed calls = %+v", takeCalls())
+	}
+	resetCalls()
+	if res := run("打开卧室灯"); res.Error != "" || res.Result != "" {
+		t.Fatalf("whitelist blocked result = %+v", res)
+	}
+	if len(takeCalls()) != 0 {
+		t.Fatalf("whitelist blocked issued calls: %+v", takeCalls())
+	}
+	if res := run("家里有哪些设备"); !strings.Contains(res.Result, "客厅灯") || strings.Contains(res.Result, "卧室灯") {
+		t.Fatalf("whitelist device list = %+v", res)
+	}
+	rawAll, err := m.RunConfigAction(context.Background(), info.ID, "list_devices", nil)
+	if err != nil {
+		t.Fatalf("list_devices with whitelist: %v", err)
+	}
+	allDevices, _ := rawAll.([]any)
+	foundBlocked := false
+	for _, item := range allDevices {
+		if entry, ok := item.(map[string]any); ok && entry["entity_id"] == "light.bedroom" {
+			foundBlocked = true
+		}
+	}
+	if !foundBlocked {
+		t.Fatalf("config device list should still include blocked device: %#v", rawAll)
+	}
+
+	// Device access blacklist blocks only listed devices.
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl":          fixture.URL,
+		"token":            token,
+		"deviceAccessMode": "blacklist",
+		"deviceAccessList": `["light.bedroom"]`,
+	}); err != nil {
+		t.Fatalf("SetVariables blacklist: %v", err)
+	}
+	resetCalls()
+	if res := run("打开客厅灯"); res.Error != "" || res.Result == "" {
+		t.Fatalf("blacklist allowed result = %+v", res)
+	}
+	if len(takeCalls()) != 1 {
+		t.Fatalf("blacklist allowed calls = %+v", takeCalls())
+	}
+	resetCalls()
+	if res := run("打开卧室灯"); res.Error != "" || res.Result != "" {
+		t.Fatalf("blacklist blocked result = %+v", res)
+	}
+	if len(takeCalls()) != 0 {
+		t.Fatalf("blacklist blocked issued calls: %+v", takeCalls())
+	}
+
+	// Clearing the mode restores the default (all devices allowed).
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+	}); err != nil {
+		t.Fatalf("SetVariables default access: %v", err)
+	}
+	resetCalls()
+	if res := run("打开卧室灯"); res.Error != "" || !strings.Contains(res.Result, "卧室灯") {
+		t.Fatalf("default access result = %+v", res)
+	}
+	if len(takeCalls()) != 1 {
+		t.Fatalf("default access calls = %+v", takeCalls())
 	}
 }
 

@@ -143,32 +143,33 @@ func defaultAIRecommendTheme() AIRecommendTheme {
 // Config is the complete persisted configuration of MiniHomeMusic. It intentionally
 // stays small: only options that are useful in the single-binary deployment.
 type Config struct {
-	Account             string             `json:"account"`
-	Password            string             `json:"password"`
-	Cookie              string             `json:"cookie"`
-	Hostname            string             `json:"hostname"`
-	Bind                string             `json:"bind"`
-	Port                int                `json:"port"`
-	MusicPath           string             `json:"music_path"`
-	DeviceDID           string             `json:"device_did"`
-	Proxy               string             `json:"proxy"`
-	ExcludeDirs         CSVList            `json:"exclude_dirs"`
-	OnlineSource        string             `json:"online_source"`
-	PluginListURL       string             `json:"plugin_list_url"`
-	UpgradeURL          string             `json:"upgrade_url"`
-	VoiceEnabled        bool               `json:"voice_enabled"`
-	FadeEnabled         bool               `json:"fade_enabled"`
-	PlaylistStartMode   string             `json:"playlist_start_mode"`
-	PlaylistPlayMode    string             `json:"playlist_play_mode"`
-	AISelectEnabled     bool               `json:"ai_select_enabled"`
-	AIAPIURL            string             `json:"ai_api_url"`
-	AIAPIKey            string             `json:"ai_api_key"`
-	AIModel             string             `json:"ai_model"`
-	AIRecommendEnabled  bool               `json:"ai_recommend_enabled"`
-	AIRecommendTime     string             `json:"ai_recommend_time"`
-	AIRecommendKeywords string             `json:"ai_recommend_keywords"`
-	AIRecommendCount    int                `json:"ai_recommend_count"`
-	AIRecommendThemes   []AIRecommendTheme `json:"ai_recommend_themes"`
+	Account                string             `json:"account"`
+	Password               string             `json:"password"`
+	Cookie                 string             `json:"cookie"`
+	Hostname               string             `json:"hostname"`
+	Bind                   string             `json:"bind"`
+	Port                   int                `json:"port"`
+	MusicPath              string             `json:"music_path"`
+	DeviceDID              string             `json:"device_did"`
+	Proxy                  string             `json:"proxy"`
+	ExcludeDirs            CSVList            `json:"exclude_dirs"`
+	OnlineSource           string             `json:"online_source"`
+	PluginListURL          string             `json:"plugin_list_url"`
+	UpgradeURL             string             `json:"upgrade_url"`
+	VoiceEnabled           bool               `json:"voice_enabled"`
+	VoicePluginAutoUpgrade bool               `json:"voice_plugin_auto_upgrade"`
+	FadeEnabled            bool               `json:"fade_enabled"`
+	PlaylistStartMode      string             `json:"playlist_start_mode"`
+	PlaylistPlayMode       string             `json:"playlist_play_mode"`
+	AISelectEnabled        bool               `json:"ai_select_enabled"`
+	AIAPIURL               string             `json:"ai_api_url"`
+	AIAPIKey               string             `json:"ai_api_key"`
+	AIModel                string             `json:"ai_model"`
+	AIRecommendEnabled     bool               `json:"ai_recommend_enabled"`
+	AIRecommendTime        string             `json:"ai_recommend_time"`
+	AIRecommendKeywords    string             `json:"ai_recommend_keywords"`
+	AIRecommendCount       int                `json:"ai_recommend_count"`
+	AIRecommendThemes      []AIRecommendTheme `json:"ai_recommend_themes"`
 
 	// Audit log archiving. LogArchiveLastRun remembers the last manual or
 	// automatic archive time so the interval survives restarts.
@@ -206,6 +207,7 @@ func Default() Config {
 		PluginListURL:          DefaultPluginListURL,
 		UpgradeURL:             DefaultUpgradeURL,
 		VoiceEnabled:           true,
+		VoicePluginAutoUpgrade: true,
 		FadeEnabled:            true,
 		PlaylistStartMode:      "random",
 		PlaylistPlayMode:       "shuffle",

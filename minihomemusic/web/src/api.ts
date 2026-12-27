@@ -38,6 +38,7 @@ import type {
   VoicePluginSavePayload,
   VoicePluginSharedConfig,
   VoicePluginTestResponse,
+  VoicePluginUpdateCheck,
 } from './types'
 
 export class ApiError extends Error {
@@ -365,6 +366,18 @@ export const api = {
   },
   toggleVoicePlugin: (id: string, enabled: boolean) =>
     request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/toggle', jsonBody({ id, enabled })),
+  checkVoicePluginUpdate: (id: string) =>
+    request<VoicePluginUpdateCheck>(
+      '/api/voice/plugins/check-update',
+      jsonBody({ id }),
+    ),
+  upgradeVoicePlugin: (id: string) =>
+    request<{ plugin: VoicePluginInfo }>('/api/voice/plugins/upgrade', jsonBody({ id })),
+  restoreVoiceBuiltin: (id?: string) =>
+    request<{ plugin?: VoicePluginInfo; plugins?: VoicePluginInfo[] }>(
+      '/api/voice/plugins/restore-builtin',
+      jsonBody(id ? { id } : {}),
+    ),
   saveVoicePluginVariables: (id: string, variables: Record<string, string>) =>
     request<{ plugin: VoicePluginInfo }>(
       '/api/voice/plugins/variables',

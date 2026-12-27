@@ -99,7 +99,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
       }
     } else if (mode === 'cookie') {
       if (!trimmedCookie) {
-        setError('请粘贴登录 Cookie')
+        setError('请粘贴浏览器登录信息')
         return
       }
     } else {
@@ -215,8 +215,8 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                 <IconSpeaker size={18} />
               </span>
               <div>
-                <strong>自动发现小爱音箱</strong>
-                <span>无需手动填写设备 ID，登录后自动获取设备列表。</span>
+                <strong>无需手动填写设备信息</strong>
+                <span>登录后会自动找到你账号下的小爱音箱。</span>
               </div>
             </li>
             <li>
@@ -234,7 +234,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
               </span>
               <div>
                 <strong>账号只留在这台设备</strong>
-                <span>账号信息仅保存在本机配置文件，除登录小米外不会提供给第三方。</span>
+                <span>账号信息只保存在这台设备上，除登录小米外不会提供给其他人。</span>
               </div>
             </li>
           </ul>
@@ -257,14 +257,14 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                   ? '米家 App 扫码登录（推荐）'
                   : mode === 'password'
                     ? '绑定小米账号'
-                    : '用 Cookie 登录'}
+                    : '使用浏览器登录信息'}
               </h2>
               <p>
                 {mode === 'qr'
                   ? '推荐首次使用直接打开米家 App 扫码并确认登录，无需输入密码，也能避免新设备安全验证。'
                   : mode === 'password'
                     ? '输入小米账号和密码，MiniHomeMusic 会在本机登录并查找你账号下的小爱音箱。'
-                    : '粘贴浏览器登录小米账号后获得的 Cookie，适合账号登录遇到安全验证时使用。'}
+                    : '粘贴从已登录小米账号的浏览器页面复制的登录信息，适合账号密码登录遇到安全验证时使用。'}
               </p>
             </div>
 
@@ -297,7 +297,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                 onClick={() => changeMode('cookie')}
                 disabled={busy || qrWorking}
               >
-                Cookie 登录
+                浏览器登录信息
               </button>
             </div>
 
@@ -345,7 +345,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                   </>
                 ) : (
                   <label className="field">
-                    <span>登录 Cookie</span>
+                    <span>浏览器登录信息（Cookie）</span>
                     <textarea
                       rows={4}
                       value={cookie}
@@ -354,7 +354,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                       spellCheck={false}
                       disabled={busy}
                     />
-                    <small>从已登录的小米账号页面复制 Cookie，需包含 userId 以及 passToken 或 serviceToken。</small>
+                    <small>从已登录的小米账号网页中复制的登录信息，需要包含 userId 以及 passToken 或 serviceToken。</small>
                   </label>
                 )}
                 <button
@@ -393,7 +393,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                       className="text-link inline-link"
                       onClick={() => changeMode('cookie')}
                     >
-                      改用 Cookie 登录
+                      改用浏览器登录信息
                     </button>
                   </div>
                 ) : null}
@@ -414,7 +414,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
             <div className="onboarding-music-path">
               <div className="onboarding-music-head">
                 <strong>本地曲库位置</strong>
-                <span>默认 ./music，也可以从根目录选择一个文件夹</span>
+                <span>默认使用 music 文件夹，也可以自己选择其他文件夹</span>
               </div>
               <div className="path-input-row">
                 <input
@@ -436,7 +436,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
                   选择目录
                 </button>
               </div>
-              <small>可以直接填写路径，也可以打开目录选择对话框从根目录开始选择；目录会校验读写权限。</small>
+              <small>可以直接填写文件夹位置，也可以点击“选择目录”浏览并选择；系统会检查文件夹是否可以读写。</small>
             </div>
 
             <button
@@ -452,7 +452,7 @@ export function Onboarding({ settings, system, onComplete, onSkip }: OnboardingP
             <div className="onboarding-card-foot">
               <IconCheck size={14} />
               <span>
-                账号仅保存在本机 <code>{system.config_path}</code>，权限 600。
+                账号信息只保存在这台设备上（<code>{system.config_path}</code>）。
                 <button
                   type="button"
                   className="text-link inline-link foot-log-link"

@@ -223,11 +223,11 @@ func TestNexhomeExamplePlugin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save example plugin: %v", err)
 	}
-	if info.Name != "NEXHOME 语音控制" || info.Version != "1.0.0" || len(info.Commands) != 13 ||
+	if info.Name != "NEXHOME 语音控制" || info.Version != "1.1.0" || len(info.Commands) != 13 ||
 		len(info.Variables) != 8 || len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
 		t.Fatalf("plugin info = %+v", info)
 	}
-	if info.Help == nil || len(info.Help.Sections) != 5 || info.Help.Intro == "" {
+	if info.Help == nil || len(info.Help.Sections) != 6 || info.Help.Intro == "" {
 		t.Fatalf("plugin help = %+v", info.Help)
 	}
 	if info.Variables[0].Key != "baseUrl" || info.Variables[0].Group != "连接配置" ||
@@ -731,6 +731,80 @@ func TestNexhomeExamplePlugin(t *testing.T) {
 	}
 	if res := run("刷新NEXHOME设备"); res.Error == "" || !strings.Contains(res.Error, "认证失败") {
 		t.Fatalf("auth failure result = %+v", res)
+	}
+
+	// Device access whitelist blocks devices outside the list; config action still lists all.
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl":          strings.TrimPrefix(gateway.URL, "http://"),
+		"sn":               sn,
+		"deviceAccessMode": "whitelist",
+		"deviceAccessList": `["addr-light"]`,
+	}); err != nil {
+		t.Fatalf("SetVariables whitelist: %v", err)
+	}
+	fixture.resetCalls()
+	if res := run("打开客厅灯"); res.Error != "" || res.Result != "已打开客厅灯" {
+		t.Fatalf("whitelist allowed result = %+v", res)
+	}
+	if calls := fixture.takeCalls(); len(calls) != 1 {
+		t.Fatalf("whitelist allowed calls = %+v", calls)
+	}
+	fixture.resetCalls()
+	if res := run("打开餐厅吊灯"); res.Error != "" || res.Result != "" {
+		t.Fatalf("whitelist blocked result = %+v", res)
+	}
+	if calls := fixture.takeCalls(); len(calls) != 0 {
+		t.Fatalf("whitelist blocked issued calls: %+v", calls)
+	}
+	if res := run("家里有哪些设备"); !strings.Contains(res.Result, "客厅灯") || strings.Contains(res.Result, "餐厅吊灯") {
+		t.Fatalf("whitelist device list = %+v", res)
+	}
+	rawAll, err := m.RunConfigAction(context.Background(), info.ID, "list_devices", nil)
+	if err != nil {
+		t.Fatalf("list_devices with whitelist: %v", err)
+	}
+	allDevices, _ := rawAll.([]any)
+	foundBlocked := false
+	for _, item := range allDevices {
+		if entry, ok := item.(map[string]any); ok && entry["entity_id"] == "addr-dining" {
+			foundBlocked = true
+		}
+	}
+	if !foundBlocked {
+		t.Fatalf("config device list should still include blocked device: %#v", rawAll)
+	}
+
+	// Device access blacklist blocks only listed devices.
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl":          strings.TrimPrefix(gateway.URL, "http://"),
+		"sn":               sn,
+		"deviceAccessMode": "blacklist",
+		"deviceAccessList": `["addr-dining"]`,
+	}); err != nil {
+		t.Fatalf("SetVariables blacklist: %v", err)
+	}
+	fixture.resetCalls()
+	if res := run("打开客厅灯"); res.Error != "" || res.Result != "已打开客厅灯" {
+		t.Fatalf("blacklist allowed result = %+v", res)
+	}
+	fixture.resetCalls()
+	if res := run("打开餐厅吊灯"); res.Error != "" || res.Result != "" {
+		t.Fatalf("blacklist blocked result = %+v", res)
+	}
+	if calls := fixture.takeCalls(); len(calls) != 0 {
+		t.Fatalf("blacklist blocked issued calls: %+v", calls)
+	}
+
+	// Clearing the mode restores the default (all devices allowed).
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": strings.TrimPrefix(gateway.URL, "http://"),
+		"sn":      sn,
+	}); err != nil {
+		t.Fatalf("SetVariables default access: %v", err)
+	}
+	fixture.resetCalls()
+	if res := run("打开餐厅吊灯"); res.Error != "" || res.Result != "已打开餐厅吊灯" {
+		t.Fatalf("default access result = %+v", res)
 	}
 
 	// Configured SN and request signatures must never appear in logs.

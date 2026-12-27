@@ -79,7 +79,7 @@ export function DirectoryPicker({ title = '选择文件夹', onSelect, onClose }
         <div className="directory-picker-head">
           <div>
             <h3 id="directory-picker-title">{title}</h3>
-            <p>从根目录开始浏览文件夹，点击文件夹进入，选好后点击右下角“选择当前目录”。</p>
+            <p>从最上层文件夹开始浏览，点击文件夹进入，选好后点击右下角“选择当前目录”。</p>
           </div>
           <button
             type="button"
@@ -107,9 +107,9 @@ export function DirectoryPicker({ title = '选择文件夹', onSelect, onClose }
             className="btn btn-ghost"
             onClick={() => void loadDirectory(root)}
             disabled={!root || loading || path === root}
-            title="回到根目录"
+            title="回到最上层"
           >
-            根目录
+            最上层
           </button>
           <form className="directory-picker-path-form" onSubmit={submitPath}>
             <input
@@ -170,7 +170,7 @@ export function DirectoryPicker({ title = '选择文件夹', onSelect, onClose }
             <span>当前目录</span>
             <code title={path}>{path || '/'}</code>
             {atRoot ? (
-              <em className="directory-picker-warning">不能直接选择系统根目录，请进入一个文件夹。</em>
+              <em className="directory-picker-warning">最上层文件夹不能直接选择，请进入一个文件夹。</em>
             ) : !writable ? (
               <em className="directory-picker-warning">当前目录没有读写权限，无法作为音乐目录。</em>
             ) : null}

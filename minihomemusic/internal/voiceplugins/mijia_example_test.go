@@ -764,6 +764,74 @@ func TestMijiaPluginFailureDoesNotAbortAndConfigDevices(t *testing.T) {
 	}
 }
 
+func TestMijiaPluginDeviceAccessList(t *testing.T) {
+	m, fake := newMijiaTestManager(t)
+
+	if _, err := m.SetVariables(BuiltinMijiaID, map[string]string{
+		"deviceAccessMode": "whitelist",
+		"deviceAccessList": `["light-living"]`,
+	}); err != nil {
+		t.Fatalf("SetVariables whitelist: %v", err)
+	}
+	fake.resetCalls()
+	if res := runMijia(t, m, "打开客厅灯"); !strings.Contains(res.Result, "客厅吸顶灯") {
+		t.Fatalf("whitelist allowed result = %+v", res)
+	}
+	if len(fake.setCalls) != 1 || fake.setCalls[0].DID != "light-living" {
+		t.Fatalf("whitelist allowed set calls = %+v", fake.setCalls)
+	}
+	fake.resetCalls()
+	if res := runMijia(t, m, "打开餐厅吊灯"); res.Result != "" {
+		t.Fatalf("whitelist blocked result = %+v", res)
+	}
+	if len(fake.setCalls) != 0 {
+		t.Fatalf("whitelist blocked issued sets: %+v", fake.setCalls)
+	}
+	if res := runMijia(t, m, "家里有哪些设备"); !strings.Contains(res.Result, "客厅吸顶灯") || strings.Contains(res.Result, "餐厅吊灯") {
+		t.Fatalf("whitelist device list = %+v", res)
+	}
+	rawAll, err := m.RunConfigAction(context.Background(), BuiltinMijiaID, "list_devices", nil)
+	if err != nil {
+		t.Fatalf("list_devices with whitelist: %v", err)
+	}
+	allDevices, _ := rawAll.([]any)
+	foundBlocked := false
+	for _, item := range allDevices {
+		if entry, ok := item.(map[string]any); ok && entry["entity_id"] == "light-dining" {
+			foundBlocked = true
+		}
+	}
+	if !foundBlocked {
+		t.Fatalf("config device list should still include blocked device: %#v", rawAll)
+	}
+
+	if _, err := m.SetVariables(BuiltinMijiaID, map[string]string{
+		"deviceAccessMode": "blacklist",
+		"deviceAccessList": `["light-dining"]`,
+	}); err != nil {
+		t.Fatalf("SetVariables blacklist: %v", err)
+	}
+	fake.resetCalls()
+	if res := runMijia(t, m, "打开客厅灯"); !strings.Contains(res.Result, "客厅吸顶灯") {
+		t.Fatalf("blacklist allowed result = %+v", res)
+	}
+	fake.resetCalls()
+	if res := runMijia(t, m, "打开餐厅吊灯"); res.Result != "" {
+		t.Fatalf("blacklist blocked result = %+v", res)
+	}
+	if len(fake.setCalls) != 0 {
+		t.Fatalf("blacklist blocked issued sets: %+v", fake.setCalls)
+	}
+
+	if _, err := m.SetVariables(BuiltinMijiaID, map[string]string{}); err != nil {
+		t.Fatalf("SetVariables default access: %v", err)
+	}
+	fake.resetCalls()
+	if res := runMijia(t, m, "打开餐厅吊灯"); !strings.Contains(res.Result, "餐厅吊灯") {
+		t.Fatalf("default access result = %+v", res)
+	}
+}
+
 func TestMijiaPluginWithoutHostBridge(t *testing.T) {
 	m, err := New(t.TempDir(), "", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {

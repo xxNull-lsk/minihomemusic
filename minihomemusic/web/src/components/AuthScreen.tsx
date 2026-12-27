@@ -171,8 +171,8 @@ export function AuthScreen({ status, onAuthenticated }: AuthScreenProps) {
                 <IconLibrary size={18} />
               </span>
               <div>
-                <strong>凭据只保存在本机</strong>
-                <span>管理员凭据存储在服务器本地配置中，密码不会以明文保存。</span>
+                <strong>账号信息只保存在本机</strong>
+                <span>管理员账号信息只保存在这台设备上，密码会安全保存。</span>
               </div>
             </li>
           </ul>
@@ -180,7 +180,7 @@ export function AuthScreen({ status, onAuthenticated }: AuthScreenProps) {
 
         <div className="onboarding-brand-foot">
           <IconCheck size={14} />
-          {configured ? '登录后可在系统设置中管理账号与会话' : '初始化完成后即可进入小家音乐台'}
+          {configured ? '登录后可在系统设置中管理账号与登录设备' : '初始化完成后即可进入小家音乐台'}
         </div>
         <div className="onboarding-art" aria-hidden="true" />
       </section>
@@ -298,7 +298,7 @@ export function AuthScreen({ status, onAuthenticated }: AuthScreenProps) {
           <div className="onboarding-card-foot">
             <IconCheck size={14} />
             {configured
-              ? '管理员凭据仅保存在服务器本地配置中，请妥善保管。'
+              ? '管理员账号信息只保存在这台设备上，请妥善保管。'
               : '公网访问需先在家庭局域网内完成初始化。'}
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, parseSSE } from './api'
 import type {
   AuthStatus,
@@ -23,7 +23,7 @@ import { QueueView } from './components/QueueView'
 import { HelpView } from './components/HelpView'
 import { LogsView, type LogsTab } from './components/LogsView'
 import { VoiceGuideModal } from './components/VoiceHelp'
-import { SettingsView, type SettingsCategoryId, type ThemeActionRequest } from './components/SettingsView'
+import type { SettingsCategoryId, ThemeActionRequest } from './components/SettingsView'
 import { PlayerDock } from './components/PlayerDock'
 import { Onboarding } from './components/Onboarding'
 import { AuthScreen } from './components/AuthScreen'
@@ -52,6 +52,10 @@ const emptyLibrary: LibraryEvent = {
 const modeOrder: PlayMode[] = ['sequence', 'repeat_all', 'repeat_one', 'shuffle']
 const VOICE_GUIDE_STORAGE_KEY = 'minihomemusic_voice_guide_seen'
 
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((module) => ({ default: module.SettingsView })),
+)
+
 function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
@@ -73,6 +77,7 @@ function App() {
   const [view, setView] = useState<View>('library')
   const [logsTab, setLogsTab] = useState<LogsTab>('current')
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>('account')
+  const [settingsViewMounted, setSettingsViewMounted] = useState(false)
   const [themeActionRequest, setThemeActionRequest] = useState<ThemeActionRequest | null>(null)
   const [selectedPlaylist, setSelectedPlaylist] = useState('all')
   const [tracks, setTracks] = useState<Track[]>([])
@@ -111,6 +116,10 @@ function App() {
   const bootstrapped = settings !== null
   const isLAN = authStatus?.lan !== false
   const favoriteIds = useMemo(() => new Set(favorites.map((track) => track.id)), [favorites])
+
+  useEffect(() => {
+    if (view === 'settings') setSettingsViewMounted(true)
+  }, [view])
 
   const showToast = useCallback((kind: ToastMessage['kind'], text: string) => {
     const id = ++toastIdRef.current
@@ -1213,27 +1222,37 @@ function App() {
             />
           </section>
           <section hidden={view !== 'settings'}>
-            <SettingsView
-              settings={settings}
-              system={system}
-              devices={devices}
-              library={library}
-              plugins={plugins}
-              auth={authStatus}
-              category={settingsCategory}
-              onCategoryChange={setSettingsCategory}
-              themeActionRequest={themeActionRequest}
-              onThemeActionHandled={() => setThemeActionRequest(null)}
-              onSettingsSaved={handleSettingsSaved}
-              onDevicesRefreshed={handleDevicesRefreshed}
-              onPluginsRefresh={refreshPlugins}
-              onRefreshLibrary={() => void handleRefreshLibrary()}
-              onLogout={() => void handleLogout()}
-              onAuthUpdated={setAuthStatus}
-              onSettingsReload={reloadSettings}
-              onOpenLogs={openLogs}
-              onToast={showToast}
-            />
+            {settingsViewMounted ? (
+              <Suspense
+                fallback={
+                  <div className="empty-state is-compact">
+                    <p>正在加载设置…</p>
+                  </div>
+                }
+              >
+                <SettingsView
+                  settings={settings}
+                  system={system}
+                  devices={devices}
+                  library={library}
+                  plugins={plugins}
+                  auth={authStatus}
+                  category={settingsCategory}
+                  onCategoryChange={setSettingsCategory}
+                  themeActionRequest={themeActionRequest}
+                  onThemeActionHandled={() => setThemeActionRequest(null)}
+                  onSettingsSaved={handleSettingsSaved}
+                  onDevicesRefreshed={handleDevicesRefreshed}
+                  onPluginsRefresh={refreshPlugins}
+                  onRefreshLibrary={() => void handleRefreshLibrary()}
+                  onLogout={() => void handleLogout()}
+                  onAuthUpdated={setAuthStatus}
+                  onSettingsReload={reloadSettings}
+                  onOpenLogs={openLogs}
+                  onToast={showToast}
+                />
+              </Suspense>
+            ) : null}
           </section>
         </div>
       </main>

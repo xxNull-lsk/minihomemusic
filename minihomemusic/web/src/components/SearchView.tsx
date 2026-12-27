@@ -521,7 +521,7 @@ export function SearchView({
                     spellCheck={false}
                     autoFocus
                   />
-                  <small>目录不存在时会自动创建，不能使用 .. 越出音乐目录。</small>
+                  <small>文件夹不存在时会自动创建；这里只需填写音乐文件夹内的子文件夹名称。</small>
                 </label>
               ) : null}
               {downloadError ? (

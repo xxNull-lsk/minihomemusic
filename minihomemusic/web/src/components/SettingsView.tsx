@@ -23,11 +23,15 @@ import type {
   UpdateStatusResponse,
   VoicePluginDevice,
   VoicePluginInfo,
+  VoicePluginMissingBuiltin,
   VoicePluginSharedConfig,
   VoicePluginSharedDevice,
   VoicePluginSharedGroup,
   VoicePluginSharedScene,
+  VoicePluginSharedSceneCondition,
+  VoicePluginSharedSceneStep,
   VoicePluginTestResponse,
+  VoicePluginUpdateCheck,
 } from '../types'
 import {
   IconCheck,
@@ -115,6 +119,7 @@ interface SettingsForm {
   pluginListUrl: string
   excludeDirs: string
   voiceEnabled: boolean
+  voicePluginAutoUpgrade: boolean
   fadeEnabled: boolean
   playlistStartMode: 'first' | 'random'
   playlistPlayMode: 'repeat_all' | 'shuffle'
@@ -138,6 +143,7 @@ function formFromSettings(settings: Settings): SettingsForm {
     pluginListUrl: settings.plugin_list_url || '',
     excludeDirs: (settings.exclude_dirs || []).join(', '),
     voiceEnabled: settings.voice_enabled !== false,
+    voicePluginAutoUpgrade: settings.voice_plugin_auto_upgrade !== false,
     fadeEnabled: settings.fade_enabled !== false,
     playlistStartMode: settings.playlist_start_mode === 'first' ? 'first' : 'random',
     playlistPlayMode: settings.playlist_play_mode === 'repeat_all' ? 'repeat_all' : 'shuffle',
@@ -245,6 +251,45 @@ const VOICE_PLUGIN_EXAMPLE = String.raw`module.exports = {
     }
   ]
 };`
+
+const BUILTIN_VOICE_ACCESS_PLUGIN_IDS = new Set([
+  'builtin-home-assistant',
+  'builtin-nexhome',
+  'builtin-mijia',
+])
+const VOICE_DEVICE_ACCESS_MODE_KEY = 'deviceAccessMode'
+const VOICE_DEVICE_ACCESS_LIST_KEY = 'deviceAccessList'
+type VoiceDeviceAccessMode = 'all' | 'whitelist' | 'blacklist'
+
+function parseVoiceDeviceAccessMode(raw: string | undefined): VoiceDeviceAccessMode {
+  const value = (raw || '').trim().toLowerCase()
+  if (value === 'whitelist' || value === 'allowlist' || value === 'allow') return 'whitelist'
+  if (value === 'blacklist' || value === 'denylist' || value === 'deny') return 'blacklist'
+  return 'all'
+}
+
+function parseVoiceDeviceAccessList(raw: string | undefined): string[] {
+  const text = (raw || '').trim()
+  if (!text) return []
+  let items: unknown[] | null = null
+  try {
+    const parsed = JSON.parse(text)
+    if (Array.isArray(parsed)) items = parsed
+  } catch {
+    items = null
+  }
+  const source = items || text.split(/[,，、\n]/)
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of source) {
+    if (typeof item !== 'string') continue
+    const id = item.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
 
 function isNexhomeVoicePlugin(plugin: VoicePluginInfo | null | undefined): boolean {
   if (!plugin) return false
@@ -388,6 +433,13 @@ function normalizeVoiceSceneSteps(value: unknown): string[] {
   return steps
 }
 
+function normalizeVoiceSharedName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\u3000_\-,，。.、;；:：'"“”‘’()（）\[\]【】的·•－]/g, '')
+}
+
 function parseVoicePluginScenes(raw: string | undefined): VoicePluginScene[] {
   if (!raw || !raw.trim()) return []
   let data: unknown
@@ -503,6 +555,417 @@ function parseVoiceSharedGroups(raw: unknown): VoicePluginSharedGroup[] {
   return groups
 }
 
+function normalizeVoiceSharedSceneCondition(
+  raw: unknown,
+): VoicePluginSharedSceneCondition | null {
+  if (!raw || typeof raw !== 'object') return null
+  const record = raw as Record<string, unknown>
+  const type = typeof record.type === 'string' ? record.type.trim().toLowerCase() : ''
+  if (type !== 'time_range') return null
+  const start = typeof record.start === 'string' ? record.start.trim() : ''
+  const end = typeof record.end === 'string' ? record.end.trim() : ''
+  if (!start || !end) return null
+  return { type: 'time_range', start, end }
+}
+
+function normalizeVoiceSharedSceneSteps(raw: unknown): VoicePluginSharedSceneStep[] {
+  const items =
+    typeof raw === 'string'
+      ? raw.split(/[,，\n]/)
+      : Array.isArray(raw)
+        ? raw
+        : []
+  const seen = new Set<string>()
+  const steps: VoicePluginSharedSceneStep[] = []
+  for (const item of items) {
+    let command = ''
+    let condition: VoicePluginSharedSceneCondition | null = null
+    if (typeof item === 'string') {
+      command = item.trim()
+    } else if (item && typeof item === 'object') {
+      const record = item as Record<string, unknown>
+      command = typeof record.command === 'string' ? record.command.trim() : ''
+      condition = normalizeVoiceSharedSceneCondition(record.condition)
+    }
+    if (!command) continue
+    const key = `${command}\u0000${condition ? `${condition.type}|${condition.start}|${condition.end}` : ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    steps.push(condition ? { command, condition } : { command })
+  }
+  return steps
+}
+
+function normalizeClockTimeInput(value: string): string | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim())
+  if (!match) return null
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return null
+  }
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+function isOvernightClockRange(start: string, end: string): boolean {
+  const normalizedStart = normalizeClockTimeInput(start)
+  const normalizedEnd = normalizeClockTimeInput(end)
+  return Boolean(normalizedStart && normalizedEnd && normalizedStart > normalizedEnd)
+}
+
+interface ClockTimeInputProps {
+  value: string
+  ariaLabel: string
+  disabled?: boolean
+  onChange: (value: string) => void
+}
+
+// ClockTimeInput always uses the 24-hour HH:MM format instead of the
+// browser-locale dependent native time picker (which may show AM/PM).
+function ClockTimeInput({ value, ariaLabel, disabled, onChange }: ClockTimeInputProps) {
+  return (
+    <input
+      type="text"
+      value={value}
+      placeholder="HH:MM"
+      maxLength={5}
+      inputMode="numeric"
+      autoComplete="off"
+      spellCheck={false}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      title="24 小时制，格式 HH:MM"
+      onChange={(event) => onChange(event.target.value.replace(/：/g, ':'))}
+      onBlur={(event) => {
+        const normalized = normalizeClockTimeInput(event.target.value)
+        if (normalized && normalized !== value) onChange(normalized)
+      }}
+    />
+  )
+}
+
+function updateVoiceSharedSceneStepCommand(
+  steps: VoicePluginSharedSceneStep[],
+  index: number,
+  value: string,
+): VoicePluginSharedSceneStep[] {
+  return steps.map((step, i) => (i === index ? { ...step, command: value } : step))
+}
+
+function toggleVoiceSharedSceneStepCondition(
+  steps: VoicePluginSharedSceneStep[],
+  index: number,
+  enabled: boolean,
+): VoicePluginSharedSceneStep[] {
+  return steps.map((step, i) => {
+    if (i !== index) return step
+    if (!enabled) return { command: step.command }
+    const condition =
+      step.condition && step.condition.type === 'time_range'
+        ? step.condition
+        : { type: 'time_range', start: '08:00', end: '22:00' }
+    return { ...step, condition }
+  })
+}
+
+function updateVoiceSharedSceneStepCondition(
+  steps: VoicePluginSharedSceneStep[],
+  index: number,
+  field: 'start' | 'end',
+  value: string,
+): VoicePluginSharedSceneStep[] {
+  return steps.map((step, i) => {
+    if (i !== index) return step
+    const base =
+      step.condition && step.condition.type === 'time_range'
+        ? step.condition
+        : { type: 'time_range', start: '08:00', end: '22:00' }
+    return { ...step, condition: { ...base, [field]: value } }
+  })
+}
+
+function moveVoiceSharedSceneStep(
+  steps: VoicePluginSharedSceneStep[],
+  index: number,
+  delta: number,
+): VoicePluginSharedSceneStep[] {
+  const targetIndex = index + delta
+  if (targetIndex < 0 || targetIndex >= steps.length) return steps
+  const next = [...steps]
+  ;[next[index], next[targetIndex]] = [next[targetIndex], next[index]]
+  return next
+}
+
+function removeVoiceSharedSceneStep(
+  steps: VoicePluginSharedSceneStep[],
+  index: number,
+): VoicePluginSharedSceneStep[] {
+  return steps.filter((_, i) => i !== index)
+}
+
+function collectVoiceSharedSceneDraftSteps(
+  drafts: VoicePluginSharedSceneStep[],
+  pendingInput: string,
+  exitActions: boolean,
+): { steps?: VoicePluginSharedSceneStep[]; error?: string } {
+  if (drafts.some((step) => !step.command.trim())) {
+    return {
+      error: exitActions
+        ? '退出动作步骤不能为空，请填写或移除空白步骤'
+        : '情景模式步骤不能为空，请填写或移除空白步骤',
+    }
+  }
+  const steps: VoicePluginSharedSceneStep[] = []
+  for (const step of drafts) {
+    const command = step.command.trim()
+    if (step.condition && step.condition.type === 'time_range') {
+      const start = normalizeClockTimeInput(step.condition.start || '')
+      const end = normalizeClockTimeInput(step.condition.end || '')
+      if (!start || !end) {
+        return {
+          error: exitActions
+            ? '请填写退出动作步骤的有效前置条件时间段（HH:MM）'
+            : '请填写有效的前置条件时间段（HH:MM）',
+        }
+      }
+      if (start === end) {
+        return {
+          error: exitActions
+            ? '退出动作步骤的前置条件开始和结束时间不能相同'
+            : '前置条件的开始和结束时间不能相同',
+        }
+      }
+      steps.push({ command, condition: { type: 'time_range', start, end } })
+    } else {
+      steps.push({ command })
+    }
+  }
+  const pending = pendingInput.trim()
+  if (pending) steps.push({ command: pending })
+  return { steps: normalizeVoiceSharedSceneSteps(steps) }
+}
+
+interface VoiceSceneStepEditorProps {
+  steps: VoicePluginSharedSceneStep[]
+  inputValue: string
+  fieldLabel: string
+  inputPlaceholder: string
+  ariaPrefix: string
+  emptyHint: string
+  hint?: string
+  disabled: boolean
+  onInputChange: (value: string) => void
+  onAddStep: () => void
+  onChangeCommand: (index: number, value: string) => void
+  onToggleCondition: (index: number, enabled: boolean) => void
+  onChangeCondition: (index: number, field: 'start' | 'end', value: string) => void
+  onMoveStep: (index: number, delta: number) => void
+  onRemoveStep: (index: number) => void
+}
+
+function VoiceSceneStepEditor({
+  steps,
+  inputValue,
+  fieldLabel,
+  inputPlaceholder,
+  ariaPrefix,
+  emptyHint,
+  hint,
+  disabled,
+  onInputChange,
+  onAddStep,
+  onChangeCommand,
+  onToggleCondition,
+  onChangeCondition,
+  onMoveStep,
+  onRemoveStep,
+}: VoiceSceneStepEditorProps) {
+  return (
+    <>
+      <div className="voice-plugin-scene-step-editor">
+        <label className="field voice-plugin-scene-step-field">
+          <span>{fieldLabel}</span>
+          <input
+            type="text"
+            value={inputValue}
+            onChange={(event) => onInputChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                onAddStep()
+              }
+            }}
+            placeholder={inputPlaceholder}
+            spellCheck={false}
+            disabled={disabled}
+          />
+        </label>
+        <button type="button" className="btn btn-outline" onClick={onAddStep} disabled={disabled}>
+          添加步骤
+        </button>
+      </div>
+      {hint ? <p className="field-hint">{hint}</p> : null}
+      {steps.length > 0 ? (
+        <ol className="voice-plugin-scene-draft-steps">
+          {steps.map((step, stepIndex) => (
+            <li
+              className="voice-plugin-scene-draft-step voice-plugin-scene-draft-step-editable"
+              key={stepIndex}
+            >
+              <div className="voice-plugin-scene-draft-step-main">
+                <span className="voice-plugin-scene-step-index">{stepIndex + 1}.</span>
+                <input
+                  className="voice-plugin-scene-step-input"
+                  type="text"
+                  value={step.command}
+                  onChange={(event) => onChangeCommand(stepIndex, event.target.value)}
+                  aria-label={`${ariaPrefix}第 ${stepIndex + 1} 步语音指令`}
+                  spellCheck={false}
+                  disabled={disabled}
+                />
+                <div className="voice-plugin-scene-step-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost voice-plugin-scene-step-btn"
+                    onClick={() => onMoveStep(stepIndex, -1)}
+                    disabled={disabled || stepIndex === 0}
+                    aria-label={`上移第 ${stepIndex + 1} 步`}
+                  >
+                    上移
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost voice-plugin-scene-step-btn"
+                    onClick={() => onMoveStep(stepIndex, 1)}
+                    disabled={disabled || stepIndex === steps.length - 1}
+                    aria-label={`下移第 ${stepIndex + 1} 步`}
+                  >
+                    下移
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-ghost voice-plugin-scene-step-btn"
+                    onClick={() => onRemoveStep(stepIndex)}
+                    disabled={disabled}
+                    aria-label={`移除第 ${stepIndex + 1} 步`}
+                  >
+                    移除
+                  </button>
+                </div>
+              </div>
+              <div className="voice-plugin-scene-draft-step-condition">
+                <label className="voice-plugin-scene-condition-toggle">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(step.condition)}
+                    onChange={(event) => onToggleCondition(stepIndex, event.target.checked)}
+                    disabled={disabled}
+                  />
+                  <span>仅在时间段内执行（前置条件）</span>
+                </label>
+                {step.condition ? (
+                  <div className="voice-plugin-scene-condition-times">
+                    <label className="voice-plugin-scene-condition-time">
+                      <span>开始</span>
+                      <ClockTimeInput
+                        value={step.condition.start || ''}
+                        onChange={(next) => onChangeCondition(stepIndex, 'start', next)}
+                        disabled={disabled}
+                        ariaLabel={`第 ${stepIndex + 1} 步前置条件开始时间（24 小时制 HH:MM）`}
+                      />
+                    </label>
+                    <span className="voice-plugin-scene-condition-sep">至</span>
+                    <label className="voice-plugin-scene-condition-time">
+                      <span>结束</span>
+                      <ClockTimeInput
+                        value={step.condition.end || ''}
+                        onChange={(next) => onChangeCondition(stepIndex, 'end', next)}
+                        disabled={disabled}
+                        ariaLabel={`第 ${stepIndex + 1} 步前置条件结束时间（24 小时制 HH:MM）`}
+                      />
+                    </label>
+                    {isOvernightClockRange(step.condition.start || '', step.condition.end || '') ? (
+                      <span className="voice-plugin-scene-condition-hint">跨越午夜</span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="field-hint">{emptyHint}</p>
+      )}
+    </>
+  )
+}
+
+function normalizeVoiceSharedSceneAliases(raw: unknown): string[] {
+  const items = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string')
+    : typeof raw === 'string'
+      ? raw.split(/[,，、\n]/)
+      : []
+  const seen = new Set<string>()
+  const aliases: string[] = []
+  for (const item of items) {
+    const alias = item.trim()
+    if (!alias || alias.length > 120) continue
+    const key = normalizeVoiceSharedName(alias)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    aliases.push(alias)
+    if (aliases.length >= 20) break
+  }
+  return aliases
+}
+
+function collectVoiceSharedSceneAliases(
+  sceneName: string,
+  draftAliases: string[],
+  pendingInput: string,
+  otherScenes: VoicePluginSharedScene[],
+): { aliases?: string[]; error?: string } {
+  const raw = [...draftAliases]
+  if (pendingInput.trim()) {
+    raw.push(...pendingInput.split(/[,，、\n]/))
+  }
+  const nameKey = normalizeVoiceSharedName(sceneName)
+  const seen = new Set<string>()
+  const aliases: string[] = []
+  for (const value of raw) {
+    const alias = value.trim()
+    if (!alias) continue
+    if (alias.length > 120) {
+      return { error: `别名过长（最多 120 个字符）：${alias}` }
+    }
+    const key = normalizeVoiceSharedName(alias)
+    if (!key) {
+      return { error: `别名无效：${alias}` }
+    }
+    if (nameKey && key === nameKey) {
+      return { error: '别名不能与情景模式名称相同' }
+    }
+    if (seen.has(key)) {
+      return { error: `别名重复：${alias}` }
+    }
+    const conflict = otherScenes.find(
+      (scene) =>
+        normalizeVoiceSharedName(scene.name) === key ||
+        (scene.aliases || []).some((item) => normalizeVoiceSharedName(item) === key),
+    )
+    if (conflict) {
+      return { error: `别名「${alias}」与情景模式「${conflict.name}」的名称或别名重复` }
+    }
+    if (aliases.length >= 20) {
+      return { error: '每个情景模式最多添加 20 个别名' }
+    }
+    seen.add(key)
+    aliases.push(alias)
+  }
+  return { aliases }
+}
+
 function parseVoiceSharedScenes(raw: unknown): VoicePluginSharedScene[] {
   if (!Array.isArray(raw)) return []
   const scenes: VoicePluginSharedScene[] = []
@@ -511,9 +974,16 @@ function parseVoiceSharedScenes(raw: unknown): VoicePluginSharedScene[] {
     const record = item as Record<string, unknown>
     const name = typeof record.name === 'string' ? record.name.trim() : ''
     if (!name) continue
-    const steps = normalizeVoiceSceneSteps(record.steps)
+    const steps = normalizeVoiceSharedSceneSteps(record.steps)
     if (steps.length === 0) continue
-    scenes.push({ name, steps })
+    const aliases = normalizeVoiceSharedSceneAliases(record.aliases)
+    const exitSteps = normalizeVoiceSharedSceneSteps(record.exit_steps)
+    scenes.push({
+      name,
+      ...(aliases.length > 0 ? { aliases } : {}),
+      steps,
+      ...(exitSteps.length > 0 ? { exit_steps: exitSteps } : {}),
+    })
   }
   return scenes
 }
@@ -666,10 +1136,19 @@ export function SettingsView({
   const [voicePluginsLoading, setVoicePluginsLoading] = useState(false)
   const [voicePluginError, setVoicePluginError] = useState('')
   const [voicePluginBusy, setVoicePluginBusy] = useState('')
+  const [voiceMissingBuiltins, setVoiceMissingBuiltins] = useState<
+    VoicePluginMissingBuiltin[]
+  >([])
+  const [voiceUpdateChecks, setVoiceUpdateChecks] = useState<
+    Record<string, VoicePluginUpdateCheck>
+  >({})
+  const [voiceCheckBusy, setVoiceCheckBusy] = useState<Record<string, boolean>>({})
+  const voiceLoadSeqRef = useRef(0)
   const [voiceEditorMode, setVoiceEditorMode] = useState<'create' | 'edit' | null>(null)
   const [voiceEditorTarget, setVoiceEditorTarget] = useState<VoicePluginInfo | null>(null)
   const [voiceScript, setVoiceScript] = useState('')
   const [voiceFileName, setVoiceFileName] = useState('')
+  const [voiceCheckUrl, setVoiceCheckUrl] = useState('')
   const [voiceEditorFileLabel, setVoiceEditorFileLabel] = useState('')
   const [voiceEditorError, setVoiceEditorError] = useState('')
   const [voiceEditorBusy, setVoiceEditorBusy] = useState(false)
@@ -689,13 +1168,19 @@ export function SettingsView({
   const [voiceNewGroupMembers, setVoiceNewGroupMembers] = useState<Record<string, boolean>>({})
   const [voiceGroupError, setVoiceGroupError] = useState('')
   const [voiceGroupSavedNotice, setVoiceGroupSavedNotice] = useState('')
+  const [voiceAccessModeDraft, setVoiceAccessModeDraft] = useState<VoiceDeviceAccessMode>('all')
+  const [voiceAccessSelectedDraft, setVoiceAccessSelectedDraft] = useState<
+    Record<string, boolean>
+  >({})
+  const [voiceAccessFilter, setVoiceAccessFilter] = useState('')
+  const [voiceAccessError, setVoiceAccessError] = useState('')
+  const [voiceAccessSavedNotice, setVoiceAccessSavedNotice] = useState('')
   const [voiceSceneDrafts, setVoiceSceneDrafts] = useState<VoicePluginScene[]>([])
   const [voiceNewSceneName, setVoiceNewSceneName] = useState('')
   const [voiceNewSceneSteps, setVoiceNewSceneSteps] = useState<string[]>([])
   const [voiceNewSceneStepInput, setVoiceNewSceneStepInput] = useState('')
   const [voiceSceneError, setVoiceSceneError] = useState('')
   const [voiceSceneSavedNotice, setVoiceSceneSavedNotice] = useState('')
-  const [voiceSharedLoading, setVoiceSharedLoading] = useState(false)
   const [voiceSharedError, setVoiceSharedError] = useState('')
   const [voiceSharedBusy, setVoiceSharedBusy] = useState('')
   const [voiceSharedGroups, setVoiceSharedGroups] = useState<VoicePluginSharedGroup[]>([])
@@ -711,13 +1196,40 @@ export function SettingsView({
   const [voiceSharedNewGroupMembers, setVoiceSharedNewGroupMembers] = useState<Record<string, boolean>>({})
   const [voiceSharedGroupError, setVoiceSharedGroupError] = useState('')
   const [voiceSharedGroupSavedNotice, setVoiceSharedGroupSavedNotice] = useState('')
-  const [voiceSharedNewSceneName, setVoiceSharedNewSceneName] = useState('')
-  const [voiceSharedNewSceneSteps, setVoiceSharedNewSceneSteps] = useState<string[]>([])
-  const [voiceSharedNewSceneStepInput, setVoiceSharedNewSceneStepInput] = useState('')
+  const [voiceSharedSceneDialogMode, setVoiceSharedSceneDialogMode] = useState<
+    'create' | 'edit' | null
+  >(null)
+  const [voiceSharedSceneDialogOriginalName, setVoiceSharedSceneDialogOriginalName] = useState<
+    string | null
+  >(null)
+  const [voiceSharedSceneDraftName, setVoiceSharedSceneDraftName] = useState('')
+  const [voiceSharedSceneDraftAliases, setVoiceSharedSceneDraftAliases] = useState<string[]>([])
+  const [voiceSharedSceneDraftAliasInput, setVoiceSharedSceneDraftAliasInput] = useState('')
+  const [voiceSharedSceneDraftSteps, setVoiceSharedSceneDraftSteps] = useState<
+    VoicePluginSharedSceneStep[]
+  >([])
+  const [voiceSharedSceneDraftStepInput, setVoiceSharedSceneDraftStepInput] = useState('')
+  const [voiceSharedSceneExitDraftSteps, setVoiceSharedSceneExitDraftSteps] = useState<
+    VoicePluginSharedSceneStep[]
+  >([])
+  const [voiceSharedSceneExitDraftStepInput, setVoiceSharedSceneExitDraftStepInput] = useState('')
+  const [voiceSharedSceneDialogError, setVoiceSharedSceneDialogError] = useState('')
+  const [voiceSharedSceneDeleteTarget, setVoiceSharedSceneDeleteTarget] = useState<string | null>(
+    null,
+  )
   const [voiceSharedSceneError, setVoiceSharedSceneError] = useState('')
   const [voiceSharedSceneSavedNotice, setVoiceSharedSceneSavedNotice] = useState('')
+  const [voiceSharedSceneExpanded, setVoiceSharedSceneExpanded] = useState<Record<string, boolean>>(
+    {},
+  )
+  const [voiceSharedSceneTesting, setVoiceSharedSceneTesting] = useState('')
+  const [voiceSharedSceneTestResult, setVoiceSharedSceneTestResult] = useState<{
+    scene: string
+    kind: 'success' | 'error' | 'info'
+    text: string
+  } | null>(null)
   const [voiceMainTab, setVoiceMainTab] = useState<'plugins' | 'shared' | 'test'>('plugins')
-  const [voiceSharedSubtab, setVoiceSharedSubtab] = useState<'groups' | 'scenes'>('groups')
+  const [voiceSharedSubtab, setVoiceSharedSubtab] = useState<'groups' | 'scenes'>('scenes')
   const [voiceTestQuery, setVoiceTestQuery] = useState('')
   const [voiceTestScope, setVoiceTestScope] = useState('')
   const [voiceTestBusy, setVoiceTestBusy] = useState(false)
@@ -870,7 +1382,7 @@ export function SettingsView({
       const response = await api.authSessions()
       setSessions(response.sessions || [])
     } catch (err) {
-      const message = err instanceof Error ? err.message : '读取登录会话失败'
+      const message = err instanceof Error ? err.message : '读取登录设备失败'
       setSessionsError(message)
       onToast('error', message)
     } finally {
@@ -916,15 +1428,56 @@ export function SettingsView({
   }, [category, loadLogArchives])
 
   const loadVoicePlugins = useCallback(async (announce = false) => {
+    const loadSeq = ++voiceLoadSeqRef.current
     setVoicePluginsLoading(true)
     setVoicePluginError('')
     try {
       const response = await api.listVoicePlugins()
       const list = response.plugins || []
       setVoicePlugins(list)
+      setVoiceMissingBuiltins(response.missing_builtins || [])
       setVoiceTestScope((prev) =>
         prev && !list.some((plugin) => plugin.id === prev) ? '' : prev,
       )
+      const ids = new Set(list.map((plugin) => plugin.id))
+      setVoiceUpdateChecks((prev) => {
+        const next: Record<string, VoicePluginUpdateCheck> = {}
+        for (const [id, check] of Object.entries(prev)) {
+          if (ids.has(id)) next[id] = check
+        }
+        return next
+      })
+      setVoiceCheckBusy({})
+      // 用户插件的版本需要联网检查；自动检查失败时静默处理，可用卡片上的“检查更新”重试。
+      for (const plugin of list) {
+        if (plugin.builtin || !plugin.update_check_url?.trim()) continue
+        const pluginId = plugin.id
+        setVoiceCheckBusy((prev) => ({ ...prev, [pluginId]: true }))
+        void api
+          .checkVoicePluginUpdate(pluginId)
+          .then((result) => {
+            if (voiceLoadSeqRef.current !== loadSeq) return
+            setVoiceUpdateChecks((prev) => ({ ...prev, [pluginId]: result }))
+          })
+          .catch(() => {
+            if (voiceLoadSeqRef.current !== loadSeq) return
+            setVoiceUpdateChecks((prev) => {
+              if (!(pluginId in prev)) return prev
+              const next = { ...prev }
+              delete next[pluginId]
+              return next
+            })
+          })
+          .finally(() => {
+            if (voiceLoadSeqRef.current !== loadSeq) return
+            setVoiceCheckBusy((prev) => {
+              if (!(pluginId in prev)) return prev
+              const next = { ...prev }
+              delete next[pluginId]
+              return next
+            })
+          })
+      }
       if (announce) onToast('success', '语音插件列表已刷新')
     } catch (err) {
       const message = err instanceof Error ? err.message : '读取语音插件失败'
@@ -941,8 +1494,7 @@ export function SettingsView({
     if (category === 'voice') void loadVoicePlugins()
   }, [category, loadVoicePlugins])
 
-  const loadVoiceSharedConfig = useCallback(async (announce = false) => {
-    setVoiceSharedLoading(true)
+  const loadVoiceSharedConfig = useCallback(async () => {
     setVoiceSharedError('')
     try {
       const response = await api.listVoicePluginShared()
@@ -952,15 +1504,13 @@ export function SettingsView({
       setVoiceSharedScenes(scenes)
       setVoiceSharedSavedGroups(groups)
       setVoiceSharedSavedScenes(scenes)
-      if (announce) onToast('success', '跨插件语音配置已刷新')
+      setVoiceSharedSceneTestResult(null)
     } catch (err) {
       const message = err instanceof Error ? err.message : '读取跨插件语音配置失败'
       setVoiceSharedError(message)
       onToast('error', message)
-    } finally {
-      setVoiceSharedLoading(false)
     }
-    // 仅按语音分类加载，避免父级回调变化导致重复请求
+    // 仅按语音分类加载，避免因父级回调变化导致重复请求
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -973,13 +1523,14 @@ export function SettingsView({
       setVoiceSharedDevicesLoading(true)
       setVoiceSharedDevicesError('')
       try {
-        const providers = voicePlugins.filter((plugin) =>
-          Boolean(plugin.config_actions?.includes('list_devices')),
+        const providers = voicePlugins.filter(
+          (plugin) =>
+            plugin.enabled && Boolean(plugin.config_actions?.includes('list_devices')),
         )
         if (providers.length === 0) {
           setVoiceSharedDevices([])
           setVoiceSharedDevicesLoaded(true)
-          setVoiceSharedDevicesError('没有可读取设备列表的语音插件')
+          setVoiceSharedDevicesError('没有已启用且可读取设备列表的语音插件')
           return
         }
         const results = await Promise.allSettled(
@@ -1040,16 +1591,36 @@ export function SettingsView({
     [voicePlugins, onToast],
   )
 
+  const voiceSharedDeviceProviderKey = voicePlugins
+    .filter(
+      (plugin) =>
+        plugin.enabled && Boolean(plugin.config_actions?.includes('list_devices')),
+    )
+    .map((plugin) => plugin.id)
+    .sort()
+    .join('|')
+
+  const voiceSharedProvidersRef = useRef('')
+
   useEffect(() => {
-    if (category !== 'voice' || voiceMainTab !== 'shared') return
-    if (voicePluginsLoading || voiceSharedDevicesLoading || voiceSharedDevicesLoaded) return
+    if (category !== 'voice' || voiceMainTab !== 'shared' || voiceSharedSubtab !== 'groups') return
+    if (voicePluginsLoading || voiceSharedDevicesLoading) return
+    if (
+      voiceSharedDevicesLoaded &&
+      voiceSharedProvidersRef.current === voiceSharedDeviceProviderKey
+    ) {
+      return
+    }
+    voiceSharedProvidersRef.current = voiceSharedDeviceProviderKey
     void loadVoiceSharedDevices(false)
   }, [
     category,
     voiceMainTab,
+    voiceSharedSubtab,
     voicePluginsLoading,
     voiceSharedDevicesLoading,
     voiceSharedDevicesLoaded,
+    voiceSharedDeviceProviderKey,
     loadVoiceSharedDevices,
   ])
 
@@ -1123,7 +1694,7 @@ export function SettingsView({
     setSessionsError('')
     try {
       await api.revokeSession(session.id)
-      onToast('success', '已退出该设备的登录会话')
+      onToast('success', '已让该设备退出登录')
       await loadSessions()
     } catch (err) {
       const message = err instanceof Error ? err.message : '退出该设备失败'
@@ -1230,6 +1801,7 @@ export function SettingsView({
       plugin_list_url: form.pluginListUrl.trim(),
       exclude_dirs: parseExcludes(form.excludeDirs),
       voice_enabled: form.voiceEnabled,
+      voice_plugin_auto_upgrade: form.voicePluginAutoUpgrade,
       fade_enabled: form.fadeEnabled,
       playlist_start_mode: form.playlistStartMode,
       playlist_play_mode: form.playlistPlayMode,
@@ -1287,6 +1859,9 @@ export function SettingsView({
       }
       if (options.refresh || credentialsChanged) {
         await refreshDevices(true)
+      }
+      if (category === 'voice') {
+        void loadVoicePlugins()
       }
       return true
     } catch (err) {
@@ -1785,6 +2360,65 @@ export function SettingsView({
     })
   }
 
+  const handleCheckVoicePluginUpdate = async (plugin: VoicePluginInfo) => {
+    if (!plugin.update_check_url?.trim() || voiceCheckBusy[plugin.id]) return
+    setVoiceCheckBusy((prev) => ({ ...prev, [plugin.id]: true }))
+    try {
+      const result = await api.checkVoicePluginUpdate(plugin.id)
+      setVoiceUpdateChecks((prev) => ({ ...prev, [plugin.id]: result }))
+      if (result.update_available) {
+        onToast(
+          'info',
+          `「${plugin.name}」发现新版本${result.latest_version ? ` v${result.latest_version}` : ''}`,
+        )
+      } else {
+        onToast('success', `「${plugin.name}」已是最新版本`)
+      }
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : '检查更新失败')
+    } finally {
+      setVoiceCheckBusy((prev) => {
+        if (!(plugin.id in prev)) return prev
+        const next = { ...prev }
+        delete next[plugin.id]
+        return next
+      })
+    }
+  }
+
+  const handleUpgradeVoicePlugin = (plugin: VoicePluginInfo) => {
+    void runVoicePluginAction(`upgrade:${plugin.id}`, async () => {
+      const result = await api.upgradeVoicePlugin(plugin.id)
+      const upgraded = result.plugin
+      setVoiceUpdateChecks((prev) => {
+        if (!(plugin.id in prev)) return prev
+        const next = { ...prev }
+        delete next[plugin.id]
+        return next
+      })
+      const versionLabel = upgraded?.version ? `v${upgraded.version}` : '最新版本'
+      onToast(
+        'success',
+        `语音插件「${upgraded?.name || plugin.name}」已升级到 ${versionLabel}`,
+      )
+    })
+  }
+
+  const handleRestoreVoiceBuiltin = (id?: string) => {
+    const key = id ? `restore:${id}` : 'restore:all'
+    void runVoicePluginAction(key, async () => {
+      const result = await api.restoreVoiceBuiltin(id)
+      const restored = result.plugins || (result.plugin ? [result.plugin] : [])
+      const names = restored.map((plugin) => plugin.name || plugin.id)
+      onToast(
+        'success',
+        names.length > 0
+          ? `已恢复内置语音插件：${names.join('、')}`
+          : '没有需要恢复的内置语音插件',
+      )
+    })
+  }
+
   const handleRemoveVoicePlugin = (plugin: VoicePluginInfo) => {
     if (!window.confirm(`确定删除语音插件「${plugin.name}」吗？`)) return
     void runVoicePluginAction(`remove:${plugin.id}`, async () => {
@@ -1798,6 +2432,12 @@ export function SettingsView({
         setVoiceDetailPluginId(null)
       }
       setVoiceVariableDrafts((prev) => {
+        const next = { ...prev }
+        delete next[plugin.id]
+        return next
+      })
+      setVoiceUpdateChecks((prev) => {
+        if (!(plugin.id in prev)) return prev
         const next = { ...prev }
         delete next[plugin.id]
         return next
@@ -1822,6 +2462,7 @@ export function SettingsView({
     setVoiceEditorTarget(null)
     setVoiceScript('')
     setVoiceFileName('')
+    setVoiceCheckUrl('')
     setVoiceEditorFileLabel('')
     setVoiceEditorError('')
   }
@@ -1845,6 +2486,19 @@ export function SettingsView({
       setVoiceNewSceneStepInput('')
       setVoiceSceneError('')
       setVoiceSceneSavedNotice('')
+      setVoiceAccessModeDraft(
+        parseVoiceDeviceAccessMode(plugin.variable_values?.[VOICE_DEVICE_ACCESS_MODE_KEY]),
+      )
+      const selectedAccess: Record<string, boolean> = {}
+      for (const id of parseVoiceDeviceAccessList(
+        plugin.variable_values?.[VOICE_DEVICE_ACCESS_LIST_KEY],
+      )) {
+        selectedAccess[id] = true
+      }
+      setVoiceAccessSelectedDraft(selectedAccess)
+      setVoiceAccessFilter('')
+      setVoiceAccessError('')
+      setVoiceAccessSavedNotice('')
       setVoiceDeviceFilter('')
       setVoiceDevicesLoaded(true)
     } catch (err) {
@@ -1864,6 +2518,19 @@ export function SettingsView({
       setVoiceNewSceneStepInput('')
       setVoiceSceneError('')
       setVoiceSceneSavedNotice('')
+      setVoiceAccessModeDraft(
+        parseVoiceDeviceAccessMode(plugin.variable_values?.[VOICE_DEVICE_ACCESS_MODE_KEY]),
+      )
+      const selectedAccess: Record<string, boolean> = {}
+      for (const id of parseVoiceDeviceAccessList(
+        plugin.variable_values?.[VOICE_DEVICE_ACCESS_LIST_KEY],
+      )) {
+        selectedAccess[id] = true
+      }
+      setVoiceAccessSelectedDraft(selectedAccess)
+      setVoiceAccessFilter('')
+      setVoiceAccessError('')
+      setVoiceAccessSavedNotice('')
       setVoiceDevicesLoaded(false)
       setVoiceDevicesError(message)
     } finally {
@@ -2156,7 +2823,7 @@ export function SettingsView({
       setVoiceSharedGroupError('请填写设备组名称')
       return
     }
-    const devices: VoicePluginSharedDevice[] = voiceSharedDevices
+    const devices: VoicePluginSharedDevice[] = enabledVoiceSharedDevices
       .filter((device) => voiceSharedNewGroupMembers[device.key])
       .map((device) => ({
         plugin_id: device.plugin_id,
@@ -2232,179 +2899,388 @@ export function SettingsView({
     })()
   }
 
-  const handleEditVoiceSharedSceneStep = (sceneName: string, stepIndex: number, value: string) => {
-    setVoiceSharedScenes((prev) =>
-      prev.map((scene) => {
-        if (scene.name !== sceneName) return scene
-        const steps = scene.steps.map((step, index) => (index === stepIndex ? value : step))
-        return { ...scene, steps }
-      }),
-    )
-    setVoiceSharedSceneError('')
+  const cloneSceneSteps = (steps?: VoicePluginSharedSceneStep[]): VoicePluginSharedSceneStep[] =>
+    (steps || []).map((step) => ({
+      command: step.command,
+      ...(step.condition ? { condition: { ...step.condition } } : {}),
+    }))
+
+  const resetVoiceSharedSceneDialog = () => {
+    setVoiceSharedSceneDialogMode(null)
+    setVoiceSharedSceneDialogOriginalName(null)
+    setVoiceSharedSceneDraftName('')
+    setVoiceSharedSceneDraftAliases([])
+    setVoiceSharedSceneDraftAliasInput('')
+    setVoiceSharedSceneDraftSteps([])
+    setVoiceSharedSceneDraftStepInput('')
+    setVoiceSharedSceneExitDraftSteps([])
+    setVoiceSharedSceneExitDraftStepInput('')
+    setVoiceSharedSceneDialogError('')
   }
 
-  const handleMoveVoiceSharedSceneStep = (sceneName: string, stepIndex: number, delta: number) => {
-    setVoiceSharedScenes((prev) =>
-      prev.map((scene) => {
-        if (scene.name !== sceneName) return scene
-        const targetIndex = stepIndex + delta
-        if (targetIndex < 0 || targetIndex >= scene.steps.length) return scene
-        const steps = [...scene.steps]
-        ;[steps[stepIndex], steps[targetIndex]] = [steps[targetIndex], steps[stepIndex]]
-        return { ...scene, steps }
-      }),
-    )
-    setVoiceSharedSceneError('')
-  }
-
-  const handleRemoveVoiceSharedSceneStep = (sceneName: string, stepIndex: number) => {
-    setVoiceSharedScenes((prev) =>
-      prev.map((scene) => {
-        if (scene.name !== sceneName) return scene
-        return { ...scene, steps: scene.steps.filter((_, index) => index !== stepIndex) }
-      }),
-    )
-    setVoiceSharedSceneError('')
-  }
-
-  const handleRemoveVoiceSharedScene = (name: string) => {
-    setVoiceSharedScenes((prev) => prev.filter((scene) => scene.name !== name))
+  const openCreateVoiceSharedSceneDialog = () => {
+    setVoiceSharedSceneDialogMode('create')
+    setVoiceSharedSceneDialogOriginalName(null)
+    setVoiceSharedSceneDraftName('')
+    setVoiceSharedSceneDraftAliases([])
+    setVoiceSharedSceneDraftAliasInput('')
+    setVoiceSharedSceneDraftSteps([])
+    setVoiceSharedSceneDraftStepInput('')
+    setVoiceSharedSceneExitDraftSteps([])
+    setVoiceSharedSceneExitDraftStepInput('')
+    setVoiceSharedSceneDialogError('')
     setVoiceSharedSceneError('')
     setVoiceSharedSceneSavedNotice('')
+    setVoiceSharedSceneTestResult(null)
+  }
+
+  const openEditVoiceSharedSceneDialog = (scene: VoicePluginSharedScene) => {
+    setVoiceSharedSceneDialogMode('edit')
+    setVoiceSharedSceneDialogOriginalName(scene.name)
+    setVoiceSharedSceneDraftName(scene.name)
+    setVoiceSharedSceneDraftAliases([...(scene.aliases || [])])
+    setVoiceSharedSceneDraftAliasInput('')
+    setVoiceSharedSceneDraftSteps(cloneSceneSteps(scene.steps))
+    setVoiceSharedSceneDraftStepInput('')
+    setVoiceSharedSceneExitDraftSteps(cloneSceneSteps(scene.exit_steps))
+    setVoiceSharedSceneExitDraftStepInput('')
+    setVoiceSharedSceneDialogError('')
+    setVoiceSharedSceneError('')
+    setVoiceSharedSceneSavedNotice('')
+    setVoiceSharedSceneTestResult(null)
+  }
+
+  const closeVoiceSharedSceneDialog = () => {
+    if (voiceSharedBusy) return
+    resetVoiceSharedSceneDialog()
   }
 
   const handleAddVoiceSharedSceneDraftStep = () => {
-    const step = voiceSharedNewSceneStepInput.trim()
+    const step = voiceSharedSceneDraftStepInput.trim()
     if (!step) {
-      setVoiceSharedSceneError('请填写语音指令步骤')
+      setVoiceSharedSceneDialogError('请填写语音指令步骤')
       return
     }
-    setVoiceSharedNewSceneSteps((prev) => [...prev, step])
-    setVoiceSharedNewSceneStepInput('')
-    setVoiceSharedSceneError('')
+    setVoiceSharedSceneDraftSteps((prev) => [...prev, { command: step }])
+    setVoiceSharedSceneDraftStepInput('')
+    setVoiceSharedSceneDialogError('')
   }
 
   const handleEditVoiceSharedSceneDraftStep = (stepIndex: number, value: string) => {
-    setVoiceSharedNewSceneSteps((prev) =>
-      prev.map((step, index) => (index === stepIndex ? value : step)),
+    setVoiceSharedSceneDraftSteps((prev) =>
+      updateVoiceSharedSceneStepCommand(prev, stepIndex, value),
     )
-    setVoiceSharedSceneError('')
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleToggleVoiceSharedSceneDraftStepCondition = (
+    stepIndex: number,
+    enabled: boolean,
+  ) => {
+    setVoiceSharedSceneDraftSteps((prev) =>
+      toggleVoiceSharedSceneStepCondition(prev, stepIndex, enabled),
+    )
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleEditVoiceSharedSceneDraftStepCondition = (
+    stepIndex: number,
+    field: 'start' | 'end',
+    value: string,
+  ) => {
+    setVoiceSharedSceneDraftSteps((prev) =>
+      updateVoiceSharedSceneStepCondition(prev, stepIndex, field, value),
+    )
+    setVoiceSharedSceneDialogError('')
   }
 
   const handleMoveVoiceSharedSceneDraftStep = (stepIndex: number, delta: number) => {
-    setVoiceSharedNewSceneSteps((prev) => {
-      const targetIndex = stepIndex + delta
-      if (targetIndex < 0 || targetIndex >= prev.length) return prev
-      const next = [...prev]
-      ;[next[stepIndex], next[targetIndex]] = [next[targetIndex], next[stepIndex]]
-      return next
-    })
-    setVoiceSharedSceneError('')
+    setVoiceSharedSceneDraftSteps((prev) => moveVoiceSharedSceneStep(prev, stepIndex, delta))
+    setVoiceSharedSceneDialogError('')
   }
 
   const handleRemoveVoiceSharedSceneDraftStep = (stepIndex: number) => {
-    setVoiceSharedNewSceneSteps((prev) => prev.filter((_, index) => index !== stepIndex))
-    setVoiceSharedSceneError('')
+    setVoiceSharedSceneDraftSteps((prev) => removeVoiceSharedSceneStep(prev, stepIndex))
+    setVoiceSharedSceneDialogError('')
   }
 
-  const handleAddVoiceSharedScene = () => {
-    const name = voiceSharedNewSceneName.trim()
-    if (!name) {
-      setVoiceSharedSceneError('请填写情景模式名称')
+  const handleAddVoiceSharedSceneDraftAlias = () => {
+    const raw = voiceSharedSceneDraftAliasInput.trim()
+    if (!raw) {
+      setVoiceSharedSceneDialogError('请填写情景模式别名')
       return
     }
-    if (voiceSharedNewSceneSteps.some((step) => !step.trim())) {
-      setVoiceSharedSceneError('情景模式步骤不能为空，请填写或移除空白步骤')
+    const editingOriginal =
+      voiceSharedSceneDialogMode === 'edit' ? voiceSharedSceneDialogOriginalName : null
+    const otherScenes = voiceSharedScenes.filter((scene) => scene.name !== editingOriginal)
+    const parts = raw.split(/[,，、\n]/)
+    const result = collectVoiceSharedSceneAliases(
+      voiceSharedSceneDraftName.trim(),
+      [...voiceSharedSceneDraftAliases, ...parts],
+      '',
+      otherScenes,
+    )
+    if (result.error) {
+      setVoiceSharedSceneDialogError(result.error)
       return
     }
-    const steps = normalizeVoiceSceneSteps(voiceSharedNewSceneSteps)
-    if (steps.length === 0) {
-      setVoiceSharedSceneError('请至少添加一个语音指令步骤')
-      return
-    }
-    setVoiceSharedScenes((prev) => {
-      const next = prev.filter((scene) => scene.name !== name)
-      next.push({ name, steps })
-      return next
-    })
-    setVoiceSharedNewSceneName('')
-    setVoiceSharedNewSceneSteps([])
-    setVoiceSharedNewSceneStepInput('')
-    setVoiceSharedSceneError('')
-    setVoiceSharedSceneSavedNotice('')
-    onToast('success', `已添加跨插件情景模式「${name}」，记得点击“保存情景模式”`)
+    setVoiceSharedSceneDraftAliases(result.aliases || [])
+    setVoiceSharedSceneDraftAliasInput('')
+    setVoiceSharedSceneDialogError('')
   }
 
-  const handleSaveVoiceSharedScenes = () => {
-    if (voiceSharedBusy) return
-    if (voiceSharedNewSceneSteps.some((step) => !step.trim())) {
-      setVoiceSharedSceneError('情景模式步骤不能为空，请填写或移除空白步骤')
+  const handleRemoveVoiceSharedSceneDraftAlias = (aliasIndex: number) => {
+    setVoiceSharedSceneDraftAliases((prev) => prev.filter((_, index) => index !== aliasIndex))
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleAddVoiceSharedSceneExitDraftStep = () => {
+    const step = voiceSharedSceneExitDraftStepInput.trim()
+    if (!step) {
+      setVoiceSharedSceneDialogError('请填写退出动作步骤')
       return
     }
-    const pendingName = voiceSharedNewSceneName.trim()
-    const pendingStepInput = voiceSharedNewSceneStepInput.trim()
-    let pendingSteps = normalizeVoiceSceneSteps(voiceSharedNewSceneSteps)
-    if (pendingStepInput) {
-      pendingSteps = normalizeVoiceSceneSteps([...pendingSteps, pendingStepInput])
-    }
-    let sceneDrafts = voiceSharedScenes
-    if (pendingName || pendingSteps.length > 0) {
-      if (!pendingName) {
-        setVoiceSharedSceneError('请填写情景模式名称')
-        return
-      }
-      if (pendingSteps.length === 0) {
-        setVoiceSharedSceneError('请至少添加一个语音指令步骤')
-        return
-      }
-      sceneDrafts = [
-        ...voiceSharedScenes.filter((scene) => scene.name.trim() !== pendingName),
-        { name: pendingName, steps: pendingSteps },
-      ]
-    }
-    for (const scene of sceneDrafts) {
-      const name = scene.name.trim()
-      if (!name) {
-        setVoiceSharedSceneError('存在未命名情景模式，请删除该情景后再保存')
-        return
-      }
-      if (scene.steps.length === 0) {
-        setVoiceSharedSceneError(`情景模式「${name}」没有语音指令步骤，请添加或删除该情景后再保存`)
-        return
-      }
-      if (scene.steps.some((step) => !step.trim())) {
-        setVoiceSharedSceneError(`情景模式「${name}」存在空白步骤，请填写或删除后再保存`)
-        return
-      }
-    }
-    const scenes = sceneDrafts.map((scene) => ({
-      name: scene.name.trim(),
-      steps: normalizeVoiceSceneSteps(scene.steps),
-    }))
-    const payload: VoicePluginSharedConfig = { groups: voiceSharedSavedGroups, scenes }
+    setVoiceSharedSceneExitDraftSteps((prev) => [...prev, { command: step }])
+    setVoiceSharedSceneExitDraftStepInput('')
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleEditVoiceSharedSceneExitDraftStep = (stepIndex: number, value: string) => {
+    setVoiceSharedSceneExitDraftSteps((prev) =>
+      updateVoiceSharedSceneStepCommand(prev, stepIndex, value),
+    )
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleToggleVoiceSharedSceneExitDraftStepCondition = (
+    stepIndex: number,
+    enabled: boolean,
+  ) => {
+    setVoiceSharedSceneExitDraftSteps((prev) =>
+      toggleVoiceSharedSceneStepCondition(prev, stepIndex, enabled),
+    )
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleEditVoiceSharedSceneExitDraftStepCondition = (
+    stepIndex: number,
+    field: 'start' | 'end',
+    value: string,
+  ) => {
+    setVoiceSharedSceneExitDraftSteps((prev) =>
+      updateVoiceSharedSceneStepCondition(prev, stepIndex, field, value),
+    )
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleMoveVoiceSharedSceneExitDraftStep = (stepIndex: number, delta: number) => {
+    setVoiceSharedSceneExitDraftSteps((prev) => moveVoiceSharedSceneStep(prev, stepIndex, delta))
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const handleRemoveVoiceSharedSceneExitDraftStep = (stepIndex: number) => {
+    setVoiceSharedSceneExitDraftSteps((prev) => removeVoiceSharedSceneStep(prev, stepIndex))
+    setVoiceSharedSceneDialogError('')
+  }
+
+  const saveVoiceSharedScenes = async (
+    scenes: VoicePluginSharedScene[],
+    messages: { fromDialog: boolean; savedNotice: string; toast: string },
+  ): Promise<boolean> => {
+    if (voiceSharedBusy) return false
     setVoiceSharedSceneError('')
+    if (messages.fromDialog) setVoiceSharedSceneDialogError('')
     setVoiceSharedBusy('scenes')
-    void (async () => {
-      try {
-        const response = await api.saveVoicePluginShared(payload)
-        const savedGroups = parseVoiceSharedGroups(response.groups)
-        const savedScenes = parseVoiceSharedScenes(response.scenes)
-        setVoiceSharedSavedGroups(savedGroups)
-        setVoiceSharedScenes(savedScenes)
-        setVoiceSharedSavedScenes(savedScenes)
-        setVoiceSharedNewSceneName('')
-        setVoiceSharedNewSceneSteps([])
-        setVoiceSharedNewSceneStepInput('')
-        setVoiceSharedSceneSavedNotice(`已保存 ${savedScenes.length} 个跨插件情景模式`)
-        onToast('success', '跨插件情景模式已保存')
-      } catch (err) {
-        const message = err instanceof Error ? err.message : '保存跨插件情景模式失败'
+    try {
+      const payload: VoicePluginSharedConfig = {
+        groups: voiceSharedSavedGroups,
+        scenes: scenes.map((scene) => {
+          const aliases = normalizeVoiceSharedSceneAliases(scene.aliases || [])
+          const exitSteps = normalizeVoiceSharedSceneSteps(scene.exit_steps || [])
+          return {
+            name: scene.name.trim(),
+            ...(aliases.length > 0 ? { aliases } : {}),
+            steps: normalizeVoiceSharedSceneSteps(scene.steps),
+            ...(exitSteps.length > 0 ? { exit_steps: exitSteps } : {}),
+          }
+        }),
+      }
+      const response = await api.saveVoicePluginShared(payload)
+      const savedGroups = parseVoiceSharedGroups(response.groups)
+      const savedScenes = parseVoiceSharedScenes(response.scenes)
+      setVoiceSharedSavedGroups(savedGroups)
+      setVoiceSharedScenes(savedScenes)
+      setVoiceSharedSavedScenes(savedScenes)
+      setVoiceSharedSceneSavedNotice(messages.savedNotice)
+      onToast('success', messages.toast)
+      return true
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '保存跨插件情景模式失败'
+      if (messages.fromDialog) {
+        setVoiceSharedSceneDialogError(message)
+      } else {
         setVoiceSharedSceneError(message)
-        onToast('error', message)
-      } finally {
-        setVoiceSharedBusy('')
+      }
+      onToast('error', message)
+      return false
+    } finally {
+      setVoiceSharedBusy('')
+    }
+  }
+
+  const handleSaveVoiceSharedSceneDialog = () => {
+    if (voiceSharedBusy || !voiceSharedSceneDialogMode) return
+    const name = voiceSharedSceneDraftName.trim()
+    if (!name) {
+      setVoiceSharedSceneDialogError('请填写情景模式名称')
+      return
+    }
+    const mainResult = collectVoiceSharedSceneDraftSteps(
+      voiceSharedSceneDraftSteps,
+      voiceSharedSceneDraftStepInput,
+      false,
+    )
+    if (mainResult.error) {
+      setVoiceSharedSceneDialogError(mainResult.error)
+      return
+    }
+    const normalizedSteps = mainResult.steps || []
+    if (normalizedSteps.length === 0) {
+      setVoiceSharedSceneDialogError('请至少添加一个语音指令步骤')
+      return
+    }
+    const exitResult = collectVoiceSharedSceneDraftSteps(
+      voiceSharedSceneExitDraftSteps,
+      voiceSharedSceneExitDraftStepInput,
+      true,
+    )
+    if (exitResult.error) {
+      setVoiceSharedSceneDialogError(exitResult.error)
+      return
+    }
+    const normalizedExitSteps = exitResult.steps || []
+    const editingOriginal =
+      voiceSharedSceneDialogMode === 'edit' ? voiceSharedSceneDialogOriginalName : null
+    const otherScenes = voiceSharedScenes.filter((scene) => scene.name !== editingOriginal)
+    const aliasResult = collectVoiceSharedSceneAliases(
+      name,
+      voiceSharedSceneDraftAliases,
+      voiceSharedSceneDraftAliasInput,
+      otherScenes,
+    )
+    if (aliasResult.error) {
+      setVoiceSharedSceneDialogError(aliasResult.error)
+      return
+    }
+    const normalizedAliases = aliasResult.aliases || []
+    const nameKey = normalizeVoiceSharedName(name)
+    const duplicate = otherScenes.some(
+      (scene) =>
+        normalizeVoiceSharedName(scene.name) === nameKey ||
+        (scene.aliases || []).some((alias) => normalizeVoiceSharedName(alias) === nameKey),
+    )
+    if (duplicate) {
+      setVoiceSharedSceneDialogError('已存在同名情景模式或与其他情景模式的别名重复，请更换名称')
+      return
+    }
+    const sceneDraft: VoicePluginSharedScene = {
+      name,
+      ...(normalizedAliases.length > 0 ? { aliases: normalizedAliases } : {}),
+      steps: normalizedSteps,
+      ...(normalizedExitSteps.length > 0 ? { exit_steps: normalizedExitSteps } : {}),
+    }
+    let nextScenes: VoicePluginSharedScene[]
+    if (editingOriginal !== null) {
+      let replaced = false
+      nextScenes = voiceSharedScenes.map((scene) => {
+        if (scene.name !== editingOriginal) return scene
+        replaced = true
+        return sceneDraft
+      })
+      if (!replaced) nextScenes = [...nextScenes, sceneDraft]
+    } else {
+      nextScenes = [...voiceSharedScenes, sceneDraft]
+    }
+    void (async () => {
+      const ok = await saveVoiceSharedScenes(nextScenes, {
+        fromDialog: true,
+        savedNotice:
+          editingOriginal !== null
+            ? `已更新跨插件情景模式「${name}」`
+            : `已添加跨插件情景模式「${name}」`,
+        toast: editingOriginal !== null ? '跨插件情景模式已更新' : '跨插件情景模式已添加',
+      })
+      if (ok) resetVoiceSharedSceneDialog()
+    })()
+  }
+
+  const handleRequestRemoveVoiceSharedScene = (name: string) => {
+    if (voiceSharedBusy) return
+    setVoiceSharedSceneError('')
+    setVoiceSharedSceneDeleteTarget(name)
+  }
+
+  const closeVoiceSharedSceneDeleteDialog = () => {
+    if (voiceSharedBusy) return
+    setVoiceSharedSceneDeleteTarget(null)
+  }
+
+  const handleConfirmRemoveVoiceSharedScene = () => {
+    const target = voiceSharedSceneDeleteTarget
+    if (!target || voiceSharedBusy) return
+    const nextScenes = voiceSharedScenes.filter((scene) => scene.name !== target)
+    void (async () => {
+      const ok = await saveVoiceSharedScenes(nextScenes, {
+        fromDialog: false,
+        savedNotice: `已删除跨插件情景模式「${target}」`,
+        toast: '跨插件情景模式已删除',
+      })
+      if (ok) {
+        setVoiceSharedSceneDeleteTarget(null)
+        setVoiceSharedSceneTestResult(null)
       }
     })()
+  }
+
+  const toggleVoiceSharedSceneExpanded = (name: string) => {
+    setVoiceSharedSceneExpanded((prev) => ({ ...prev, [name]: !prev[name] }))
+  }
+
+  const handleTestVoiceSharedScene = async (scene: VoicePluginSharedScene) => {
+    if (voiceSharedSceneTesting) return
+    setVoiceSharedSceneTesting(scene.name)
+    setVoiceSharedSceneTestResult(null)
+    try {
+      const result = await api.testVoicePlugin(scene.name)
+      if (result.error) {
+        setVoiceSharedSceneTestResult({
+          scene: scene.name,
+          kind: 'error',
+          text: `执行失败：${result.error}`,
+        })
+      } else if (!result.matched) {
+        setVoiceSharedSceneTestResult({
+          scene: scene.name,
+          kind: 'info',
+          text: result.hint || '没有匹配到该情景模式，请确认已启用相关语音插件',
+        })
+      } else {
+        const output =
+          result.result !== undefined && result.result !== ''
+            ? result.result
+            : '已触发（无返回内容）'
+        setVoiceSharedSceneTestResult({ scene: scene.name, kind: 'success', text: output })
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '测试跨插件情景模式失败'
+      setVoiceSharedSceneTestResult({
+        scene: scene.name,
+        kind: 'error',
+        text: `执行失败：${message}`,
+      })
+    } finally {
+      setVoiceSharedSceneTesting('')
+    }
   }
 
   const openVoicePluginDetail = (plugin: VoicePluginInfo) => {
@@ -2423,6 +3299,19 @@ export function SettingsView({
     setVoiceNewGroupMembers({})
     setVoiceGroupError('')
     setVoiceGroupSavedNotice('')
+    setVoiceAccessModeDraft(
+      parseVoiceDeviceAccessMode(plugin.variable_values?.[VOICE_DEVICE_ACCESS_MODE_KEY]),
+    )
+    const selectedAccess: Record<string, boolean> = {}
+    for (const id of parseVoiceDeviceAccessList(
+      plugin.variable_values?.[VOICE_DEVICE_ACCESS_LIST_KEY],
+    )) {
+      selectedAccess[id] = true
+    }
+    setVoiceAccessSelectedDraft(selectedAccess)
+    setVoiceAccessFilter('')
+    setVoiceAccessError('')
+    setVoiceAccessSavedNotice('')
     setVoiceSceneDrafts([])
     setVoiceNewSceneName('')
     setVoiceNewSceneSteps([])
@@ -2445,6 +3334,11 @@ export function SettingsView({
     setVoiceNewGroupMembers({})
     setVoiceGroupError('')
     setVoiceGroupSavedNotice('')
+    setVoiceAccessModeDraft('all')
+    setVoiceAccessSelectedDraft({})
+    setVoiceAccessFilter('')
+    setVoiceAccessError('')
+    setVoiceAccessSavedNotice('')
     setVoiceSceneDrafts([])
     setVoiceNewSceneName('')
     setVoiceNewSceneSteps([])
@@ -2453,12 +3347,41 @@ export function SettingsView({
     setVoiceSceneSavedNotice('')
   }
 
+  const handleSaveVoiceAccess = (plugin: VoicePluginInfo) => {
+    if (voicePluginBusy) return
+    const mode = voiceAccessModeDraft
+    const ids = Object.keys(voiceAccessSelectedDraft).filter(
+      (id) => voiceAccessSelectedDraft[id],
+    )
+    if (mode !== 'all' && ids.length === 0) {
+      setVoiceAccessError('请至少选择一个设备；不限制时请选择“不限制（允许所有设备）”')
+      return
+    }
+    const values: Record<string, string> = { ...(plugin.variable_values || {}) }
+    values[VOICE_DEVICE_ACCESS_MODE_KEY] = mode === 'all' ? '' : mode
+    values[VOICE_DEVICE_ACCESS_LIST_KEY] = mode === 'all' ? '' : JSON.stringify(ids)
+    setVoiceAccessError('')
+    setVoiceAccessSavedNotice('')
+    void runVoicePluginAction(`access:${plugin.id}`, async () => {
+      await api.saveVoicePluginVariables(plugin.id, values)
+      setVoiceAccessSavedNotice(
+        mode === 'all'
+          ? '已保存：不限制设备（全部设备允许通过语音指令操作）'
+          : mode === 'whitelist'
+            ? `已保存白名单（${ids.length} 个设备）`
+            : `已保存黑名单（${ids.length} 个设备）`,
+      )
+      onToast('success', '设备访问控制已保存')
+    })
+  }
+
   const openEditVoicePlugin = (plugin: VoicePluginInfo) => {
     setVoiceDetailPluginId(null)
     setVoiceEditorMode('edit')
     setVoiceEditorTarget(plugin)
     setVoiceScript(plugin.script || '')
     setVoiceFileName(plugin.file_name || '')
+    setVoiceCheckUrl(plugin.update_check_url || '')
     setVoiceEditorFileLabel(plugin.file_name || '')
     setVoiceEditorError('')
   }
@@ -2469,6 +3392,7 @@ export function SettingsView({
     setVoiceEditorTarget(null)
     setVoiceEditorError('')
     setVoiceEditorFileLabel('')
+    setVoiceCheckUrl('')
   }
 
   const handleVoiceEditorFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -2485,7 +3409,7 @@ export function SettingsView({
       )
       setVoiceEditorError('')
     } catch {
-      setVoiceEditorError('读取脚本文件失败，请确认文件为文本格式')
+      setVoiceEditorError('读取插件文件失败，请确认文件为文本格式')
     }
   }
 
@@ -2497,7 +3421,7 @@ export function SettingsView({
   const saveVoicePluginDialog = async () => {
     if (!voiceEditorMode || voiceEditorBusy) return
     if (!voiceScript.trim()) {
-      setVoiceEditorError('请填写或上传语音插件脚本')
+      setVoiceEditorError('请填写或上传语音插件')
       return
     }
     const wasEdit = voiceEditorMode === 'edit'
@@ -2509,6 +3433,7 @@ export function SettingsView({
         ...(wasEdit && target ? { id: target.id } : {}),
         file_name: voiceFileName.trim() || undefined,
         script: voiceScript,
+        ...(wasEdit && target?.builtin ? {} : { update_check_url: voiceCheckUrl.trim() }),
         ...(wasEdit && target ? { enabled: target.enabled } : {}),
       })
       const name = result.plugin?.name || target?.name || '语音插件'
@@ -2516,6 +3441,7 @@ export function SettingsView({
       setVoiceEditorTarget(null)
       setVoiceEditorError('')
       setVoiceEditorFileLabel('')
+      setVoiceCheckUrl('')
       onToast('success', wasEdit ? `语音插件「${name}」已保存` : `语音插件「${name}」已创建`)
       await loadVoicePlugins()
     } catch (err) {
@@ -2610,13 +3536,25 @@ export function SettingsView({
   const voiceDetailCanListDevices = Boolean(
     voiceDetailPlugin?.config_actions?.includes('list_devices'),
   )
+  const voiceDetailSupportsAccess = Boolean(
+    voiceDetailPlugin &&
+      voiceDetailCanListDevices &&
+      BUILTIN_VOICE_ACCESS_PLUGIN_IDS.has(voiceDetailPlugin.id),
+  )
   const voiceDetailVendorName = isNexhomeVoicePlugin(voiceDetailPlugin)
     ? 'NEXHOME'
     : 'Home Assistant'
   const voiceDetailConnectionKey = voiceDetailPlugin
     ? JSON.stringify(
         Object.entries(voiceDetailPlugin.variable_values || {})
-          .filter(([key]) => key !== 'aliases' && key !== 'groups' && key !== 'scenes')
+          .filter(
+            ([key]) =>
+              key !== 'aliases' &&
+              key !== 'groups' &&
+              key !== 'scenes' &&
+              key !== VOICE_DEVICE_ACCESS_MODE_KEY &&
+              key !== VOICE_DEVICE_ACCESS_LIST_KEY,
+          )
           .sort(([a], [b]) => a.localeCompare(b)),
       )
     : ''
@@ -2666,6 +3604,9 @@ export function SettingsView({
       { key: 'scenes', label: `情景模式（${voiceSceneDrafts.length}）` },
     )
   }
+  if (voiceDetailSupportsAccess) {
+    voiceConfigSubtabs.push({ key: 'access', label: '访问控制' })
+  }
   const activeConfigSection = voiceConfigSubtabs.some(
     (tab) => tab.key === voiceConfigSection,
   )
@@ -2686,9 +3627,32 @@ export function SettingsView({
         )
       })
     : voiceDevices
+  const voiceDetailAliases = parseVoiceDeviceAliases(
+    voiceDetailPlugin?.variable_values?.aliases,
+    voiceDevices,
+  )
+  const voiceAccessKeyword = voiceAccessFilter.trim().toLowerCase()
+  const filteredVoiceAccessDevices = voiceAccessKeyword
+    ? voiceDevices.filter((device) => {
+        const alias =
+          voiceAliasDrafts[device.entity_id] || voiceDetailAliases[device.entity_id] || ''
+        return [device.name, device.entity_id, device.domain, device.state, alias].some((value) =>
+          String(value || '').toLowerCase().includes(voiceAccessKeyword),
+        )
+      })
+    : voiceDevices
+  const voiceAccessSelectedCount = Object.keys(voiceAccessSelectedDraft).filter(
+    (id) => voiceAccessSelectedDraft[id],
+  ).length
+  const enabledVoicePluginIds = new Set(
+    voicePlugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.id),
+  )
+  const enabledVoiceSharedDevices = voiceSharedDevices.filter((device) =>
+    enabledVoicePluginIds.has(device.plugin_id),
+  )
   const voiceSharedDeviceKeyword = voiceSharedDeviceFilter.trim().toLowerCase()
   const filteredVoiceSharedDevices = voiceSharedDeviceKeyword
-    ? voiceSharedDevices.filter((device) =>
+    ? enabledVoiceSharedDevices.filter((device) =>
         [
           device.name,
           device.entity_id,
@@ -2700,7 +3664,7 @@ export function SettingsView({
           String(value || '').toLowerCase().includes(voiceSharedDeviceKeyword),
         ),
       )
-    : voiceSharedDevices
+    : enabledVoiceSharedDevices
 
   const handleTestAI = async () => {
     if (aiTesting) return
@@ -3276,13 +4240,27 @@ export function SettingsView({
               ) : null}
               <dl className="voice-plugin-meta-grid">
                 <div>
-                  <dt>插件 ID</dt>
+                  <dt>插件标识</dt>
                   <dd>{voiceDetailPlugin.id}</dd>
                 </div>
                 <div>
-                  <dt>脚本文件</dt>
+                  <dt>插件来源</dt>
+                  <dd>
+                    {voiceDetailPlugin.builtin
+                      ? `内置插件${voiceDetailPlugin.builtin_version ? `（当前内置版本 v${voiceDetailPlugin.builtin_version}）` : ''}`
+                      : '用户安装'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>插件文件</dt>
                   <dd>{voiceDetailPlugin.file_name || '未命名'}</dd>
                 </div>
+                {voiceDetailPlugin.update_check_url ? (
+                  <div>
+                    <dt>版本检查 URL</dt>
+                    <dd className="voice-plugin-url">{voiceDetailPlugin.update_check_url}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>最近更新</dt>
                   <dd>{formatDateTime(voiceDetailPlugin.updated_at)}</dd>
@@ -3293,7 +4271,7 @@ export function SettingsView({
                 </div>
               </dl>
               <p className="field-hint voice-plugin-basic-hint">
-                需要修改插件脚本或删除插件，请返回语音插件列表后使用对应操作。
+                需要修改或删除插件，请返回语音插件列表后操作。
               </p>
             </div>
           ) : null}
@@ -3327,7 +4305,7 @@ export function SettingsView({
                 <section className="voice-plugin-detail-section">
                   <h4>插件配置</h4>
                   <p className="field-hint">
-                    保存后，配置值会在执行语音指令时通过 ctx.config 传入脚本。
+                    保存后，这些设置会在执行对应语音指令时交给插件使用。
                   </p>
                   <div className="voice-plugin-config-group">
                     {activeVariableGroup.name ? <h5>{activeVariableGroup.name}</h5> : null}
@@ -3390,8 +4368,7 @@ export function SettingsView({
                     <div>
                       <h4>设备与别名</h4>
                       <p className="field-hint">
-                        从 {voiceDetailVendorName} 读取的设备与
-                        {isNexhomeVoicePlugin(voiceDetailPlugin) ? '地址' : '实体'}；直接在设备右侧填写别名并点击“保存别名”，即可用别名进行语音控制。
+                        这里列出从 {voiceDetailVendorName} 读取到的设备；直接在设备右侧填写别名并点击“保存别名”，即可用别名进行语音控制。
                       </p>
                     </div>
                     <button
@@ -3849,6 +4826,198 @@ export function SettingsView({
                     </div>
                 </section>
               ) : null}
+              {activeConfigSection === 'access' && voiceDetailPlugin ? (
+                <section className="voice-plugin-detail-section">
+                  <div className="voice-plugin-device-head">
+                    <div>
+                      <h4>设备访问控制</h4>
+                      <p className="field-hint">
+                        控制哪些设备允许通过语音指令操作。默认不限制（全部设备允许）；白名单与黑名单二选一，只能启用其中一种。
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => void loadVoicePluginDevices(voiceDetailPlugin)}
+                      disabled={voiceDevicesLoading || Boolean(voicePluginBusy)}
+                    >
+                      <IconRefresh
+                        size={15}
+                        className={voiceDevicesLoading ? 'spin' : undefined}
+                      />
+                      {voiceDevicesLoading ? '加载中…' : '刷新列表'}
+                    </button>
+                  </div>
+                  {voiceDevicesError ? (
+                    <p className="field-error" role="alert">
+                      {voiceDevicesError}
+                    </p>
+                  ) : null}
+                  <div
+                    className="voice-plugin-access-modes"
+                    role="radiogroup"
+                    aria-label="设备访问控制模式"
+                  >
+                    <label
+                      className={cx(
+                        'voice-plugin-access-mode',
+                        voiceAccessModeDraft === 'all' && 'is-active',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="voice-access-mode"
+                        checked={voiceAccessModeDraft === 'all'}
+                        onChange={() => {
+                          setVoiceAccessModeDraft('all')
+                          setVoiceAccessError('')
+                          setVoiceAccessSavedNotice('')
+                        }}
+                        disabled={Boolean(voicePluginBusy)}
+                      />
+                      <span>
+                        <strong>不限制</strong>
+                        <small>默认：全部设备都允许通过语音指令操作</small>
+                      </span>
+                    </label>
+                    <label
+                      className={cx(
+                        'voice-plugin-access-mode',
+                        voiceAccessModeDraft === 'whitelist' && 'is-active',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="voice-access-mode"
+                        checked={voiceAccessModeDraft === 'whitelist'}
+                        onChange={() => {
+                          setVoiceAccessModeDraft('whitelist')
+                          setVoiceAccessError('')
+                          setVoiceAccessSavedNotice('')
+                        }}
+                        disabled={Boolean(voicePluginBusy)}
+                      />
+                      <span>
+                        <strong>白名单</strong>
+                        <small>只有选中的设备允许通过语音指令操作</small>
+                      </span>
+                    </label>
+                    <label
+                      className={cx(
+                        'voice-plugin-access-mode',
+                        voiceAccessModeDraft === 'blacklist' && 'is-active',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="voice-access-mode"
+                        checked={voiceAccessModeDraft === 'blacklist'}
+                        onChange={() => {
+                          setVoiceAccessModeDraft('blacklist')
+                          setVoiceAccessError('')
+                          setVoiceAccessSavedNotice('')
+                        }}
+                        disabled={Boolean(voicePluginBusy)}
+                      />
+                      <span>
+                        <strong>黑名单</strong>
+                        <small>选中的设备不允许通过语音指令操作，其他设备仍允许</small>
+                      </span>
+                    </label>
+                  </div>
+                  {voiceAccessModeDraft !== 'all' ? (
+                    <div className="voice-plugin-access-picker">
+                      <label className="field voice-plugin-device-filter">
+                        <span>搜索设备</span>
+                        <input
+                          type="search"
+                          value={voiceAccessFilter}
+                          onChange={(event) => setVoiceAccessFilter(event.target.value)}
+                          placeholder="设备名称、设备标识/地址或别名"
+                          spellCheck={false}
+                        />
+                      </label>
+                      {voiceDevices.length === 0 ? (
+                        <p className="field-hint">
+                          {voiceDevicesLoading
+                            ? '正在读取设备列表…'
+                            : '还没有读取到设备，请点击“刷新列表”加载设备。'}
+                        </p>
+                      ) : filteredVoiceAccessDevices.length > 0 ? (
+                        <div className="voice-plugin-access-list">
+                          {filteredVoiceAccessDevices.map((device) => {
+                            const alias =
+                              voiceAliasDrafts[device.entity_id] ||
+                              voiceDetailAliases[device.entity_id] ||
+                              ''
+                            return (
+                              <label className="voice-plugin-access-row" key={device.entity_id}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(voiceAccessSelectedDraft[device.entity_id])}
+                                  onChange={(event) =>
+                                    setVoiceAccessSelectedDraft((prev) => ({
+                                      ...prev,
+                                      [device.entity_id]: event.target.checked,
+                                    }))
+                                  }
+                                  disabled={Boolean(voicePluginBusy)}
+                                />
+                                <span>
+                                  <strong>
+                                    {device.name || device.entity_id}
+                                    {alias ? (
+                                      <em className="voice-plugin-access-alias">{alias}</em>
+                                    ) : null}
+                                  </strong>
+                                  <code>
+                                    {device.entity_id}
+                                    {device.domain ? ` · ${device.domain}` : ''}
+                                    {device.controllable ? '' : ' · 不可控'}
+                                  </code>
+                                </span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <p className="field-hint">没有匹配的设备。</p>
+                      )}
+                      <p className="field-hint">
+                        {voiceAccessModeDraft === 'whitelist'
+                          ? `白名单已选择 ${voiceAccessSelectedCount} 个设备；只有这些设备允许通过语音指令操作。`
+                          : `黑名单已选择 ${voiceAccessSelectedCount} 个设备；这些设备不允许通过语音指令操作。`}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="field-hint">
+                      当前未限制设备，全部设备都允许通过语音指令操作和查询。
+                    </p>
+                  )}
+                  {voiceAccessError ? (
+                    <p className="field-error" role="alert">
+                      {voiceAccessError}
+                    </p>
+                  ) : null}
+                  <div className="voice-plugin-detail-save">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => handleSaveVoiceAccess(voiceDetailPlugin)}
+                      disabled={Boolean(voicePluginBusy)}
+                    >
+                      {voicePluginBusy === `access:${voiceDetailPlugin.id}`
+                        ? '保存中…'
+                        : '保存访问控制'}
+                    </button>
+                  </div>
+                  {voiceAccessSavedNotice ? (
+                    <p className="voice-plugin-saved-notice" role="status">
+                      {voiceAccessSavedNotice}
+                    </p>
+                  ) : null}
+                </section>
+              ) : null}
             </div>
           ) : null}
 
@@ -4072,11 +5241,11 @@ export function SettingsView({
 
         <details className="advanced-details" open={!settings.password_set && settings.cookie_set}>
           <summary>
-            使用 Cookie 登录（可选）
+            使用浏览器登录信息（可选）
             {settings.cookie_set ? <em className="saved-mark">已保存</em> : null}
           </summary>
           <label className="field">
-            <span>登录 Cookie</span>
+            <span>浏览器登录信息（Cookie）</span>
             <textarea
               rows={2}
               value={form.cookie}
@@ -4084,7 +5253,7 @@ export function SettingsView({
               placeholder={settings.cookie_set ? '留空保持不变' : 'userId=...; passToken=... 或 userId=...; serviceToken=...'}
               spellCheck={false}
             />
-            <small>遇到小米安全验证时，可填入从浏览器登录获取的 Cookie，或复用旧版目录中的 .mi.token。</small>
+            <small>遇到小米安全验证时，可粘贴从浏览器登录小米账号后复制的登录信息；也可以继续使用旧版本保存的登录信息。</small>
           </label>
         </details>
 
@@ -4147,12 +5316,12 @@ export function SettingsView({
             <strong>启用语音口令</strong>
             <small>
               开启后，对小爱说“播放本地歌曲 卡农”“播放歌曲 卡农”“播放 卡农”“播放周杰伦的歌”“播放歌单 纯音乐”“下一首”“暂停”“停止播放”等，MiniHomeMusic
-              会识别语音记录并在音箱上播放服务器曲库；曲库没有匹配歌曲或歌单时会自动在线搜索并下载到音乐目录的“自动下载”文件夹再播放。完整指令可在左侧“语音帮助”页面查看，也可在日志中查看匹配情况。
+              会自动读取你的语音指令，并在小爱音箱上播放本地曲库中的音乐；如果本地找不到对应的歌曲或歌单，会自动在线搜索并下载到音乐目录下的“自动下载”文件夹后再播放。完整指令可在左侧“语音帮助”页面查看，也可在日志中查看匹配情况。
             </small>
           </span>
         </label>
         <p className="field-hint">
-          小米账号密码仅保存在本机的配置文件中。频繁登录可能触发小米风控，建议连接成功后不要反复刷新设备。
+          小米账号和密码只保存在这台设备上。频繁登录可能触发小米安全验证，建议连接成功后不要反复刷新设备。
         </p>
       </section>
 
@@ -4161,8 +5330,7 @@ export function SettingsView({
           <div>
             <h2>账号与安全</h2>
             <p>
-              MiniHomeMusic 提供独立的网页访问账号，所有页面与接口都需要登录后使用。登录状态通过会话 Cookie 与 CSRF token
-              保护，退出登录或修改密码后，其他设备上的会话将立即失效。
+              MiniHomeMusic 有独立的网页登录账号，所有页面和功能都需要登录后才能使用。登录状态会安全保存，退出登录或修改密码后，其他设备上的登录会立即失效。
             </p>
           </div>
           <span className={cx('state-pill', auth.authenticated && 'is-ok')}>
@@ -4192,7 +5360,7 @@ export function SettingsView({
             <strong>{auth.lan ? '局域网访问' : '公网访问'}</strong>
           </div>
           <div className="security-meta-item">
-            <span>会话到期</span>
+            <span>登录有效至</span>
             <strong>{formatSessionExpiry(auth.expires_at)}</strong>
           </div>
         </div>
@@ -4200,7 +5368,7 @@ export function SettingsView({
           <div className="security-block-head">
             <div>
               <strong>修改账号与密码</strong>
-              <span>修改后当前设备保持登录，其他设备上的登录会话需要重新登录。</span>
+              <span>修改后当前设备保持登录，其他设备上的登录需要重新确认。</span>
             </div>
           </div>
           <div className="form-grid">
@@ -4265,8 +5433,8 @@ export function SettingsView({
         <div className="security-block">
           <div className="security-block-head">
             <div>
-              <strong>登录会话</strong>
-              <span>以下为当前有效的网页登录会话；可单独退出某台设备，或退出所有设备。</span>
+              <strong>已登录设备</strong>
+              <span>以下是当前已登录的设备；可以单独让某台设备退出登录，也可以让全部设备退出。</span>
             </div>
             <button
               type="button"
@@ -4275,24 +5443,24 @@ export function SettingsView({
               disabled={sessionsLoading}
             >
               <IconRefresh size={15} className={sessionsLoading ? 'spin' : undefined} />
-              {sessionsLoading ? '刷新中…' : '刷新会话'}
+              {sessionsLoading ? '刷新中…' : '刷新'}
             </button>
           </div>
           {sessionsLoading && sessions.length === 0 ? (
-            <p className="field-hint">正在读取登录会话…</p>
+            <p className="field-hint">正在读取登录设备…</p>
           ) : sessionsError ? (
             <p className="field-error" role="alert">
               {sessionsError}
             </p>
           ) : sessions.length === 0 ? (
-            <p className="field-hint">暂无登录会话。</p>
+            <p className="field-hint">暂无登录记录。</p>
           ) : (
             <div className="session-list">
               {sessions.map((session) => (
                 <div className={cx('session-row', session.current && 'is-current')} key={session.id}>
                   <div className="session-main">
                     <div className="session-title">
-                      <strong>{session.ip || '未知 IP'}</strong>
+                      <strong>{session.ip || '未知地址'}</strong>
                       {session.current ? <span className="session-badge">当前设备</span> : null}
                     </div>
                     <span className="session-agent" title={session.user_agent || undefined}>
@@ -4318,7 +5486,7 @@ export function SettingsView({
           <div className="security-danger-row">
             <div>
               <strong>退出登录</strong>
-              <span>退出当前浏览器登录，或让所有设备上的 MiniHomeMusic 登录会话立即失效。</span>
+              <span>退出当前页面登录，或让所有设备上的 MiniHomeMusic 登录同时失效。</span>
             </div>
             <div className="security-danger-actions">
               <button type="button" className="btn btn-outline" onClick={onLogout} disabled={Boolean(sessionBusy)}>
@@ -4362,11 +5530,11 @@ export function SettingsView({
         <div className="section-heading">
           <div>
             <h2>播放与访问地址</h2>
-            <p>小爱音箱需要能访问这个地址来拉取音乐流。填写运行 MiniHomeMusic 这台电脑的局域网地址。</p>
+            <p>小爱音箱需要能访问这个地址来获取音乐。请填写运行 MiniHomeMusic 的这台设备在家庭局域网中的地址。</p>
           </div>
         </div>
         <label className="field">
-          <span>主机地址</span>
+          <span>本机地址</span>
           <input
             type="url"
             value={form.hostname}
@@ -4374,11 +5542,11 @@ export function SettingsView({
             placeholder="http://192.168.1.10:8090"
             spellCheck={false}
           />
-          <small>留空时会自动使用当前浏览器访问的地址；用 localhost 打开网页时，音箱通常无法访问，建议填写局域网 IP。</small>
+          <small>留空时会自动使用当前网页的地址；如果用 localhost 打开网页，小爱音箱通常访问不到，建议填写这台设备在局域网中的地址。</small>
         </label>
         {system.lan_urls.length > 0 ? (
           <div className="url-suggestions">
-            <span>本机检测到的地址</span>
+            <span>可用的本机地址</span>
             <div>
               {system.lan_urls.slice(0, 4).map((lanURL) => (
                 <button
@@ -4465,7 +5633,7 @@ export function SettingsView({
                 选择目录
               </button>
             </div>
-            <small>支持 mp3、flac、m4a、wav、ogg、opus、aac 等常见格式；也可以点击“选择目录”从根目录开始选择文件夹。</small>
+            <small>支持 mp3、flac、m4a、wav、ogg、opus、aac 等常见格式；也可以点击“选择目录”浏览并选择文件夹。</small>
           </div>
           <label className="field">
             <span>忽略的文件夹</span>
@@ -4575,14 +5743,14 @@ export function SettingsView({
         <div className="section-heading">
           <div>
             <h2>MusicFree 下载插件</h2>
-            <p>在系统设置中统一管理下载插件：添加、删除、调整优先顺序、启用或禁用。兼容 MusicFree 格式的 JS 插件脚本，支持官方插件列表与直接粘贴 xiaowo.js、htqyy.js 等脚本地址。</p>
+            <p>在这里统一管理下载插件：添加、删除、调整使用顺序、启用或禁用。支持 MusicFree 插件格式，可以从官方列表安装，也可以粘贴插件文件地址或上传本地插件文件。</p>
           </div>
           <span className={cx('state-pill', enabledPluginCount > 0 && 'is-ok')}>
             {plugins.length > 0 ? `${enabledPluginCount}/${plugins.length} 个已启用` : '未安装插件'}
           </span>
         </div>
         <label className="field">
-          <span>插件列表地址</span>
+          <span>插件列表来源</span>
           <input
             type="url"
             value={form.pluginListUrl}
@@ -4594,7 +5762,7 @@ export function SettingsView({
         </label>
         <div className="plugin-install-row">
           <label className="field">
-            <span>直接安装插件脚本地址</span>
+            <span>插件文件地址</span>
             <input
               type="url"
               value={pluginUrl}
@@ -4602,7 +5770,7 @@ export function SettingsView({
               placeholder="https://gitee.com/kevinr/tvbox/raw/master/musicfree/plugins/xiaowo.js"
               spellCheck={false}
             />
-            <small>支持 MusicFree 标准 CommonJS 插件脚本；安装成功后自动启用。</small>
+            <small>粘贴 MusicFree 插件文件地址即可安装，安装成功后会自动启用。</small>
           </label>
           <button
             type="button"
@@ -4624,7 +5792,7 @@ export function SettingsView({
             />
           </label>
           <span className="field-hint">
-            选择本地 MusicFree 插件脚本（.js / .cjs）上传安装；同一文件名再次上传会更新该插件。
+            选择本地的 MusicFree 插件文件（.js / .cjs）上传安装；上传同名文件会更新已有插件。
           </span>
         </div>
         <div className="plugin-store-head">
@@ -4666,7 +5834,7 @@ export function SettingsView({
           </div>
         ) : (
           <p className="field-hint">
-            {storeLoaded ? '插件列表为空。' : '点击“刷新插件列表”从订阅地址获取可选插件；也可以直接粘贴插件脚本地址安装。'}
+            {storeLoaded ? '还没有可安装的插件。' : '点击“刷新插件列表”获取可用插件；也可以直接粘贴插件地址安装。'}
           </p>
         )}
         {plugins.length > 0 ? (
@@ -4792,7 +5960,7 @@ export function SettingsView({
           <div>
             <h2>语音插件</h2>
             <p>
-              通过 JS 脚本扩展语音指令：可执行 JS 逻辑、调用外部程序（ctx.exec / ctx.execShell）或请求网络接口（ctx.http）。脚本可通过 userVariables 声明配置项，保存后在处理函数中通过 ctx.config 读取。启用后，小爱语音识别到匹配口令时会按顺序执行对应脚本；内置指令和 AI 推荐主题的语音命令优先级更高。脚本在服务端以当前用户权限运行，请只安装可信脚本。
+              用语音插件扩展能听懂的口令：启用后，小爱识别到匹配的口令时会依次交给插件执行；内置语音口令和 AI 推荐主题的语音命令会优先处理。请只安装来源可信的插件。
             </p>
           </div>
           <span className={cx('state-pill', enabledVoicePluginCount > 0 && 'is-ok')}>
@@ -4801,6 +5969,19 @@ export function SettingsView({
               : '未安装插件'}
           </span>
         </div>
+        <label className="toggle-field voice-plugin-autoupgrade-toggle">
+          <input
+            type="checkbox"
+            checked={form.voicePluginAutoUpgrade}
+            onChange={(event) => update('voicePluginAutoUpgrade', event.target.checked)}
+          />
+          <span>
+            <strong>自动升级内置语音插件</strong>
+            <small>
+              开启后，启动时或重新开启该选项时，如果内置语音插件（Home Assistant、NEXHOME、米家）有更新版本会自动升级，并保留已启用状态和插件配置；关闭后，检测到新版本时会在插件列表显示“升级”按钮，可手动升级。修改后请点击右上角“保存更改”。
+            </small>
+          </span>
+        </label>
         <div
           className="voice-plugin-tabs voice-settings-tabs"
           role="tablist"
@@ -4863,11 +6044,62 @@ export function SettingsView({
             </button>
           </div>
         </div>
+        {voiceMissingBuiltins.length > 0 ? (
+          <div className="voice-plugin-missing-panel">
+            <div className="voice-plugin-device-head">
+              <div>
+                <h4>可恢复的内置语音插件</h4>
+                <p className="field-hint">
+                  以下内置语音插件已被删除，恢复后会按默认状态重新安装（默认停用），并保留原有内置顺序；不会影响其他语音插件的配置。
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => handleRestoreVoiceBuiltin()}
+                disabled={Boolean(voicePluginBusy)}
+              >
+                {voicePluginBusy === 'restore:all' ? '恢复中…' : '恢复全部内置插件'}
+              </button>
+            </div>
+            <div className="plugin-installed-list voice-plugin-missing-list">
+              {voiceMissingBuiltins.map((plugin) => (
+                <div className="plugin-card voice-plugin-card" key={plugin.id}>
+                  <div className="plugin-card-head">
+                    <div className="plugin-row-main">
+                      <strong>
+                        {plugin.name || plugin.id}
+                        {plugin.version ? <em>v{plugin.version}</em> : null}
+                        <span className="theme-status-pill is-builtin">内置 · 已删除</span>
+                      </strong>
+                      <span
+                        className="voice-plugin-summary"
+                        title={plugin.description || undefined}
+                      >
+                        {plugin.description || plugin.file_name || plugin.id}
+                      </span>
+                    </div>
+                    <div className="plugin-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => handleRestoreVoiceBuiltin(plugin.id)}
+                        disabled={Boolean(voicePluginBusy)}
+                      >
+                        {voicePluginBusy === `restore:${plugin.id}` ? '恢复中…' : '恢复'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
         {voicePluginsLoading && voicePlugins.length === 0 ? (
           <p className="field-hint">正在读取语音插件…</p>
         ) : voicePlugins.length === 0 ? (
           <p className="field-hint">
-            还没有语音插件，点击“新增语音插件”编写脚本，或上传本地 .js / .cjs 插件文件。
+            还没有语音插件，点击“新增语音插件”创建，也可以上传本地的 .js / .cjs 插件文件。
           </p>
         ) : (
           <div className="plugin-installed-list">
@@ -4875,6 +6107,15 @@ export function SettingsView({
               const commandCount = plugin.commands?.length || 0
               const hasConfig = Boolean(plugin.variables && plugin.variables.length > 0)
               const summary = plugin.description || (commandCount > 0 ? `${commandCount} 条语音指令` : '暂无描述')
+              const checkResult = voiceUpdateChecks[plugin.id]
+              const updateAvailable = plugin.builtin
+                ? Boolean(plugin.update_available)
+                : Boolean(checkResult?.update_available)
+              const latestVersion = plugin.builtin
+                ? plugin.latest_version
+                : checkResult?.latest_version
+              const checkingUpdate = Boolean(voiceCheckBusy[plugin.id])
+              const canCheckUpdate = !plugin.builtin && Boolean(plugin.update_check_url?.trim())
               return (
                 <div
                   className={cx('plugin-card voice-plugin-card', !plugin.enabled && 'is-disabled')}
@@ -4885,6 +6126,9 @@ export function SettingsView({
                       <strong>
                         {plugin.name || plugin.id}
                         {plugin.version ? <em>v{plugin.version}</em> : null}
+                        {plugin.builtin ? (
+                          <span className="theme-status-pill is-builtin">内置</span>
+                        ) : null}
                         <span
                           className={cx(
                             'theme-status-pill',
@@ -4893,6 +6137,11 @@ export function SettingsView({
                         >
                           {plugin.error ? '加载失败' : plugin.enabled ? '已启用' : '已停用'}
                         </span>
+                        {updateAvailable ? (
+                          <span className="theme-status-pill is-update">
+                            有新版本{latestVersion ? ` v${latestVersion}` : ''}
+                          </span>
+                        ) : null}
                       </strong>
                       <span className="voice-plugin-summary" title={plugin.description || undefined}>
                         {summary}
@@ -4909,6 +6158,32 @@ export function SettingsView({
                         />
                         启用
                       </label>
+                      {updateAvailable ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => handleUpgradeVoicePlugin(plugin)}
+                          disabled={Boolean(voicePluginBusy)}
+                          title={
+                            latestVersion
+                              ? `升级到 v${latestVersion}，保留当前启用状态和插件配置`
+                              : '升级到最新版本，保留当前启用状态和插件配置'
+                          }
+                        >
+                          {voicePluginBusy === `upgrade:${plugin.id}` ? '升级中…' : '升级'}
+                        </button>
+                      ) : null}
+                      {canCheckUpdate ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          onClick={() => void handleCheckVoicePluginUpdate(plugin)}
+                          disabled={Boolean(voicePluginBusy) || checkingUpdate}
+                          title={plugin.update_check_url}
+                        >
+                          {checkingUpdate ? '检查中…' : '检查更新'}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="btn btn-outline"
@@ -4953,28 +6228,6 @@ export function SettingsView({
                 把不同语音插件（例如 Home Assistant、NEXHOME、米家）里的设备编成同一个设备组，或把多个插件的语音指令编成同一个情景模式。共享配置优先于单个插件内的同名配置，保存后可直接在下方测试。
               </p>
             </div>
-            <div className="voice-plugin-toolbar">
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => void loadVoiceSharedDevices(true)}
-                disabled={voiceSharedDevicesLoading || voicePluginsLoading || Boolean(voiceSharedBusy)}
-              >
-                <IconRefresh
-                  size={15}
-                  className={voiceSharedDevicesLoading ? 'spin' : undefined}
-                />
-                {voiceSharedDevicesLoading ? '读取中…' : '刷新跨插件设备列表'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => void loadVoiceSharedConfig(true)}
-                disabled={voiceSharedLoading || Boolean(voiceSharedBusy)}
-              >
-                {voiceSharedLoading ? '刷新中…' : '刷新共享配置'}
-              </button>
-            </div>
           </div>
           {voiceSharedError ? (
             <p className="field-error" role="alert">
@@ -4993,21 +6246,21 @@ export function SettingsView({
           >
             <button
               type="button"
-              className={cx('voice-plugin-subtab', voiceSharedSubtab === 'groups' && 'is-active')}
-              onClick={() => setVoiceSharedSubtab('groups')}
-              role="tab"
-              aria-selected={voiceSharedSubtab === 'groups'}
-            >
-              设备组（{voiceSharedGroups.length}）
-            </button>
-            <button
-              type="button"
               className={cx('voice-plugin-subtab', voiceSharedSubtab === 'scenes' && 'is-active')}
               onClick={() => setVoiceSharedSubtab('scenes')}
               role="tab"
               aria-selected={voiceSharedSubtab === 'scenes'}
             >
               情景模式（{voiceSharedScenes.length}）
+            </button>
+            <button
+              type="button"
+              className={cx('voice-plugin-subtab', voiceSharedSubtab === 'groups' && 'is-active')}
+              onClick={() => setVoiceSharedSubtab('groups')}
+              role="tab"
+              aria-selected={voiceSharedSubtab === 'groups'}
+            >
+              设备组（{voiceSharedGroups.length}）
             </button>
           </div>
 
@@ -5076,25 +6329,41 @@ export function SettingsView({
               </label>
               <div className="voice-plugin-group-picker">
                 <span className="voice-plugin-group-picker-label">
-                  选择设备（可跨插件多选，使用各插件当前别名或设备名称作为语音名称）
+                  选择设备（仅显示已启用语音插件的设备，可跨插件多选，使用各插件当前别名或设备名称作为语音名称）
                 </span>
-                <label className="field voice-plugin-device-filter">
-                  <span>搜索设备</span>
-                  <input
-                    type="search"
-                    value={voiceSharedDeviceFilter}
-                    onChange={(event) => setVoiceSharedDeviceFilter(event.target.value)}
-                    placeholder="设备名称、标识/地址、插件或语音名称"
-                    spellCheck={false}
-                  />
-                </label>
-                {voiceSharedDevices.length === 0 ? (
+                <div className="voice-plugin-group-picker-toolbar">
+                  <label className="field voice-plugin-device-filter">
+                    <span>搜索设备</span>
+                    <input
+                      type="search"
+                      value={voiceSharedDeviceFilter}
+                      onChange={(event) => setVoiceSharedDeviceFilter(event.target.value)}
+                      placeholder="设备名称、标识/地址、插件或语音名称"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => void loadVoiceSharedDevices(true)}
+                    disabled={
+                      voiceSharedDevicesLoading || voicePluginsLoading || Boolean(voiceSharedBusy)
+                    }
+                  >
+                    <IconRefresh
+                      size={15}
+                      className={voiceSharedDevicesLoading ? 'spin' : undefined}
+                    />
+                    {voiceSharedDevicesLoading ? '读取中…' : '刷新列表'}
+                  </button>
+                </div>
+                {enabledVoiceSharedDevices.length === 0 ? (
                   <p className="field-hint">
                     {voiceSharedDevicesLoading
-                      ? '正在读取各语音插件的设备列表…'
+                      ? '正在读取已启用语音插件的设备列表…'
                       : voiceSharedDevicesLoaded
-                        ? '各插件暂未返回设备，请先到对应插件的“设备与别名”配置并刷新设备列表。'
-                        : '点击右上角“刷新跨插件设备列表”，读取各语音插件当前设备。'}
+                        ? '已启用的语音插件暂未返回设备，请先启用插件并到对应插件的“设备与别名”配置和刷新设备列表。'
+                        : '点击“刷新列表”，读取已启用语音插件当前的设备。'}
                   </p>
                 ) : filteredVoiceSharedDevices.length > 0 ? (
                   <div className="voice-plugin-group-checklist">
@@ -5169,229 +6438,200 @@ export function SettingsView({
 
           {voiceSharedSubtab === 'scenes' ? (
           <section className="voice-plugin-group-section voice-plugin-scene-section">
-            <h4>跨插件情景模式（{voiceSharedScenes.length}）</h4>
-            <p className="field-hint">
-              {voiceSharedScenes.length > 0
-                ? `已配置 ${voiceSharedScenes.length} 个跨插件情景模式。`
-                : '还没有跨插件情景模式。'}
-              每一步都是一条语音指令，可以分别交给不同插件执行，也可以引用上面的跨插件设备组。对小爱说“观影模式”或“切换到观影模式”即可依次执行。
-            </p>
-            {voiceSharedScenes.length > 0 ? (
-              <div className="voice-plugin-scene-list">
-                {voiceSharedScenes.map((scene) => (
-                  <div className="voice-plugin-scene-row" key={scene.name}>
-                    <div className="voice-plugin-scene-info">
-                      <strong>{scene.name}</strong>
-                      <ol className="voice-plugin-scene-steps">
-                        {scene.steps.map((step, stepIndex) => (
-                          <li
-                            className="voice-plugin-scene-step"
-                            key={`${scene.name}-${stepIndex}`}
-                          >
-                            <span className="voice-plugin-scene-step-index">
-                              {stepIndex + 1}.
-                            </span>
-                            <input
-                              className="voice-plugin-scene-step-input"
-                              type="text"
-                              value={step}
-                              onChange={(event) =>
-                                handleEditVoiceSharedSceneStep(
-                                  scene.name,
-                                  stepIndex,
-                                  event.target.value,
-                                )
-                              }
-                              aria-label={`跨插件情景模式「${scene.name}」第 ${stepIndex + 1} 步语音指令`}
-                              spellCheck={false}
-                              disabled={Boolean(voiceSharedBusy)}
-                            />
-                            <div className="voice-plugin-scene-step-actions">
-                              <button
-                                type="button"
-                                className="btn btn-ghost voice-plugin-scene-step-btn"
-                                onClick={() =>
-                                  handleMoveVoiceSharedSceneStep(scene.name, stepIndex, -1)
-                                }
-                                disabled={Boolean(voiceSharedBusy) || stepIndex === 0}
-                                aria-label={`上移第 ${stepIndex + 1} 步`}
-                              >
-                                上移
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-ghost voice-plugin-scene-step-btn"
-                                onClick={() =>
-                                  handleMoveVoiceSharedSceneStep(scene.name, stepIndex, 1)
-                                }
-                                disabled={
-                                  Boolean(voiceSharedBusy) ||
-                                  stepIndex === scene.steps.length - 1
-                                }
-                                aria-label={`下移第 ${stepIndex + 1} 步`}
-                              >
-                                下移
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-danger-ghost voice-plugin-scene-step-btn"
-                                onClick={() =>
-                                  handleRemoveVoiceSharedSceneStep(scene.name, stepIndex)
-                                }
-                                disabled={Boolean(voiceSharedBusy)}
-                                aria-label={`删除第 ${stepIndex + 1} 步`}
-                              >
-                                删除步骤
-                              </button>
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-danger-ghost"
-                      onClick={() => handleRemoveVoiceSharedScene(scene.name)}
-                      disabled={Boolean(voiceSharedBusy)}
-                    >
-                      删除情景
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="field-hint">还没有跨插件情景模式。</p>
-            )}
-            <div className="voice-plugin-scene-form">
-              <label className="field voice-plugin-scene-name-field">
-                <span>情景模式名称</span>
-                <input
-                  type="text"
-                  value={voiceSharedNewSceneName}
-                  onChange={(event) => {
-                    setVoiceSharedNewSceneName(event.target.value)
-                    setVoiceSharedSceneError('')
-                  }}
-                  placeholder="例如：回家模式"
-                  spellCheck={false}
-                  disabled={Boolean(voiceSharedBusy)}
-                />
-              </label>
-              <div className="voice-plugin-scene-step-editor">
-                <label className="field voice-plugin-scene-step-field">
-                  <span>语音指令步骤</span>
-                  <input
-                    type="text"
-                    value={voiceSharedNewSceneStepInput}
-                    onChange={(event) => {
-                      setVoiceSharedNewSceneStepInput(event.target.value)
-                      setVoiceSharedSceneError('')
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        handleAddVoiceSharedSceneDraftStep()
-                      }
-                    }}
-                    placeholder="例如：打开客厅灯（可以是任意插件的口令）"
-                    spellCheck={false}
-                    disabled={Boolean(voiceSharedBusy)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={handleAddVoiceSharedSceneDraftStep}
-                  disabled={Boolean(voiceSharedBusy)}
-                >
-                  添加步骤
-                </button>
-              </div>
-              {voiceSharedNewSceneSteps.length > 0 ? (
-                <ol className="voice-plugin-scene-draft-steps">
-                  {voiceSharedNewSceneSteps.map((step, stepIndex) => (
-                    <li className="voice-plugin-scene-draft-step" key={stepIndex}>
-                      <span className="voice-plugin-scene-step-index">
-                        {stepIndex + 1}.
-                      </span>
-                      <input
-                        className="voice-plugin-scene-step-input"
-                        type="text"
-                        value={step}
-                        onChange={(event) =>
-                          handleEditVoiceSharedSceneDraftStep(stepIndex, event.target.value)
-                        }
-                        aria-label={`新跨插件情景模式第 ${stepIndex + 1} 步语音指令`}
-                        spellCheck={false}
-                        disabled={Boolean(voiceSharedBusy)}
-                      />
-                      <div className="voice-plugin-scene-step-actions">
-                        <button
-                          type="button"
-                          className="btn btn-ghost voice-plugin-scene-step-btn"
-                          onClick={() => handleMoveVoiceSharedSceneDraftStep(stepIndex, -1)}
-                          disabled={Boolean(voiceSharedBusy) || stepIndex === 0}
-                          aria-label={`上移第 ${stepIndex + 1} 步`}
-                        >
-                          上移
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost voice-plugin-scene-step-btn"
-                          onClick={() => handleMoveVoiceSharedSceneDraftStep(stepIndex, 1)}
-                          disabled={
-                            Boolean(voiceSharedBusy) ||
-                            stepIndex === voiceSharedNewSceneSteps.length - 1
-                          }
-                          aria-label={`下移第 ${stepIndex + 1} 步`}
-                        >
-                          下移
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger-ghost voice-plugin-scene-step-btn"
-                          onClick={() => handleRemoveVoiceSharedSceneDraftStep(stepIndex)}
-                          disabled={Boolean(voiceSharedBusy)}
-                          aria-label={`移除第 ${stepIndex + 1} 步`}
-                        >
-                          移除
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="field-hint">还没有添加步骤，请逐条填写指令并点击“添加步骤”。</p>
-              )}
-              {voiceSharedSceneError ? (
-                <p className="field-error" role="alert">
-                  {voiceSharedSceneError}
+            <div className="voice-plugin-device-head">
+              <div>
+                <h4>跨插件情景模式（{voiceSharedScenes.length}）</h4>
+                <p className="field-hint">
+                  {voiceSharedScenes.length > 0
+                    ? `已配置 ${voiceSharedScenes.length} 个跨插件情景模式。`
+                    : '还没有跨插件情景模式。'}
+                  每一步都是一条语音指令，可以分别交给不同插件执行，也可以引用上面的跨插件设备组；可为一个情景模式添加多个别名（说名称或任分别名都能触发）；每个步骤还可设置时间段前置条件，不满足条件时跳过该步骤；也可以配置退出情景模式时执行的动作（可选，默认不执行）。对小爱说“观影模式”或“切换到观影模式”即可依次执行，说“退出观影模式”可触发退出动作。
                 </p>
-              ) : null}
-              <div className="voice-plugin-group-actions voice-plugin-scene-actions">
+              </div>
+              <div className="voice-plugin-toolbar">
                 <button
                   type="button"
-                  className="btn btn-outline"
-                  onClick={handleAddVoiceSharedScene}
+                  className="btn btn-primary"
+                  onClick={openCreateVoiceSharedSceneDialog}
                   disabled={Boolean(voiceSharedBusy)}
                 >
                   添加情景模式
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleSaveVoiceSharedScenes}
-                  disabled={Boolean(voiceSharedBusy)}
-                >
-                  {voiceSharedBusy === 'scenes' ? '保存中…' : '保存情景模式'}
-                </button>
               </div>
-              {voiceSharedSceneSavedNotice ? (
-                <p className="voice-plugin-saved-notice" role="status">
-                  {voiceSharedSceneSavedNotice}
-                </p>
-              ) : null}
             </div>
+            {voiceSharedSceneError ? (
+              <p className="field-error" role="alert">
+                {voiceSharedSceneError}
+              </p>
+            ) : null}
+            {voiceSharedScenes.length > 0 ? (
+              <div className="voice-plugin-scene-list">
+                {voiceSharedScenes.map((scene) => {
+                  const expanded = Boolean(voiceSharedSceneExpanded[scene.name])
+                  const testing = voiceSharedSceneTesting === scene.name
+                  const testResult =
+                    voiceSharedSceneTestResult?.scene === scene.name
+                      ? voiceSharedSceneTestResult
+                      : null
+                  return (
+                    <div className="voice-plugin-scene-row" key={scene.name}>
+                      <div className="voice-plugin-scene-info">
+                        <button
+                          type="button"
+                          className="voice-plugin-scene-toggle"
+                          onClick={() => toggleVoiceSharedSceneExpanded(scene.name)}
+                          aria-expanded={expanded}
+                          aria-label={`${expanded ? '收起' : '展开'}跨插件情景模式「${scene.name}」的步骤`}
+                        >
+                          <span className="voice-plugin-scene-caret" aria-hidden="true">
+                            {expanded ? '▾' : '▸'}
+                          </span>
+                          <strong>{scene.name}</strong>
+                          <span className="voice-plugin-scene-step-count">
+                            {scene.steps.length} 步
+                          </span>
+                          {scene.aliases && scene.aliases.length > 0 ? (
+                            <span className="voice-plugin-scene-step-count">
+                              · {scene.aliases.length} 个别名
+                            </span>
+                          ) : null}
+                          {scene.exit_steps && scene.exit_steps.length > 0 ? (
+                            <span className="voice-plugin-scene-step-count">
+                              · 退出 {scene.exit_steps.length} 项
+                            </span>
+                          ) : null}
+                        </button>
+                        {expanded ? (
+                          <>
+                            {scene.aliases && scene.aliases.length > 0 ? (
+                              <div className="voice-plugin-scene-aliases-preview">
+                                <span className="voice-plugin-scene-exit-preview-label">
+                                  别名：
+                                </span>
+                                <span className="voice-plugin-scene-aliases-chips">
+                                  {scene.aliases.map((alias) => (
+                                    <span
+                                      className="voice-plugin-scene-alias-chip"
+                                      key={`${scene.name}-alias-${alias}`}
+                                    >
+                                      {alias}
+                                    </span>
+                                  ))}
+                                </span>
+                              </div>
+                            ) : null}
+                            <ol className="voice-plugin-scene-steps">
+                              {scene.steps.map((step, stepIndex) => (
+                                <li
+                                  className="voice-plugin-scene-step"
+                                  key={`${scene.name}-${stepIndex}`}
+                                >
+                                  <span className="voice-plugin-scene-step-index">
+                                    {stepIndex + 1}.
+                                  </span>
+                                  <span className="voice-plugin-scene-step-text">
+                                    {step.command}
+                                  </span>
+                                  {step.condition?.type === 'time_range' &&
+                                  step.condition.start &&
+                                  step.condition.end ? (
+                                    <span className="voice-plugin-scene-step-condition">
+                                      仅 {step.condition.start}–{step.condition.end}
+                                    </span>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ol>
+                            {scene.exit_steps && scene.exit_steps.length > 0 ? (
+                              <div className="voice-plugin-scene-exit-preview">
+                                <span className="voice-plugin-scene-exit-preview-label">
+                                  退出时执行：
+                                </span>
+                                <ol className="voice-plugin-scene-steps">
+                                  {scene.exit_steps.map((step, stepIndex) => (
+                                    <li
+                                      className="voice-plugin-scene-step"
+                                      key={`${scene.name}-exit-${stepIndex}`}
+                                    >
+                                      <span className="voice-plugin-scene-step-index">
+                                        {stepIndex + 1}.
+                                      </span>
+                                      <span className="voice-plugin-scene-step-text">
+                                        {step.command}
+                                      </span>
+                                      {step.condition?.type === 'time_range' &&
+                                      step.condition.start &&
+                                      step.condition.end ? (
+                                        <span className="voice-plugin-scene-step-condition">
+                                          仅 {step.condition.start}–{step.condition.end}
+                                        </span>
+                                      ) : null}
+                                    </li>
+                                  ))}
+                                </ol>
+                              </div>
+                            ) : null}
+                          </>
+                        ) : null}
+                        {testResult ? (
+                          <p
+                            className={cx(
+                              'voice-plugin-test-result',
+                              'voice-plugin-scene-test-result',
+                              testResult.kind === 'success'
+                                ? 'is-ok'
+                                : testResult.kind === 'error'
+                                  ? 'is-error'
+                                  : 'is-info',
+                            )}
+                            role="status"
+                          >
+                            {testResult.text}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="voice-plugin-scene-actions">
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => void handleTestVoiceSharedScene(scene)}
+                          disabled={
+                            Boolean(voiceSharedSceneTesting) ||
+                            Boolean(voiceSharedBusy) ||
+                            voicePluginsLoading
+                          }
+                        >
+                          {testing ? '测试中…' : '触发测试'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => openEditVoiceSharedSceneDialog(scene)}
+                          disabled={Boolean(voiceSharedBusy)}
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost"
+                          onClick={() => handleRequestRemoveVoiceSharedScene(scene.name)}
+                          disabled={Boolean(voiceSharedBusy)}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="field-hint">还没有跨插件情景模式，点击“添加情景模式”创建。</p>
+            )}
+            {voiceSharedSceneSavedNotice ? (
+              <p className="voice-plugin-saved-notice" role="status">
+                {voiceSharedSceneSavedNotice}
+              </p>
+            ) : null}
           </section>
           ) : null}
         </div>
@@ -5463,7 +6703,7 @@ export function SettingsView({
             </p>
           ) : (
             <p className="field-hint voice-plugin-test-hint">
-              选择“全部已启用插件”时按顺序匹配所有已启用插件；跨插件情景模式与设备组也会参与匹配，也可指定单个插件测试其脚本。
+              选择“全部已启用插件”时会按顺序查找所有已启用的插件，跨插件情景模式与设备组也会参与匹配；也可以只测试某一个插件。
             </p>
           )}
         </div>
@@ -5476,7 +6716,7 @@ export function SettingsView({
           <div>
             <h2>AI 自动选歌与智能推荐</h2>
             <p>
-              配置兼容 OpenAI Chat Completions 的接口后，可在语音自动下载前让大模型选择最匹配歌曲，并按计划推荐热门歌曲缓存到“智能推荐”文件夹。
+              填写支持 OpenAI 格式的 AI 服务后，可以在语音自动下载前让 AI 帮我们挑选最匹配的歌曲，还可以按计划推荐热门歌曲并保存到“智能推荐”文件夹。
             </p>
           </div>
           <span className={cx('state-pill', form.aiSelectEnabled && 'is-ok')}>
@@ -5493,7 +6733,7 @@ export function SettingsView({
               placeholder="https://api.openai.com/v1/chat/completions"
               spellCheck={false}
             />
-            <small>填写完整的 Chat Completions 地址；填写以 /v1 结尾的地址时会自动补全 /chat/completions。</small>
+            <small>填写完整的接口地址；如果只填到 /v1，会自动补全后面的地址。</small>
           </label>
           <label className="field">
             <span>模型名称</span>
@@ -5504,22 +6744,22 @@ export function SettingsView({
               placeholder="例如：gpt-4o-mini、deepseek-chat"
               spellCheck={false}
             />
-            <small>请求中使用的 model 字段，需与接口提供方一致。</small>
+            <small>填写服务提供方要求的模型名称。</small>
           </label>
           <label className="field">
             <span>
-              API Key
+              接口密钥
               {settings.ai_api_key_set ? <em className="saved-mark">已保存</em> : null}
             </span>
             <input
               type="password"
               value={form.aiApiKey}
               onChange={(event) => update('aiApiKey', event.target.value)}
-              placeholder={settings.ai_api_key_set ? '留空保持不变' : '输入 API Key（本地模型可留空）'}
+              placeholder={settings.ai_api_key_set ? '留空保持不变' : '输入接口密钥（本地模型可留空）'}
               autoComplete="new-password"
               spellCheck={false}
             />
-            <small>API Key 仅保存在本机配置文件中，读取接口不会返回。</small>
+            <small>接口密钥只保存在这台设备上，保存后不会在页面上显示。</small>
           </label>
         </div>
         <div className="ai-test-row">
@@ -5538,7 +6778,7 @@ export function SettingsView({
             </span>
           ) : (
             <span className="field-hint">
-              检测会使用当前填写的接口地址、模型名称和 API Key（留空 API Key 时使用已保存值）发送一条短消息。
+              检测会使用当前填写的接口地址、模型名称和接口密钥（留空时使用已保存的值）发送一条短消息。
             </span>
           )}
         </div>
@@ -5551,7 +6791,7 @@ export function SettingsView({
           <span>
             <strong>启用 AI 自动选歌</strong>
             <small>
-              仅影响语音口令触发的自动搜索下载：AI 从候选中选出最匹配歌曲后优先尝试下载；AI 调用失败时回退到本地匹配排序，AI 明确返回无匹配结果时不会下载。
+              仅影响语音口令触发的自动搜索下载：AI 会从候选中选出最匹配歌曲并优先尝试下载；AI 暂时不可用时会改用本地规则挑选，AI 明确表示没有合适歌曲时不会下载。
             </small>
           </span>
         </label>
@@ -5651,7 +6891,7 @@ export function SettingsView({
         <div className="section-heading">
           <div>
             <h2>在线搜歌与网络</h2>
-            <p>内置网易云搜索与播放代理；也可以在上方安装 MusicFree 插件扩展更多音源。需要时为它们配置网络代理。</p>
+            <p>内置网易云搜索与播放，也可以在上方安装 MusicFree 插件扩展更多音源；需要时可以为它们配置网络代理。</p>
           </div>
           <span className="state-pill is-ok">
             网易云 · 内置{enabledPluginCount > 0 ? ` + ${enabledPluginCount} 个插件` : ''}
@@ -5752,7 +6992,7 @@ export function SettingsView({
             查看当前日志
           </button>
           <span className="field-hint">
-            归档会把当前全部日志保存为独立归档文件并清空当前日志列表，支持 JSONL / JSON / CSV 格式。
+            归档会把当前全部日志保存为一份独立文件，并清空当前日志列表；可以下载为表格（CSV）或数据文件（JSON / JSONL）。
           </span>
         </div>
         <div className="security-block">
@@ -5814,14 +7054,14 @@ export function SettingsView({
                         href={api.auditArchiveDownloadUrl(archive.id, 'csv')}
                         download
                       >
-                        CSV
+                        表格（CSV）
                       </a>
                       <a
                         className="btn btn-ghost"
                         href={api.auditArchiveDownloadUrl(archive.id, 'json')}
                         download
                       >
-                        JSON
+                        数据（JSON）
                       </a>
                     </div>
                   </article>
@@ -5841,11 +7081,11 @@ export function SettingsView({
         <div className="section-heading">
           <div>
             <h2>关于 MiniHomeMusic</h2>
-            <p>Go 后端与前端资源打包在同一个可执行文件中，复制文件即可完成部署。</p>
+            <p>把音乐库、在线搜歌、小爱音箱控制和网页界面都装在一个程序里，拷贝到电脑或 NAS 上就能使用，不用另外安装其他软件。</p>
           </div>
         </div>
         <label className="field upgrade-url-field">
-          <span>升级服务器</span>
+          <span>升级来源</span>
           <input
             type="url"
             value={form.upgradeUrl}
@@ -5854,8 +7094,7 @@ export function SettingsView({
             spellCheck={false}
           />
           <small>
-            默认使用 {DEFAULT_UPGRADE_URL}。支持 GitHub Releases 地址或自定义 JSON 升级索引地址
-            （升级文件与 JSON 放在同一目录）；检查与下载更新会遵循“在线与网络”中的代理设置，保存后生效。
+            默认使用 {DEFAULT_UPGRADE_URL}。也可以填写发布页面或自建的版本清单地址（版本清单和升级文件放在同一文件夹）；检查更新和下载会使用“在线与网络”中的代理设置，保存后生效。
           </small>
         </label>
         <dl className="about-grid">
@@ -5864,11 +7103,11 @@ export function SettingsView({
             <dd>v{normalizeVersion(system.version)}</dd>
           </div>
           <div>
-            <dt>监听地址</dt>
+            <dt>服务地址</dt>
             <dd>{system.bind}:{system.port}</dd>
           </div>
           <div>
-            <dt>配置文件</dt>
+            <dt>设置文件</dt>
             <dd>{system.config_path}</dd>
           </div>
           <div>
@@ -5878,13 +7117,13 @@ export function SettingsView({
         </dl>
         <p className="about-note">
           <IconCheck size={15} />
-          无需 Python、Node.js 或 Docker 即可运行；前端已内嵌在二进制中。
+          不需要安装其他运行环境或额外组件，也不用单独部署网页服务，下载后就能直接使用。
         </p>
         <div className="update-panel">
           <div className="update-panel-head">
             <div>
               <strong>检查更新与一键升级</strong>
-              <span>升级会下载并替换当前可执行文件后自动重启，重启后可能需要重新登录。</span>
+              <span>升级会自动下载新版程序并替换当前版本，完成后自动重启，重启后可能需要重新登录。</span>
             </div>
             <button
               type="button"
@@ -5936,7 +7175,7 @@ export function SettingsView({
                       {upgradeRunning ? '升级中…' : '立即升级'}
                     </button>
                     <span className="update-hint">
-                      升级会替换当前程序并自动重启；运行服务的用户需要对程序所在目录有写入权限，重启后可能需要重新登录。
+                      升级会自动替换当前程序并重启；程序所在的文件夹需要有写入权限，重启后可能需要重新登录。
                     </span>
                   </div>
                 </div>
@@ -5972,7 +7211,7 @@ export function SettingsView({
                       <code className="update-download-url">{asset.url}</code>
                       {asset.sha256 ? (
                         <div className="update-download-hash">
-                          <span>SHA-256</span>
+                          <span>文件校验码</span>
                           <code>{asset.sha256}</code>
                         </div>
                       ) : null}
@@ -6023,7 +7262,7 @@ export function SettingsView({
                     : upgrade.phase === 'error'
                       ? '升级失败'
                       : upgrade.phase === 'restarting'
-                        ? '正在重启服务'
+                        ? '正在重启'
                         : '升级进行中'}
                 </strong>
                 {upgrade.phase === 'downloading' ? (
@@ -6128,7 +7367,7 @@ export function SettingsView({
           <div className="update-panel-head">
             <div>
               <strong>更新记录</strong>
-              <span>记录所有历史版本的更新内容，读取安装目录下的 update.md。</span>
+              <span>查看每个版本更新了哪些内容。</span>
             </div>
             <button
               type="button"
@@ -6168,7 +7407,7 @@ export function SettingsView({
             查看最近日志
           </button>
           <span className="about-actions-note">
-            日志已脱敏，不包含密码、Cookie 或 token；链接自点击起 15 分钟内有效。
+            日志中的密码、登录信息和密钥等敏感内容已隐藏；链接生成后 15 分钟内有效。
           </span>
         </div>
       </section>
@@ -6194,7 +7433,7 @@ export function SettingsView({
               {voiceEditorMode === 'create' ? '新增语音插件' : '编辑语音插件'}
             </h3>
             <p>
-              插件脚本在服务端运行，可匹配语音口令并返回文本结果；保存成功后立即生效。启用状态与插件 ID 沿用当前插件设置。
+              插件在这台设备上运行，可以根据语音口令返回文字结果；保存后立即生效。启用状态和插件标识保持当前设置不变。
             </p>
             <div className="voice-plugin-editor">
               <div className="voice-plugin-editor-toolbar">
@@ -6204,7 +7443,7 @@ export function SettingsView({
                     voiceEditorBusy && 'is-disabled',
                   )}
                 >
-                  {voiceEditorFileLabel ? `已选择：${voiceEditorFileLabel}` : '从文件读取脚本'}
+                  {voiceEditorFileLabel ? `已选择：${voiceEditorFileLabel}` : '从文件读取'}
                   <input
                     type="file"
                     accept=".js,.cjs,application/javascript,text/javascript"
@@ -6222,7 +7461,7 @@ export function SettingsView({
                 </button>
               </div>
               <label className="field">
-                <span>脚本文件名（可选）</span>
+                <span>插件文件名（可选）</span>
                 <input
                   type="text"
                   value={voiceFileName}
@@ -6236,12 +7475,33 @@ export function SettingsView({
                 />
                 <small>
                   {voiceEditorMode === 'edit'
-                    ? '文件名仅用于列表展示与默认插件名称；留空保留原值，脚本文件按插件 ID 保存。'
-                    : '文件名仅用于列表展示与默认插件名称；留空由服务端自动生成。'}
+                    ? '文件名仅用于列表展示和默认插件名称；留空会保留原值。'
+                    : '文件名仅用于列表展示和默认插件名称；留空会自动生成。'}
                 </small>
               </label>
+              {!voiceEditorTarget?.builtin ? (
+                <label className="field">
+                  <span>版本检查 URL（可选）</span>
+                  <input
+                    type="url"
+                    value={voiceCheckUrl}
+                    onChange={(event) => {
+                      setVoiceCheckUrl(event.target.value)
+                      setVoiceEditorError('')
+                    }}
+                    placeholder="https://example.com/my-voice-plugin.json"
+                    spellCheck={false}
+                    disabled={voiceEditorBusy}
+                  />
+                  <small>
+                    用户安装的插件可填写版本检查地址。该地址可以直接返回最新版 .js 插件脚本，也可以返回 JSON 版本信息（例如{' '}
+                    <code>{'{ "version": "1.2.0", "url": "https://example.com/my-voice-plugin.js", "notes": "更新说明" }'}</code>
+                    ）。检测到更高版本后，插件列表会出现“升级”按钮。
+                  </small>
+                </label>
+              ) : null}
               <label className="field">
-                <span>插件脚本（CommonJS）</span>
+                <span>插件内容（JavaScript）</span>
                 <textarea
                   rows={18}
                   value={voiceScript}
@@ -6254,12 +7514,12 @@ export function SettingsView({
                   disabled={voiceEditorBusy}
                 />
                 <small>
-                  支持 commands 中的 match（字符串全匹配或正则）与 prefix（前缀匹配，参数通过 ctx.arg
-                  获取）；handler 返回的文本会作为语音插件执行结果。
+                  支持用 commands 中的 match（完整口令或匹配规则）与 prefix（前缀口令，后面的内容通过 ctx.arg
+                  获取）定义口令；handler 返回的文字会作为执行结果。
                 </small>
               </label>
               <details className="advanced-details voice-plugin-help">
-                <summary>脚本接口说明</summary>
+                <summary>插件开发说明</summary>
                 <div className="voice-plugin-help-body">
                   handler 内可用字段与方法：<code>ctx.rawQuery</code>、<code>ctx.query</code>、
                   <code>ctx.arg</code>、<code>ctx.device</code>（did / device_id / name / hardware）、
@@ -6300,6 +7560,221 @@ export function SettingsView({
                       : '保存修改'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {voiceSharedSceneDialogMode ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            closeVoiceSharedSceneDialog()
+          }}
+        >
+          <div
+            className="modal-card voice-shared-scene-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="voice-shared-scene-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="voice-shared-scene-dialog-title">
+              {voiceSharedSceneDialogMode === 'create'
+                ? '添加跨插件情景模式'
+                : '编辑跨插件情景模式'}
+            </h3>
+            <p>
+              每一步都是一条语音指令，可以分别交给不同插件执行，也可以引用跨插件设备组；可添加多个别名，说情景模式名称或任分别名都能触发；每个步骤可设置时间段前置条件，只有符合条件时才执行；保存后直接说情景模式名称即可依次执行，也可另行配置退出时执行的动作（可选）。
+            </p>
+            <div className="voice-plugin-scene-form voice-shared-scene-form">
+              <label className="field voice-plugin-scene-name-field">
+                <span>情景模式名称</span>
+                <input
+                  type="text"
+                  value={voiceSharedSceneDraftName}
+                  onChange={(event) => {
+                    setVoiceSharedSceneDraftName(event.target.value)
+                    setVoiceSharedSceneDialogError('')
+                  }}
+                  placeholder="例如：回家模式"
+                  spellCheck={false}
+                  autoFocus
+                  disabled={Boolean(voiceSharedBusy)}
+                />
+              </label>
+              <div className="voice-plugin-scene-aliases-editor">
+                <span className="voice-plugin-scene-aliases-label">情景模式别名（可选）</span>
+                <p className="field-hint">
+                  可以添加多个别名，说情景模式名称或任分别名都能触发该情景模式；“退出 + 别名”同样会触发退出动作。
+                </p>
+                <div className="voice-plugin-scene-alias-input-row">
+                  <input
+                    type="text"
+                    value={voiceSharedSceneDraftAliasInput}
+                    onChange={(event) => {
+                      setVoiceSharedSceneDraftAliasInput(event.target.value)
+                      setVoiceSharedSceneDialogError('')
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        handleAddVoiceSharedSceneDraftAlias()
+                      }
+                    }}
+                    placeholder="例如：看电影、影院模式（多个可用逗号 / 顿号分隔）"
+                    spellCheck={false}
+                    disabled={Boolean(voiceSharedBusy)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={handleAddVoiceSharedSceneDraftAlias}
+                    disabled={Boolean(voiceSharedBusy)}
+                  >
+                    添加别名
+                  </button>
+                </div>
+                {voiceSharedSceneDraftAliases.length > 0 ? (
+                  <div className="voice-plugin-scene-alias-chips">
+                    {voiceSharedSceneDraftAliases.map((alias, aliasIndex) => (
+                      <span
+                        className="voice-plugin-scene-alias-chip"
+                        key={`${alias}-${aliasIndex}`}
+                      >
+                        {alias}
+                        <button
+                          type="button"
+                          className="voice-plugin-scene-alias-remove"
+                          onClick={() => handleRemoveVoiceSharedSceneDraftAlias(aliasIndex)}
+                          disabled={Boolean(voiceSharedBusy)}
+                          aria-label={`移除别名「${alias}」`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <VoiceSceneStepEditor
+                steps={voiceSharedSceneDraftSteps}
+                inputValue={voiceSharedSceneDraftStepInput}
+                fieldLabel="语音指令步骤"
+                inputPlaceholder="例如：打开客厅灯（可以是任意插件的口令）"
+                ariaPrefix="跨插件情景模式"
+                emptyHint="还没有添加步骤，请逐条填写指令并点击“添加步骤”。"
+                hint="添加步骤后可勾选“仅在时间段内执行（前置条件）”，例如只在 08:00 至 22:00 之间执行该步骤（24 小时制 HH:MM）；结束时间早于开始时间表示跨越午夜。"
+                disabled={Boolean(voiceSharedBusy)}
+                onInputChange={(value) => {
+                  setVoiceSharedSceneDraftStepInput(value)
+                  setVoiceSharedSceneDialogError('')
+                }}
+                onAddStep={handleAddVoiceSharedSceneDraftStep}
+                onChangeCommand={handleEditVoiceSharedSceneDraftStep}
+                onToggleCondition={handleToggleVoiceSharedSceneDraftStepCondition}
+                onChangeCondition={handleEditVoiceSharedSceneDraftStepCondition}
+                onMoveStep={handleMoveVoiceSharedSceneDraftStep}
+                onRemoveStep={handleRemoveVoiceSharedSceneDraftStep}
+              />
+              <div className="voice-plugin-scene-exit-section">
+                <strong className="voice-plugin-scene-exit-title">
+                  退出情景模式时执行的动作（可选）
+                </strong>
+                <p className="field-hint">
+                  默认不执行任何动作。对音箱说“退出 + 情景名”（如“退出观影模式”，也可使用“关闭 /
+                  停止 / 结束 / 取消”）时会依次执行这里的退出动作。
+                </p>
+                <VoiceSceneStepEditor
+                  steps={voiceSharedSceneExitDraftSteps}
+                  inputValue={voiceSharedSceneExitDraftStepInput}
+                  fieldLabel="退出动作步骤"
+                  inputPlaceholder="例如：打开客厅灯"
+                  ariaPrefix="退出动作"
+                  emptyHint="未配置退出动作：退出情景模式时不执行任何动作。"
+                  hint="退出动作同样可勾选时间段前置条件（24 小时制 HH:MM）；不满足条件时跳过该退出动作。"
+                  disabled={Boolean(voiceSharedBusy)}
+                  onInputChange={(value) => {
+                    setVoiceSharedSceneExitDraftStepInput(value)
+                    setVoiceSharedSceneDialogError('')
+                  }}
+                  onAddStep={handleAddVoiceSharedSceneExitDraftStep}
+                  onChangeCommand={handleEditVoiceSharedSceneExitDraftStep}
+                  onToggleCondition={handleToggleVoiceSharedSceneExitDraftStepCondition}
+                  onChangeCondition={handleEditVoiceSharedSceneExitDraftStepCondition}
+                  onMoveStep={handleMoveVoiceSharedSceneExitDraftStep}
+                  onRemoveStep={handleRemoveVoiceSharedSceneExitDraftStep}
+                />
+              </div>
+              {voiceSharedSceneDialogError ? (
+                <p className="field-error" role="alert">
+                  {voiceSharedSceneDialogError}
+                </p>
+              ) : null}
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={closeVoiceSharedSceneDialog}
+                  disabled={Boolean(voiceSharedBusy)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleSaveVoiceSharedSceneDialog}
+                  disabled={Boolean(voiceSharedBusy)}
+                >
+                  {voiceSharedBusy === 'scenes'
+                    ? '保存中…'
+                    : voiceSharedSceneDialogMode === 'create'
+                      ? '添加情景模式'
+                      : '保存修改'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {voiceSharedSceneDeleteTarget ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            closeVoiceSharedSceneDeleteDialog()
+          }}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="voice-shared-scene-delete-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="voice-shared-scene-delete-title">删除跨插件情景模式</h3>
+            <p>
+              确定删除跨插件情景模式「{voiceSharedSceneDeleteTarget}」吗？删除后说该情景名称将不再依次执行这些指令。
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={closeVoiceSharedSceneDeleteDialog}
+                disabled={Boolean(voiceSharedBusy)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={handleConfirmRemoveVoiceSharedScene}
+                disabled={Boolean(voiceSharedBusy)}
+              >
+                {voiceSharedBusy === 'scenes' ? '删除中…' : '删除'}
+              </button>
             </div>
           </div>
         </div>

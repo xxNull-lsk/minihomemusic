@@ -37,6 +37,7 @@ type settingsDTO struct {
 	PluginListURL          string                    `json:"plugin_list_url"`
 	UpgradeURL             string                    `json:"upgrade_url"`
 	VoiceEnabled           bool                      `json:"voice_enabled"`
+	VoicePluginAutoUpgrade bool                      `json:"voice_plugin_auto_upgrade"`
 	FadeEnabled            bool                      `json:"fade_enabled"`
 	PlaylistStartMode      string                    `json:"playlist_start_mode"`
 	PlaylistPlayMode       string                    `json:"playlist_play_mode"`
@@ -97,6 +98,7 @@ func settingsFromConfig(c config.Config) settingsDTO {
 		PluginListURL:          c.PluginListURL,
 		UpgradeURL:             c.UpgradeURL,
 		VoiceEnabled:           c.VoiceEnabled,
+		VoicePluginAutoUpgrade: c.VoicePluginAutoUpgrade,
 		FadeEnabled:            c.FadeEnabled,
 		PlaylistStartMode:      c.PlaylistStartMode,
 		PlaylistPlayMode:       c.PlaylistPlayMode,
@@ -305,6 +307,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		UpgradeURL             *string                    `json:"upgrade_url"`
 		MigrateMusicFiles      *bool                      `json:"migrate_music_files"`
 		VoiceEnabled           *bool                      `json:"voice_enabled"`
+		VoicePluginAutoUpgrade *bool                      `json:"voice_plugin_auto_upgrade"`
 		FadeEnabled            *bool                      `json:"fade_enabled"`
 		PlaylistStartMode      *string                    `json:"playlist_start_mode"`
 		PlaylistPlayMode       *string                    `json:"playlist_play_mode"`
@@ -403,6 +406,9 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.VoiceEnabled != nil {
 			c.VoiceEnabled = *patch.VoiceEnabled
+		}
+		if patch.VoicePluginAutoUpgrade != nil {
+			c.VoicePluginAutoUpgrade = *patch.VoicePluginAutoUpgrade
 		}
 		if patch.FadeEnabled != nil {
 			c.FadeEnabled = *patch.FadeEnabled
@@ -600,6 +606,11 @@ func (s *Server) applyConfigChange(before, after config.Config) error {
 	}
 	if before.FadeEnabled != after.FadeEnabled {
 		s.getDeviceService().SetFadeEnabled(after.FadeEnabled)
+	}
+	if !before.VoicePluginAutoUpgrade && after.VoicePluginAutoUpgrade && s.voicePlugins != nil {
+		for _, info := range s.voicePlugins.AutoUpgradeBuiltins() {
+			s.logger.Info("已自动升级内置语音插件", "id", info.ID, "name", info.Name, "version", info.Version)
+		}
 	}
 	return nil
 }

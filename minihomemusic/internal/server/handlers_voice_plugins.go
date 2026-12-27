@@ -55,6 +55,18 @@ func voicePluginAuditMeta(info voiceplugins.PluginInfo) map[string]any {
 	if info.Version != "" {
 		meta["version"] = info.Version
 	}
+	if info.Builtin {
+		meta["builtin"] = true
+		if info.BuiltinVersion != "" {
+			meta["builtin_version"] = info.BuiltinVersion
+		}
+	}
+	if info.UpdateAvailable && info.LatestVersion != "" {
+		meta["update_available_version"] = info.LatestVersion
+	}
+	if info.UpdateCheckURL != "" {
+		meta["update_check_url"] = redact.URL(info.UpdateCheckURL)
+	}
 	if info.Author != "" {
 		meta["author"] = info.Author
 	}
@@ -109,7 +121,11 @@ func (s *Server) handleVoicePluginsList(w http.ResponseWriter, _ *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plugins": s.voicePlugins.List()})
+	payload := map[string]any{"plugins": s.voicePlugins.List()}
+	if missing := s.voicePlugins.MissingBuiltins(); len(missing) > 0 {
+		payload["missing_builtins"] = missing
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (s *Server) handleVoicePluginSharedGet(w http.ResponseWriter, _ *http.Request) {
@@ -191,10 +207,11 @@ func (s *Server) handleVoicePluginSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ID       string `json:"id"`
-		FileName string `json:"file_name"`
-		Script   string `json:"script"`
-		Enabled  *bool  `json:"enabled"`
+		ID             string  `json:"id"`
+		FileName       string  `json:"file_name"`
+		Script         string  `json:"script"`
+		Enabled        *bool   `json:"enabled"`
+		UpdateCheckURL *string `json:"update_check_url"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
@@ -205,7 +222,7 @@ func (s *Server) handleVoicePluginSave(w http.ResponseWriter, r *http.Request) {
 	if id != "" {
 		previous, hasPrevious = s.voicePlugins.Get(id)
 	}
-	info, err := s.voicePlugins.Save(id, body.FileName, body.Script, body.Enabled)
+	info, err := s.voicePlugins.SavePlugin(id, body.FileName, body.Script, body.Enabled, body.UpdateCheckURL)
 	if err != nil {
 		redactedErr := redact.Text(err.Error())
 		s.logger.Warn("保存语音插件失败", "id", id, "file", body.FileName, "error", redactedErr)
@@ -301,6 +318,182 @@ func (s *Server) handleVoicePluginUpload(w http.ResponseWriter, r *http.Request)
 		Status:  auditlog.StatusSuccess,
 		Message: "上传语音插件：" + voicePluginLabel(info),
 		Meta:    uploadMeta,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
+}
+
+func (s *Server) handleVoicePluginRestore(w http.ResponseWriter, r *http.Request) {
+	if s.voicePlugins == nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypePlugin,
+			Action:  "voice_restore",
+			Status:  auditlog.StatusFailure,
+			Message: "恢复内置语音插件失败：语音插件系统不可用",
+			Meta:    map[string]any{"reason": "plugins_unavailable"},
+		})
+		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
+		return
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	if id == "" {
+		restored := s.voicePlugins.RestoreMissingBuiltins()
+		names := make([]string, 0, len(restored))
+		for _, info := range restored {
+			names = append(names, info.Name)
+		}
+		s.logger.Info("已恢复缺失的内置语音插件", "count", len(restored), "names", names)
+		message := "恢复内置语音插件：没有缺失的内置插件"
+		if len(restored) > 0 {
+			message = fmt.Sprintf("恢复内置语音插件：%d 个（%s）", len(restored), strings.Join(names, "、"))
+		}
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypePlugin,
+			Action:  "voice_restore",
+			Status:  auditlog.StatusSuccess,
+			Message: message,
+			Meta:    map[string]any{"count": len(restored), "names": names},
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"plugins": restored})
+		return
+	}
+
+	info, err := s.voicePlugins.RestoreBuiltin(id)
+	if err != nil {
+		redactedErr := redact.Text(err.Error())
+		status := http.StatusBadRequest
+		reason := "error"
+		if errors.Is(err, voiceplugins.ErrNotBuiltinPlugin) {
+			reason = "not_builtin"
+		}
+		s.logger.Warn("恢复内置语音插件失败", "id", id, "error", redactedErr)
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypePlugin,
+			Action:  "voice_restore",
+			Status:  auditlog.StatusFailure,
+			Message: "恢复内置语音插件失败：" + redactedErr,
+			Meta:    map[string]any{"plugin_id": id, "reason": reason, "error": redactedErr},
+		})
+		writeError(w, status, redactedErr)
+		return
+	}
+	s.logger.Info("已恢复内置语音插件", "id", info.ID, "name", info.Name, "version", info.Version)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypePlugin,
+		Action:  "voice_restore",
+		Status:  auditlog.StatusSuccess,
+		Message: "恢复内置语音插件：" + voicePluginLabel(info),
+		Meta:    voicePluginAuditMeta(info),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
+}
+
+func (s *Server) handleVoicePluginCheckUpdate(w http.ResponseWriter, r *http.Request) {
+	if s.voicePlugins == nil {
+		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
+		return
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "缺少语音插件 ID")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+	defer cancel()
+	result, err := s.voicePlugins.CheckUpdate(ctx, id)
+	if err != nil {
+		redactedErr := redact.Text(err.Error())
+		switch {
+		case errors.Is(err, voiceplugins.ErrPluginNotFound):
+			writeError(w, http.StatusNotFound, redactedErr)
+		case errors.Is(err, voiceplugins.ErrUpdateCheckURLMissing):
+			writeError(w, http.StatusBadRequest, redactedErr)
+		default:
+			writeError(w, http.StatusBadGateway, redactedErr)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleVoicePluginUpgrade(w http.ResponseWriter, r *http.Request) {
+	if s.voicePlugins == nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypePlugin,
+			Action:  "voice_upgrade",
+			Status:  auditlog.StatusFailure,
+			Message: "升级语音插件失败：语音插件系统不可用",
+			Meta:    map[string]any{"reason": "plugins_unavailable"},
+		})
+		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
+		return
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	previous, hasPrevious := s.voicePlugins.Get(id)
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	info, err := s.voicePlugins.Upgrade(ctx, id)
+	if err != nil {
+		redactedErr := redact.Text(err.Error())
+		status := http.StatusBadGateway
+		reason := "error"
+		switch {
+		case errors.Is(err, voiceplugins.ErrPluginNotFound):
+			reason = "plugin_not_found"
+			status = http.StatusNotFound
+		case errors.Is(err, voiceplugins.ErrUpdateCheckURLMissing):
+			reason = "update_check_url_missing"
+			status = http.StatusBadRequest
+		case errors.Is(err, voiceplugins.ErrNoUpdateAvailable):
+			reason = "no_update"
+			status = http.StatusBadRequest
+		}
+		failureMeta := map[string]any{"plugin_id": id, "reason": reason, "error": redactedErr}
+		if hasPrevious {
+			failureMeta["name"] = previous.Name
+			failureMeta["version"] = previous.Version
+		}
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypePlugin,
+			Action:  "voice_upgrade",
+			Status:  auditlog.StatusFailure,
+			Message: "升级语音插件失败：" + redactedErr,
+			Meta:    failureMeta,
+		})
+		writeError(w, status, redactedErr)
+		return
+	}
+	s.logger.Info("已升级语音插件", "id", info.ID, "name", info.Name, "from", previous.Version, "to", info.Version)
+	upgradeMeta := voicePluginAuditMeta(info)
+	if hasPrevious {
+		upgradeMeta["previous_version"] = previous.Version
+	}
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypePlugin,
+		Action:  "voice_upgrade",
+		Status:  auditlog.StatusSuccess,
+		Message: "升级语音插件：" + voicePluginLabel(info),
+		Meta:    upgradeMeta,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"plugin": info})
 }

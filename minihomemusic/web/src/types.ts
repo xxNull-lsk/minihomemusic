@@ -170,6 +170,7 @@ export interface Settings {
   online_source: string
   plugin_list_url: string
   voice_enabled: boolean
+  voice_plugin_auto_upgrade: boolean
   fade_enabled: boolean
   playlist_start_mode: 'first' | 'random'
   playlist_play_mode: 'repeat_all' | 'shuffle'
@@ -357,10 +358,24 @@ export interface VoicePluginInfo {
   error?: string
   installed_at: string
   updated_at: string
+  builtin?: boolean
+  builtin_version?: string
+  latest_version?: string
+  update_available?: boolean
+  update_check_url?: string
+}
+
+export interface VoicePluginMissingBuiltin {
+  id: string
+  name: string
+  version?: string
+  description?: string
+  file_name?: string
 }
 
 export interface VoicePluginsResponse {
   plugins: VoicePluginInfo[]
+  missing_builtins?: VoicePluginMissingBuiltin[]
 }
 
 export interface VoicePluginSavePayload {
@@ -368,6 +383,17 @@ export interface VoicePluginSavePayload {
   file_name?: string
   script: string
   enabled?: boolean
+  update_check_url?: string
+}
+
+export interface VoicePluginUpdateCheck {
+  plugin_id: string
+  current_version?: string
+  latest_version?: string
+  update_available: boolean
+  builtin?: boolean
+  update_check_url?: string
+  notes?: string
 }
 
 export interface VoicePluginTestResponse {
@@ -402,9 +428,22 @@ export interface VoicePluginSharedGroup {
   devices: VoicePluginSharedDevice[]
 }
 
+export interface VoicePluginSharedSceneCondition {
+  type: string
+  start?: string
+  end?: string
+}
+
+export interface VoicePluginSharedSceneStep {
+  command: string
+  condition?: VoicePluginSharedSceneCondition | null
+}
+
 export interface VoicePluginSharedScene {
   name: string
-  steps: string[]
+  aliases?: string[]
+  steps: VoicePluginSharedSceneStep[]
+  exit_steps?: VoicePluginSharedSceneStep[]
 }
 
 export interface VoicePluginSharedConfig {
@@ -470,6 +509,7 @@ export interface SettingsPatch {
   plugin_list_url?: string
   exclude_dirs?: string[]
   voice_enabled?: boolean
+  voice_plugin_auto_upgrade?: boolean
   fade_enabled?: boolean
   playlist_start_mode?: 'first' | 'random'
   playlist_play_mode?: 'repeat_all' | 'shuffle'

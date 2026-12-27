@@ -36,6 +36,10 @@ const DEFAULTS = {
   // 情景模式由详情页面的“情景模式 / 保存情景模式”写入，格式 {"情景名称": ["步骤口令1", "步骤口令2"]}，
   // 例如 {"观影模式": ["关闭客厅的所有窗帘", "关闭客厅所有灯光", "关闭餐厅所有灯光"]}
   scenes: "",
+  // 设备访问控制：mode 为空表示不限制（默认允许所有设备），可选 "whitelist" 或 "blacklist"；
+  // list 为 JSON 数组（也兼容逗号分隔），保存允许/禁止通过语音指令操作的 entity_id。
+  deviceAccessMode: "",
+  deviceAccessList: "",
   // 可在界面“语音指令关键词”中修改的默认口令关键词（用逗号分隔）
   onWords: "打开,开启,启动,开",
   offWords: "关闭,关掉,关上,停用,关",
@@ -199,6 +203,80 @@ function configuredAliases(ctx) {
   }
   aliasCache = { raw: raw, parsed: parsed };
   return parsed;
+}
+
+let accessRuleCache = { modeRaw: null, listRaw: null, rule: null };
+
+function configuredAccessRule(ctx) {
+  const modeRaw = configString(ctx, "deviceAccessMode", "").toLowerCase();
+  const listRaw = configString(ctx, "deviceAccessList", "");
+  if (
+    accessRuleCache.rule &&
+    accessRuleCache.modeRaw === modeRaw &&
+    accessRuleCache.listRaw === listRaw
+  ) {
+    return accessRuleCache.rule;
+  }
+  let mode = "all";
+  if (modeRaw === "whitelist" || modeRaw === "allowlist" || modeRaw === "allow") {
+    mode = "whitelist";
+  } else if (modeRaw === "blacklist" || modeRaw === "denylist" || modeRaw === "deny") {
+    mode = "blacklist";
+  }
+  const ids = {};
+  if (mode !== "all" && listRaw) {
+    let items = null;
+    try {
+      const parsed = JSON.parse(listRaw);
+      if (Array.isArray(parsed)) {
+        items = parsed;
+      }
+    } catch (_) {
+      items = null;
+    }
+    if (!items) {
+      items = listRaw.split(/[,，、\n]/);
+    }
+    for (let i = 0; i < items.length; i++) {
+      const id = String(items[i] === undefined || items[i] === null ? "" : items[i]).trim();
+      if (id) {
+        ids[id] = true;
+      }
+    }
+  }
+  const rule = { mode: mode, ids: ids };
+  accessRuleCache = { modeRaw: modeRaw, listRaw: listRaw, rule: rule };
+  return rule;
+}
+
+function isDeviceAccessAllowed(ctx, entityId) {
+  const rule = configuredAccessRule(ctx);
+  if (rule.mode === "all") {
+    return true;
+  }
+  const id = String(entityId === undefined || entityId === null ? "" : entityId).trim();
+  if (!id) {
+    return false;
+  }
+  if (rule.mode === "whitelist") {
+    return Boolean(rule.ids[id]);
+  }
+  return !rule.ids[id];
+}
+
+function filterAccessibleList(ctx, list) {
+  const rule = configuredAccessRule(ctx);
+  if (rule.mode === "all" || !Array.isArray(list)) {
+    return list;
+  }
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (item && isDeviceAccessAllowed(ctx, item.entity_id)) {
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 let groupCache = { raw: null, parsed: [] };
@@ -1120,14 +1198,14 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
   if (!name) {
     throw new Error("没有指定设备名称");
   }
-  let states = fetchStates(ctx, false);
+  let states = filterAccessibleList(ctx, fetchStates(ctx, false));
 
   // 1. 设备组优先：把组内所有设备一起返回。
   const groupTargets = groupTargetsFor(ctx, name);
   if (groupTargets) {
     let resolved = resolveGroupMembers(ctx, states, groupTargets, {});
     if (resolved.length === 0) {
-      states = fetchStates(ctx, true);
+      states = filterAccessibleList(ctx, fetchStates(ctx, true));
       resolved = resolveGroupMembers(ctx, states, groupTargets, {});
     }
     if (resolved.length === 0) {
@@ -1141,7 +1219,7 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
   if (aliasTargets) {
     let resolved = resolveAliasEntities(states, aliasTargets);
     if (resolved.length === 0) {
-      states = fetchStates(ctx, true);
+      states = filterAccessibleList(ctx, fetchStates(ctx, true));
       resolved = resolveAliasEntities(states, aliasTargets);
     }
     if (resolved.length === 0) {
@@ -1158,7 +1236,7 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
     aliasMap = aliasNamesByEntity(ctx, states);
     let aggregated = resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap);
     if (aggregated.length === 0) {
-      states = fetchStates(ctx, true);
+      states = filterAccessibleList(ctx, fetchStates(ctx, true));
       aliasMap = aliasNamesByEntity(ctx, states);
       aggregated = resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap);
     }
@@ -1172,7 +1250,7 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
   let matches = rankEntities(states, name, includeAllDomains);
   if (matches.length === 0) {
     // 设备可能是刚添加到 Home Assistant 的，强制刷新一次缓存再查找。
-    states = fetchStates(ctx, true);
+    states = filterAccessibleList(ctx, fetchStates(ctx, true));
     matches = rankEntities(states, name, includeAllDomains);
     if (matches.length === 0 && intent && (intent.category || intent.roomNorm)) {
       aliasMap = aliasNamesByEntity(ctx, states);
@@ -1468,7 +1546,7 @@ function describeState(entity) {
 }
 
 function listDevices(ctx) {
-  const states = fetchStates(ctx, false);
+  const states = filterAccessibleList(ctx, fetchStates(ctx, false));
   const names = [];
   let controllable = 0;
   for (let i = 0; i < states.length; i++) {
@@ -1861,7 +1939,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "Home Assistant 语音控制",
-  version: "1.2.0",
+  version: "1.3.0",
   author: "MiniHomeMusic",
   description: "让小爱音箱听懂你的话，用来打开、关闭、查询和调节 Home Assistant 里的灯光、空调、插座、窗帘等智能家居设备，支持设备组和按房间批量控制",
   help: {
@@ -1896,6 +1974,13 @@ module.exports = {
           "需要一次控制多个设备时，在“设备组”里填写组名并勾选设备，点击“保存设备组”；之后用组名发指令，组内所有设备会一起执行。",
           "别名和设备组都保存在插件配置的 aliases / groups 中；如果有两个同名设备，请用更具体的别名区分，例如“客厅主灯”“书房台灯”。",
           "需要把 Home Assistant、NEXHOME、米家等不同插件里的设备编成同一个设备组，或让情景模式跨插件执行时，可在“系统设置 → 语音插件”页面的「跨插件配置」分组中统一配置；共享配置优先于本插件内的同名设备组 / 情景模式。"
+        ]
+      },
+      {
+        title: "设备访问控制（白名单 / 黑名单）",
+        items: [
+          "在详情页的“访问控制”分组可选择不限制（默认，全部设备都允许）、白名单（只有选中的设备允许通过语音指令操作）或黑名单（选中的设备不允许通过语音指令操作）；白名单和黑名单二选一，可随时改回不限制。",
+          "被限制的设备不会参与语音控制、调节、状态查询，也不会出现在“家里有哪些设备”的设备清单中；在“设备与别名”配置页仍会显示全部设备，方便重新勾选。"
         ]
       },
       {

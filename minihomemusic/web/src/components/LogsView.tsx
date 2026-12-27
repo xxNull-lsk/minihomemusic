@@ -78,7 +78,7 @@ function LogEntryCard({ entry, archiveId }: LogEntryCardProps) {
       <div className="logs-meta-line">
         <span className="logs-action">动作：{entry.action || '—'}</span>
         {entry.actor ? <span>操作者：{entry.actor}</span> : null}
-        {entry.ip ? <span>IP：{entry.ip}</span> : null}
+        {entry.ip ? <span>来源地址：{entry.ip}</span> : null}
         {archiveId ? <span className="logs-archive-tag">归档：{archiveId}</span> : null}
       </div>
       {hasMeta ? (
@@ -419,9 +419,7 @@ export function LogsView({
           </p>
           <h1>系统日志</h1>
           <p>
-            查看登录与账号安全、音乐播放、语音指令执行、系统设置修改和插件操作记录；支持按类型、日期和关键字过滤，并可导出
-            CSV/JSON。日志可手动归档或按周期自动归档，归档后可继续检索与下载；原始诊断日志链接自点击生成起 15
-            分钟内有效。
+            查看登录与账号安全、音乐播放、语音指令执行、系统设置修改和插件操作记录；支持按类型、日期和关键字筛选，并可以导出为表格（CSV）或数据文件（JSON）。日志可以手动归档或按周期自动归档，归档后仍可继续查找和下载；原始诊断日志的临时链接从生成起 15 分钟内有效。
           </p>
         </div>
       </section>
@@ -515,7 +513,7 @@ export function LogsView({
             <input
               type="search"
               value={keyword}
-              placeholder="搜索消息、歌曲、指令、设置项或 IP…"
+              placeholder="搜索消息、歌曲、指令、设置项或访问地址…"
               onChange={(event) => {
                 setKeyword(event.target.value)
                 setOffset(0)
@@ -539,14 +537,14 @@ export function LogsView({
             href={api.auditExportUrl(filterParams, 'csv')}
             download
           >
-            导出 CSV
+            导出表格（CSV）
           </a>
           <a
             className="btn btn-outline"
             href={api.auditExportUrl(filterParams, 'json')}
             download
           >
-            导出 JSON
+            导出数据（JSON）
           </a>
           <span className="logs-raw-links">
             <button
@@ -672,8 +670,7 @@ export function LogsView({
           <div>
             <h2>日志归档</h2>
             <p>
-              归档会把当前全部日志保存为独立归档文件并清空当前日志列表；可按周期自动归档，归档后可下载 JSONL / CSV /
-              JSON 并继续检索。
+              归档会把当前全部日志保存为一份独立文件，并清空当前日志列表；可以设定周期自动归档，归档后仍可继续查找，并下载为表格或数据文件。
             </p>
           </div>
           <button
@@ -814,7 +811,7 @@ export function LogsView({
               <input
                 type="search"
                 value={archiveKeyword}
-                placeholder="搜索归档中的消息、歌曲、指令、设置项或 IP…"
+                placeholder="搜索归档中的消息、歌曲、指令、设置项或访问地址…"
                 onChange={(event) => setArchiveKeyword(event.target.value)}
               />
             </label>
@@ -948,14 +945,14 @@ export function LogsView({
                       href={api.auditArchiveDownloadUrl(archive.id, 'csv')}
                       download
                     >
-                      CSV
+                      表格（CSV）
                     </a>
                     <a
                       className="btn btn-ghost"
                       href={api.auditArchiveDownloadUrl(archive.id, 'json')}
                       download
                     >
-                      JSON
+                      数据（JSON）
                     </a>
                   </div>
                 </article>

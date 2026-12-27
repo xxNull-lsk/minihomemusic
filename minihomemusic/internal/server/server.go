@@ -123,6 +123,11 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
+	if c.VoicePluginAutoUpgrade {
+		for _, info := range voicePluginMgr.AutoUpgradeBuiltins() {
+			logger.Info("启动时已自动升级内置语音插件", "id", info.ID, "name", info.Name, "version", info.Version)
+		}
+	}
 	updateHTTP, err := updater.NewHTTPClient(c.Proxy)
 	if err != nil {
 		return nil, err
@@ -442,6 +447,9 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/voice/plugins/shared/save", s.handleVoicePluginSharedSave)
 	mux.HandleFunc("POST /api/voice/plugins/save", s.handleVoicePluginSave)
 	mux.HandleFunc("POST /api/voice/plugins/upload", s.handleVoicePluginUpload)
+	mux.HandleFunc("POST /api/voice/plugins/check-update", s.handleVoicePluginCheckUpdate)
+	mux.HandleFunc("POST /api/voice/plugins/upgrade", s.handleVoicePluginUpgrade)
+	mux.HandleFunc("POST /api/voice/plugins/restore-builtin", s.handleVoicePluginRestore)
 	mux.HandleFunc("POST /api/voice/plugins/toggle", s.handleVoicePluginToggle)
 	mux.HandleFunc("POST /api/voice/plugins/variables", s.handleVoicePluginVariables)
 	mux.HandleFunc("POST /api/voice/plugins/action", s.handleVoicePluginAction)
