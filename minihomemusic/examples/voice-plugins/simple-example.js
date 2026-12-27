@@ -7,15 +7,15 @@
 //   计算3+5
 //
 // 完整的字段、ctx 辅助方法和限制说明见同目录 README.md 开发说明。
-// 需要在线检查更新时，在 module.exports 顶层声明 update_check_url（版本清单或最新脚本地址）。
+// 需要在线检查更新时，在 module.exports 顶层声明 updateCheckUrl（版本清单或最新脚本地址）。
 
 module.exports = {
   name: "示例语音插件",
   version: "1.0.0",
-  // update_check_url: "https://example.com/voice-plugins/simple-example.json",
+  // updateCheckUrl: "https://example.com/voice-plugins/simple-example.json",
   author: "MiniHomeMusic",
   description: "演示语音插件的基本结构：配置项、固定口令、前缀口令、正则口令和返回值",
-  timeout_ms: 10000,
+  timeoutMs: 10000,
   help: {
     intro: "这是一个最简单的语音插件示例，用来演示如何声明配置项、匹配口令并返回语音播报内容。",
     sections: [

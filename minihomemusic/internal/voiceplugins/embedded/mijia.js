@@ -48,7 +48,7 @@ const DEFAULTS = {
   queryWords: "查询,查看,看看,检查",
   refreshCommands: "刷新智能家居,刷新智能家居设备,刷新米家,刷新米家设备,刷新MIoT设备",
   deviceListCommands: "家里有哪些设备,智能家居设备,智能家居设备列表,查看智能家居设备,查看家里设备",
-  cache_ttl_ms: 30000
+  cacheTtlMs: 30000
 };
 
 // MIoT 属性类型 -> 传感器中文名称与单位。
@@ -1570,7 +1570,7 @@ function buildDevice(raw, did, name, model, roomName, homeName, spec) {
 function fetchDevices(ctx, force) {
   const mihome = ensureMihome(ctx);
   const now = Date.now();
-  const ttl = Number(DEFAULTS.cache_ttl_ms);
+  const ttl = Number(DEFAULTS.cacheTtlMs);
   if (
     !force &&
     deviceCache.devices &&
@@ -4600,7 +4600,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "米家语音控制",
-  version: "1.1.0",
+  version: "1.1.1",
   author: "MiniHomeMusic",
   description: "直接通过小米米家云（MIoT）控制米家灯光、开关/插座、空调、取暖器、热水器、窗帘、风扇、空气净化器、加湿器、扫地机器人等，支持别名、设备组、情景模式、按房间批量控制和状态查询，自动复用 MiniHomeMusic 已登录的小米账号",
   help: {
@@ -4671,7 +4671,7 @@ module.exports = {
       }
     ]
   },
-  timeout_ms: 60000,
+  timeoutMs: 60000,
   userVariables: [
     {
       key: "onWords",

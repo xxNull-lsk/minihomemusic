@@ -194,14 +194,15 @@ var exports = module.exports;
 		Description: jsStringProp(defObj, "description"),
 		Timeout:     defaultTimeout,
 	}
-	if rawCheckURL := jsStringProp(defObj, "update_check_url"); rawCheckURL != "" {
+	if rawCheckURL := jsStringProp(defObj, "updateCheckUrl"); rawCheckURL != "" {
 		checkURL, err := normalizeUpdateCheckURL(rawCheckURL)
 		if err != nil {
-			return nil, fmt.Errorf("update_check_url 无效：%w", err)
+			return nil, fmt.Errorf("updateCheckUrl 无效：%w", err)
 		}
 		meta.UpdateCheckURL = checkURL
 	}
-	if timeoutMS, ok := jsIntProp(defObj, "timeout_ms"); ok && timeoutMS > 0 {
+	timeoutMS, hasTimeout := jsIntProp(defObj, "timeoutMs")
+	if hasTimeout && timeoutMS > 0 {
 		meta.Timeout = clampDuration(time.Duration(timeoutMS)*time.Millisecond, 100*time.Millisecond, maxTimeout)
 	}
 	meta.Variables = parseUserVariables(defObj)
@@ -1190,9 +1191,9 @@ func (m *Manager) execFunc(rt *pluginRuntime, runCtx context.Context, shell bool
 			panic(vm.NewGoError(err))
 		}
 		return jsObject(vm, map[string]any{
-			"exit_code": res.exitCode,
-			"stdout":    res.stdout,
-			"stderr":    res.stderr,
+			"exitCode": res.exitCode,
+			"stdout":   res.stdout,
+			"stderr":   res.stderr,
 		})
 	}
 }
@@ -1489,7 +1490,7 @@ func optionStringMap(opts map[string]any, key string) map[string]string {
 }
 
 func (m *Manager) runProcess(runCtx context.Context, shell bool, program, command string, args []string, opts map[string]any) (processResult, error) {
-	timeoutMS, err := optionInt(opts, "timeout_ms", int64(defaultHelperTimeout/time.Millisecond), int64(maxInputTimeout/time.Millisecond))
+	timeoutMS, err := optionInt(opts, "timeoutMs", int64(defaultHelperTimeout/time.Millisecond), int64(maxInputTimeout/time.Millisecond))
 	if err != nil {
 		return processResult{}, err
 	}
@@ -1610,11 +1611,11 @@ func (m *Manager) doHTTP(runCtx context.Context, opts map[string]any) (map[strin
 	if method == "" {
 		method = http.MethodGet
 	}
-	timeoutMS, err := optionInt(opts, "timeout_ms", int64(defaultHelperTimeout/time.Millisecond), int64(maxInputTimeout/time.Millisecond))
+	timeoutMS, err := optionInt(opts, "timeoutMs", int64(defaultHelperTimeout/time.Millisecond), int64(maxInputTimeout/time.Millisecond))
 	if err != nil {
 		return nil, err
 	}
-	maxBytes, err := optionInt(opts, "max_bytes", maxHTTPResponseBytes, maxHTTPResponseBytes)
+	maxBytes, err := optionInt(opts, "maxBytes", maxHTTPResponseBytes, maxHTTPResponseBytes)
 	if err != nil {
 		return nil, err
 	}

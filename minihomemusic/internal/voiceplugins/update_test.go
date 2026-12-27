@@ -128,13 +128,13 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 	v2Script = fmt.Sprintf(`module.exports = {
   name: "测试插件 v2",
   version: "1.2.0",
-  update_check_url: %q,
+  updateCheckUrl: %q,
   commands: [{ id: "new", match: "新指令", handler() { return "new result"; } }]
 };`, checkURL)
 	directV2Script = fmt.Sprintf(`module.exports = {
   name: "直接脚本插件",
   version: "2.0.0",
-  update_check_url: %q,
+  updateCheckUrl: %q,
   commands: [{ id: "direct", match: "直接指令", handler() { return "direct"; } }]
 };`, directURL)
 
@@ -142,7 +142,7 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 	info, err := m.Save("", "my-plugin.js", fmt.Sprintf(`module.exports = {
   name: "测试插件",
   version: "1.0.0",
-  update_check_url: %q,
+  updateCheckUrl: %q,
   commands: [{ id: "old", match: "旧指令", handler() { return "old result"; } }]
 };`, checkURL), &disabled)
 	if err != nil {
@@ -151,8 +151,10 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 	if info.UpdateCheckURL != checkURL || info.Builtin || info.UpdateAvailable {
 		t.Fatalf("saved plugin info = %+v", info)
 	}
-	if rawIndex, err := os.ReadFile(m.indexPath); err != nil || strings.Contains(string(rawIndex), "update_check_url") {
-		t.Fatalf("index should not persist update_check_url: %s, %v", rawIndex, err)
+	if rawIndex, err := os.ReadFile(m.indexPath); err != nil ||
+		strings.Contains(string(rawIndex), "update_check_url") ||
+		strings.Contains(string(rawIndex), "updateCheckUrl") {
+		t.Fatalf("index should not persist update check URL: %s, %v", rawIndex, err)
 	}
 	if _, err := m.SetVariables(info.ID, map[string]string{"endpoint": "http://local"}); err != nil {
 		t.Fatalf("SetVariables: %v", err)
@@ -189,7 +191,7 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 	direct, err := m.Save("", "direct.js", fmt.Sprintf(`module.exports = {
   name: "直接脚本插件",
   version: "1.0.0",
-  update_check_url: %q,
+  updateCheckUrl: %q,
   commands: [{ id: "direct", match: "直接指令", handler() { return "old"; } }]
 };`, directURL), nil)
 	if err != nil {
@@ -204,16 +206,16 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 		t.Fatalf("direct Upgrade = %+v, %v", upgradedDirect, err)
 	}
 
-	// update_check_url is validated when the script is saved.
+	// updateCheckUrl is validated when the script is saved.
 	if _, err := m.Save("", "bad.js", `module.exports = {
   name: "坏插件",
   version: "1.0.0",
-  update_check_url: "ftp://example.com/plugin.js",
+  updateCheckUrl: "ftp://example.com/plugin.js",
   commands: [{ match: "x", handler() { return "x"; } }]
-};`, nil); err == nil || !strings.Contains(err.Error(), "update_check_url") {
+};`, nil); err == nil || !strings.Contains(err.Error(), "updateCheckUrl") {
 		t.Fatalf("Save bad URL err = %v", err)
 	}
-	// Removing update_check_url from the script disables update checks.
+	// Removing updateCheckUrl from the script disables update checks.
 	cleared, err := m.Save(direct.ID, "", `module.exports = {
   name: "直接脚本插件",
   version: "2.1.0",
@@ -255,7 +257,7 @@ func TestRestoreDeletedBuiltinPlugins(t *testing.T) {
 		t.Fatalf("RestoreBuiltin: %v", err)
 	}
 	if restored.ID != BuiltinNexhomeID || restored.Enabled || !restored.Builtin ||
-		restored.Version != "1.1.0" || restored.Error != "" {
+		restored.Version != "1.1.1" || restored.Error != "" {
 		t.Fatalf("restored builtin = %+v", restored)
 	}
 	if _, err := os.Stat(m.scriptPath(BuiltinNexhomeID)); err != nil {

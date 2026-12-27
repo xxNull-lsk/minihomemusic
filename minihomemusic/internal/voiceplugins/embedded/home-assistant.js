@@ -48,9 +48,9 @@ const DEFAULTS = {
   refreshCommands: "刷新智能家居,刷新智能家居设备,刷新HomeAssistant,刷新HomeAssistant设备,刷新HA设备",
   deviceListCommands: "家里有哪些设备,智能家居设备,智能家居设备列表,查看智能家居设备,查看家里设备",
   // 设备列表缓存时间（毫秒）；语音控制前会按需读取一次 /api/states
-  cache_ttl_ms: 30000,
+  cacheTtlMs: 30000,
   // 单次 Home Assistant HTTP 请求超时（毫秒）
-  http_timeout_ms: 10000
+  httpTimeoutMs: 10000
 };
 
 const CONTROL_DOMAINS = {
@@ -510,7 +510,7 @@ function formatHAResponseBody(body) {
 
 function haRequest(ctx, method, path, payload) {
   const cfg = ensureConfigured(ctx);
-  const timeoutMS = DEFAULTS.http_timeout_ms || 10000;
+  const timeoutMS = DEFAULTS.httpTimeoutMs || 10000;
   const opts = {
     url: cfg.base + path,
     method: method,
@@ -518,7 +518,7 @@ function haRequest(ctx, method, path, payload) {
       "Authorization": "Bearer " + cfg.token,
       "Accept": "application/json"
     },
-    timeout_ms: timeoutMS
+    timeoutMs: timeoutMS
   };
   if (payload !== undefined && payload !== null) {
     opts.json = payload;
@@ -575,7 +575,7 @@ function haRequest(ctx, method, path, payload) {
 function fetchStates(ctx, force) {
   const cfg = ensureConfigured(ctx);
   const now = Date.now();
-  const ttl = Number(DEFAULTS.cache_ttl_ms);
+  const ttl = Number(DEFAULTS.cacheTtlMs);
   if (
     !force &&
     stateCache.states &&
@@ -1939,7 +1939,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "Home Assistant 语音控制",
-  version: "1.3.0",
+  version: "1.3.1",
   author: "MiniHomeMusic",
   description: "让小爱音箱听懂你的话，用来打开、关闭、查询和调节 Home Assistant 里的灯光、空调、插座、窗帘等智能家居设备，支持设备组和按房间批量控制",
   help: {
@@ -2003,7 +2003,7 @@ module.exports = {
       }
     ]
   },
-  timeout_ms: 20000,
+  timeoutMs: 20000,
   userVariables: [
     {
       key: "baseUrl",

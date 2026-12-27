@@ -115,13 +115,13 @@ func TestVoicePluginUserUpdateCheckAndUpgradeAPI(t *testing.T) {
 	pluginV2Script = fmt.Sprintf(`module.exports = {
   name: "用户插件 v2",
   version: "1.2.0",
-  update_check_url: %q,
+  updateCheckUrl: %q,
   commands: [{ id: "hello", match: "你好", handler() { return "你好 v2"; } }]
 };`, checkURL)
 	v1Script := fmt.Sprintf(`module.exports = {
   name: "用户插件",
   version: "1.0.0",
-  update_check_url: %q,
+  updateCheckUrl: %q,
   commands: [{ id: "hello", match: "你好", handler() { return "你好"; } }]
 };`, checkURL)
 	saveResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
@@ -179,16 +179,16 @@ func TestVoicePluginUserUpdateCheckAndUpgradeAPI(t *testing.T) {
 	}
 	missingURLCheck := env.request(http.MethodPost, "/api/voice/plugins/check-update", map[string]any{"id": plain.ID})
 	env.expectStatus(missingURLCheck, http.StatusBadRequest)
-	if !strings.Contains(string(missingURLCheck.Body), "update_check_url") {
+	if !strings.Contains(string(missingURLCheck.Body), "updateCheckUrl") {
 		t.Fatalf("missing URL check body = %s", missingURLCheck.Body)
 	}
 	invalidURL := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
 		"id":        plain.ID,
 		"file_name": "plain.js",
-		"script":    `module.exports = { name: "普通插件", version: "1.0.0", update_check_url: "ftp://example.com/plugin.js", commands: [{ id: "x", match: "指令", handler() { return "x"; } }] };`,
+		"script":    `module.exports = { name: "普通插件", version: "1.0.0", updateCheckUrl: "ftp://example.com/plugin.js", commands: [{ id: "x", match: "指令", handler() { return "x"; } }] };`,
 	})
 	env.expectStatus(invalidURL, http.StatusBadRequest)
-	if !strings.Contains(string(invalidURL.Body), "update_check_url") {
+	if !strings.Contains(string(invalidURL.Body), "updateCheckUrl") {
 		t.Fatalf("invalid URL body = %s", invalidURL.Body)
 	}
 }

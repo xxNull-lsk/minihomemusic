@@ -52,7 +52,7 @@ module.exports = {
   version: "1.0.0",
   author: "你的名字",
   description: "插件简介",
-  timeout_ms: 10000,
+  timeoutMs: 10000,
 
   userVariables: [
     { key: "greeting", name: "问候语", hint: "例如：你好呀", type: "text", group: "示例配置" }
@@ -84,10 +84,10 @@ module.exports = {
 | --- | --- | --- | --- |
 | `name` | string | 否 | 插件名称，未填写时使用文件名（去掉扩展名） |
 | `version` | string | 否 | 插件版本号，用于界面展示和插件更新比较；建议始终填写点分数字版本（如 `1.0.0`） |
-| `update_check_url` | string | 否 | 用户插件版本检查地址（`http://` 或 `https://`），可返回 JSON 版本清单或最新脚本，见第 10 节 |
+| `updateCheckUrl` | string | 否 | 用户插件版本检查地址（`http://` 或 `https://`），可返回 JSON 版本清单或最新脚本，见第 10 节 |
 | `author` | string | 否 | 作者 |
 | `description` | string | 否 | 插件简介 |
-| `timeout_ms` | number | 否 | 单次匹配/指令/配置操作超时时间（毫秒），默认 `30000`，范围会被限制在 `100`～`300000` |
+| `timeoutMs` | number | 否 | 单次匹配/指令/配置操作超时时间（毫秒），默认 `30000`，范围会被限制在 `100`～`300000` |
 | `help` | object | 否 | “配置帮助”页面展示的说明，见下文 |
 | `userVariables` | array | 否 | 插件配置项声明（旧字段名 `variables` 也兼容） |
 | `configActions` | object | 否 | 供插件详情页调用的配置辅助函数，见下文 |
@@ -249,11 +249,11 @@ handler 的第二个参数在精确匹配 / 前缀匹配时为 `null`；在正�
 ### 5.1 外部程序：`ctx.exec` / `ctx.execShell`
 
 ```js
-const res = ctx.exec("ping", ["-c", "1", "127.0.0.1"], { timeout_ms: 3000 });
-// res = { exit_code, stdout, stderr }
+const res = ctx.exec("ping", ["-c", "1", "127.0.0.1"], { timeoutMs: 3000 });
+// res = { exitCode, stdout, stderr }
 
 const out = ctx.execShell("echo hello && uname -a", {
-  timeout_ms: 5000,
+  timeoutMs: 5000,
   cwd: "/tmp",
   env: { LANG: "C" }
 });
@@ -262,10 +262,10 @@ const out = ctx.execShell("echo hello && uname -a", {
 - `ctx.exec(program, args?, options?)`：`args` 必须是字符串数组；程序名和参数分开传递，不经过 Shell。
 - `ctx.execShell(command, options?)`：把完整命令字符串交给 Shell 执行。
 - `options` 支持：
-  - `timeout_ms`：默认 `15000`，最大 `300000`；超时会抛异常；
+  - `timeoutMs`：默认 `15000`，最大 `300000`；超时会抛异常；
   - `cwd`：工作目录；
   - `env`：对象，合并进继承的环境变量（同名覆盖）。
-- 返回 `{ exit_code, stdout, stderr }`。**非零退出码不会自动抛异常**，通过 `exit_code` 判断；程序无法启动、超时或取消会抛异常。
+- 返回 `{ exitCode, stdout, stderr }`。**非零退出码不会自动抛异常**，通过 `exitCode` 判断；程序无法启动、超时或取消会抛异常。
 - `stdout` 与 `stderr` 各自最多保留 `1 MB`，超出部分会被截断。
 - 如果命令可能包含用户输入的参数，优先使用 `ctx.exec` 而不是拼接 `ctx.execShell`，避免命令注入。
 
@@ -276,7 +276,7 @@ const res = ctx.http.request({
   url: "http://192.168.1.10:8080/api/status",
   method: "GET",
   headers: { Accept: "application/json" },
-  timeout_ms: 5000
+  timeoutMs: 5000
 });
 
 if (!res.ok) {
@@ -294,8 +294,8 @@ const data = JSON.parse(res.body);
 | `headers` | 请求头对象，键值均为字符串 |
 | `json` | 作为 JSON 请求体发送，自动序列化并补充 `Content-Type: application/json`（若未手动设置） |
 | `body` | 请求体：字符串会原样发送；对象会按 JSON 序列化并补充 `Content-Type: application/json`（若未手动设置）。`json` 优先于 `body` |
-| `timeout_ms` | 超时时间，默认 `15000`，最大 `300000` |
-| `max_bytes` | 响应体大小上限，默认且最大约 `4 MB` |
+| `timeoutMs` | 超时时间，默认 `15000`，最大 `300000` |
+| `maxBytes` | 响应体大小上限，默认且最大约 `4 MB` |
 
 返回对象：`{ status, ok, headers, body }`：
 
@@ -307,7 +307,7 @@ const data = JSON.parse(res.body);
 注意：
 
 - HTTP `4xx` / `5xx` **不会**抛异常，需要自行检查 `res.ok` / `res.status`；
-- 网络错误、DNS 失败、连接超时、响应超过 `max_bytes` 会抛异常；
+- 网络错误、DNS 失败、连接超时、响应超过 `maxBytes` 会抛异常；
 - 默认 `User-Agent` 为 `MiniHomeMusic-VoicePlugin`，未手动设置 `User-Agent` 时使用；`headers` 中的键会覆盖默认值；
 - `ctx.http.get(url, options?)` 等价于 `request({ url, method: "GET", ...options })`；
 - `ctx.http.post(url, body?, options?)` 等价于 `POST`，`body` 省略时可以不传或用 `options.json` / `options.body` 指定。
@@ -457,7 +457,7 @@ module.exports = {
   configActions: {
     ping(ctx, params) {
       const res = ctx.http.get(String(ctx.config.baseUrl || "").replace(/\/+$/, "") + "/ping", {
-        timeout_ms: 3000
+        timeoutMs: 3000
       });
       return { ok: res.ok, status: res.status, echo: params && params.text };
     }
@@ -473,7 +473,7 @@ module.exports = {
 - `configActions` 的每个 key 是操作名（最多 64 字符），value 必须是函数，签名 `action(ctx, params)`；
 - `params` 是调用时传入的对象（未传时为空对象）；返回结果会按 JSON 序列化后返回给调用方，因此不要返回无法 JSON 序列化的值（例如循环引用对象、函数、DOM 对象等）；
 - 配置操作也复用完整的 `ctx`（`ctx.config`、`ctx.http`、`ctx.exec`、`ctx.log` 等），并且**允许在插件未启用时调用**，方便用户先配置、加载设备、保存别名后再启用插件；
-- 配置操作受插件顶层 `timeout_ms` 限制；通过 HTTP 管理接口调用时单次请求还有约 60 秒总超时；
+- 配置操作受插件顶层 `timeoutMs` 限制；通过 HTTP 管理接口调用时单次请求还有约 60 秒总超时；
 - 执行结果和错误也会写入系统日志，配置值同样会脱敏；
 - 成功后可通过 HTTP 接口 `POST /api/voice/plugins/action` 调用，请求体形如 `{ "id": "插件ID", "action": "操作名", "params": {} }`。
 
@@ -526,13 +526,13 @@ module.exports = {
 - 同一插件的多次执行/配置操作会串行进行（插件运行环境有互斥锁），但不同插件之间可以独立运行；
 - 插件运行环境中定义的模块级变量（例如缓存对象 `let stateCache = ...`）会在同一运行环境内的多次调用之间保留，可以用于短期缓存；不要假设它跨服务重启或跨插件更新保留；
 - 服务端不会自动清理缓存；需要刷新数据时请在脚本中按时间戳或显式“刷新口令”重新请求；
-- 插件执行有超时中断机制；长时间阻塞的同步计算或大量串行请求可能触发超时，请合理设置 `timeout_ms`、单次请求超时并在循环中检查数量。
+- 插件执行有超时中断机制；长时间阻塞的同步计算或大量串行请求可能触发超时，请合理设置 `timeoutMs`、单次请求超时并在循环中检查数量。
 
 ---
 
 ## 10. 插件更新
 
-语音插件支持内置插件更新和用户插件更新两种方式。内置插件直接比较程序内嵌版本；用户安装的插件在脚本中声明 `update_check_url` 检查更新，并在插件列表页手动升级。
+语音插件支持内置插件更新和用户插件更新两种方式。内置插件直接比较程序内嵌版本；用户安装的插件在脚本中声明 `updateCheckUrl` 检查更新，并在插件列表页手动升级。
 
 ### 10.1 版本号规则
 
@@ -544,7 +544,7 @@ module.exports = {
 
 ### 10.2 用户安装的插件
 
-#### 在脚本中声明 `update_check_url`
+#### 在脚本中声明 `updateCheckUrl`
 
 在插件脚本 `module.exports` 顶层声明版本检查地址，例如：
 
@@ -552,17 +552,17 @@ module.exports = {
 module.exports = {
   name: "我的语音插件",
   version: "1.2.0",
-  update_check_url: "https://example.com/voice-plugins/my-plugin.json",
+  updateCheckUrl: "https://example.com/voice-plugins/my-plugin.json",
   commands: [
     // ...
   ]
 };
 ```
 
-- `update_check_url` 是插件脚本自身的字段，不是界面或接口的外部配置；插件列表、详情页和接口返回的 `update_check_url` 都来自当前已加载脚本的该字段。
+- `updateCheckUrl` 是插件脚本自身的字段，不是界面或接口的外部配置；插件列表、详情页和接口返回的 `update_check_url` 都来自当前已加载脚本的该字段。
 - URL 必须以 `http://` 或 `https://` 开头，最长 2048 字符；保存脚本时会校验，格式无效会返回编译错误且不会保存。
 - 不需要检查更新时省略该字段即可，插件列表不会显示“检查更新”按钮；内置插件不需要声明该字段。
-- 修改或删除脚本中的 `update_check_url` 并保存后立即生效；升级到新版本时以新版本脚本中的 `update_check_url` 为准，因此新版本如需继续支持在线更新，也应在脚本中保留该字段。
+- 修改或删除脚本中的 `updateCheckUrl` 并保存后立即生效；升级到新版本时以新版本脚本中的 `updateCheckUrl` 为准，因此新版本如需继续支持在线更新，也应在脚本中保留该字段。
 - 版本检查 URL 只保存在脚本本身（`conf/voice_plugins/<plugin_id>.js`）中，`voice_plugins.json` 不再保存该字段。
 
 检查更新和下载脚本由服务端发起，单次请求超时约 30 秒，遵循“系统设置 → 在线与网络”的代理设置，请求头使用 `User-Agent: MiniHomeMusic-VoicePlugin`。
@@ -602,16 +602,16 @@ module.exports = {
 
 #### 检查与升级流程
 
-- 打开“系统设置 → 语音插件”页面时，前端会对脚本中声明了 `update_check_url` 的用户插件自动检查一次；检查失败会静默忽略，可点击卡片上的“检查更新”手动重试。页面不会持续轮询，需要再次检查时可以刷新页面或调用接口。
+- 打开“系统设置 → 语音插件”页面时，前端会对脚本中声明了 `updateCheckUrl` 的用户插件自动检查一次；检查失败会静默忽略，可点击卡片上的“检查更新”手动重试。页面不会持续轮询，需要再次检查时可以刷新页面或调用接口。
 - 检查到新版本后，插件卡片会显示“有新版本 vX”标记和“升级”按钮；点击“升级”会重新读取版本清单/脚本并校验安装，成功后提示升级到的版本。
 - 用户插件不会自动升级（“自动升级内置语音插件”设置只对内置插件生效），必须点击“升级”或调用升级接口确认。
-- 升级会保留插件 ID、已启用/停用状态、所有配置值（包括设备别名 `aliases`、设备组 `groups`、情景模式 `scenes`）和安装时间；更新 `updated_at` 和脚本内容；版本检查地址以新脚本声明的 `update_check_url` 为准。新脚本声明的配置项若没有旧值会按空字符串处理。升级后会重建 JS 运行环境，之前缓存的全局变量会清空，详见第 9 节。
+- 升级会保留插件 ID、已启用/停用状态、所有配置值（包括设备别名 `aliases`、设备组 `groups`、情景模式 `scenes`）和安装时间；更新 `updated_at` 和脚本内容；版本检查地址以新脚本声明的 `updateCheckUrl` 为准。新脚本声明的配置项若没有旧值会按空字符串处理。升级后会重建 JS 运行环境，之前缓存的全局变量会清空，详见第 9 节。
 - 检查/下载失败、非 2xx 响应、响应超过大小限制、新脚本无法编译、缺少版本号或版本没有比当前版本更高时，都会返回错误，原插件脚本和配置保持不变。
-- 也可以不在脚本中声明 `update_check_url`，直接通过“编辑”或“上传插件文件”替换脚本完成手动更新；仍建议同步递增脚本中的 `version`，便于界面显示和后续启用在线更新。
+- 也可以不在脚本中声明 `updateCheckUrl`，直接通过“编辑”或“上传插件文件”替换脚本完成手动更新；仍建议同步递增脚本中的 `version`，便于界面显示和后续启用在线更新。
 
 ### 10.3 内置插件更新
 
-- 内置的 Home Assistant、NEXHOME 与米家语音插件编译在程序中，更新检查直接将程序内嵌的插件版本与已安装脚本版本比较，不需要在脚本中声明 `update_check_url`。
+- 内置的 Home Assistant、NEXHOME 与米家语音插件编译在程序中，更新检查直接将程序内嵌的插件版本与已安装脚本版本比较，不需要在脚本中声明 `updateCheckUrl`。
 - 当程序内嵌版本高于已安装版本时，插件列表会显示“有新版本 vX”和“升级”按钮；手动点击“升级”即可用当前程序内置的新版本替换旧脚本。
 - “系统设置 → 语音插件”中的“自动升级内置语音插件”（配置项 `voice_plugin_auto_upgrade`，默认开启）开启时，程序启动以及从关闭切换为开启时，会自动升级所有仍存在于列表中的旧版内置插件；升级同样保留启用状态、配置值（含设备别名、设备组和情景模式）及安装时间。
 - 已删除的内置插件不会被自动升级重新创建；需要时请在插件管理页的“可恢复的内置语音插件”区域恢复。若手动把内置插件改成不低于程序内嵌版本，程序不会把它降级。
@@ -642,7 +642,7 @@ if (!token) {
 | --- | --- |
 | 脚本大小 | 最多 `256 KB` |
 | 脚本顶层加载/初始化 | 约 `5 秒` 超时 |
-| 插件 `timeout_ms` | 默认 `30000`，最小 `100`，最大 `300000`（毫秒） |
+| 插件 `timeoutMs` | 默认 `30000`，最小 `100`，最大 `300000`（毫秒） |
 | `ctx.exec` / `ctx.execShell` 默认超时 | `15000`，最大 `300000`（毫秒） |
 | `ctx.exec` 输出 | `stdout`、`stderr` 各自最多保留 `1 MB` |
 | `ctx.http` 默认超时 | `15000`，最大 `300000`（毫秒） |
@@ -667,7 +667,7 @@ if (!token) {
 ### 13.1 界面操作
 
 1. 打开「系统设置 → 语音插件」；
-2. 点击“新增”，填写脚本文件名（可选，默认使用生成的插件 ID）并粘贴/编辑脚本；也可以“上传插件文件”上传 `.js` / `.cjs`；需要在线检查更新时，在脚本顶层声明 `update_check_url`（见第 10 节）；
+2. 点击“新增”，填写脚本文件名（可选，默认使用生成的插件 ID）并粘贴/编辑脚本；也可以“上传插件文件”上传 `.js` / `.cjs`；需要在线检查更新时，在脚本顶层声明 `updateCheckUrl`（见第 10 节）；
 3. 保存时会立即编译校验，错误会显示在编辑器附近；
 4. 进入「详情 / 配置」：
    - “基本信息”查看插件 ID、版本、脚本大小、状态和元数据；
@@ -685,15 +685,15 @@ if (!token) {
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/voice/plugins` | 列出所有语音插件（含元数据、配置项、配置值、指令列表、更新检查地址等） |
-| POST | `/api/voice/plugins/save` | 新建或更新插件，body：`{ "id"?, "file_name"?, "script": "...", "enabled"?: true }`；版本检查地址写在脚本的 `update_check_url` 字段中 |
+| POST | `/api/voice/plugins/save` | 新建或更新插件，body：`{ "id"?, "file_name"?, "script": "...", "enabled"?: true }`；版本检查地址写在脚本的 `updateCheckUrl` 字段中 |
 | POST | `/api/voice/plugins/upload` | 上传 `.js` / `.cjs`；multipart 字段名 `file` |
 | POST | `/api/voice/plugins/toggle` | 启用/停用，body：`{ "id", "enabled" }` |
 | POST | `/api/voice/plugins/variables` | 保存配置项，body：`{ "id", "variables": { "key": "value" } }` |
 | POST | `/api/voice/plugins/action` | 调用 `configActions`，body：`{ "id", "action", "params" }` |
 | POST | `/api/voice/plugins/remove` | 删除插件，body：`{ "id" }` |
 | POST | `/api/voice/plugins/test` | 测试指令，body：`{ "id"?, "query": "口令" }`；不传 `id` 时按正常启用插件顺序匹配，传 `id` 时只测试该插件（可测已禁用插件） |
-| POST | `/api/voice/plugins/check-update` | 检查指定插件更新，body：`{ "id" }`；返回 `{ "plugin_id", "current_version"?, "latest_version"?, "update_available", "builtin"?, "update_check_url"?, "notes"? }`。内置插件比较程序内嵌版本；用户插件请求脚本中声明的 `update_check_url`，未声明返回 400、网络/下载/校验失败返回 502 |
-| POST | `/api/voice/plugins/upgrade` | 升级指定插件，body：`{ "id" }`；返回 `{ "plugin": PluginInfo }`。内置插件使用程序内嵌脚本；用户插件重新下载并校验新脚本后替换，保留启用状态和配置值（版本检查地址以新脚本中的 `update_check_url` 为准）。脚本未声明 URL 或已是最新版本返回 400、插件不存在返回 404、检查/下载/编译失败返回 502 |
+| POST | `/api/voice/plugins/check-update` | 检查指定插件更新，body：`{ "id" }`；返回 `{ "plugin_id", "current_version"?, "latest_version"?, "update_available", "builtin"?, "update_check_url"?, "notes"? }`。内置插件比较程序内嵌版本；用户插件请求脚本中声明的 `updateCheckUrl`，未声明返回 400、网络/下载/校验失败返回 502 |
+| POST | `/api/voice/plugins/upgrade` | 升级指定插件，body：`{ "id" }`；返回 `{ "plugin": PluginInfo }`。内置插件使用程序内嵌脚本；用户插件重新下载并校验新脚本后替换，保留启用状态和配置值（版本检查地址以新脚本中的 `updateCheckUrl` 为准）。脚本未声明 URL 或已是最新版本返回 400、插件不存在返回 404、检查/下载/编译失败返回 502 |
 | POST | `/api/voice/plugins/restore-builtin` | 恢复被删除的内置语音插件，body：`{ "id"? }`；不传 `id` 时恢复全部缺失的内置插件并返回 `{ "plugins": PluginInfo[] }`，传 `id` 时返回 `{ "plugin": PluginInfo }` |
 
 ### 13.3 常见问题排查
@@ -701,13 +701,13 @@ if (!token) {
 - **保存时报“缺少可调用的 handler 函数”**：检查 `commands` 中每条指令是否有 `handler`，以及 `match` / `prefix` 是否至少有一个；
 - **保存时报正则表达式无法编译**：Go RE2 不支持部分 JS 正则语法，尝试简化正则或改成字符串/前缀匹配；
 - **测试时提示“没有匹配该指令”**：检查是否有 `matchQuery` 且它返回 `null`；如果有 `matchQuery`，静态 `match` 不会参与匹配；同时确认启用了插件；
-- **命令执行超时**：减少循环中的请求数量或增大 `timeout_ms`，并给 `ctx.http` / `ctx.exec` 设置合理的单次超时；
-- **外部命令没有按预期返回**：`ctx.exec` / `ctx.execShell` 对非零退出码不抛异常，请检查 `res.exit_code` 与 `res.stderr`；
+- **命令执行超时**：减少循环中的请求数量或增大 `timeoutMs`，并给 `ctx.http` / `ctx.exec` 设置合理的单次超时；
+- **外部命令没有按预期返回**：`ctx.exec` / `ctx.execShell` 对非零退出码不抛异常，请检查 `res.exitCode` 与 `res.stderr`；
 - **HTTP 4xx / 5xx 没有抛异常**：`ctx.http` 不会对非 2xx 抛错，请检查 `res.ok` / `res.status` 并处理响应体；
 - **日志里看不到敏感值**：这是脱敏机制生效；不要依赖日志输出令牌来调试，改为只记录状态码、是否为空、耗时等信息；
-- **插件列表没有“升级”按钮**：确认脚本顶层声明了 `update_check_url`，且版本清单/脚本中的新版本号大于当前脚本的 `version`；用户插件可先点击“检查更新”，自动升级只对内置插件生效；
-- **检查更新提示“插件脚本未声明 update_check_url”**：在插件脚本 `module.exports` 顶层添加 `update_check_url` 并保存；
-- **保存脚本提示 `update_check_url` 无效**：检查该字段是否为 `http://` 或 `https://` 开头且不超过 2048 字符；
+- **插件列表没有“升级”按钮**：确认脚本顶层声明了 `updateCheckUrl`，且版本清单/脚本中的新版本号大于当前脚本的 `version`；用户插件可先点击“检查更新”，自动升级只对内置插件生效；
+- **检查更新提示“插件脚本未声明 updateCheckUrl”**：在插件脚本 `module.exports` 顶层添加 `updateCheckUrl` 并保存；
+- **保存脚本提示 `updateCheckUrl` 无效**：检查该字段是否为 `http://` 或 `https://` 开头且不超过 2048 字符；
 - **检查更新提示最新版脚本无法加载或读取不到版本号**：新脚本需要能通过编译并在顶层声明点分数字格式的 `version`，先在本地通过“编辑”保存验证后再发布。
 
 ---
@@ -716,7 +716,7 @@ if (!token) {
 
 - 语音插件在服务进程内以运行 MiniHomeMusic 的系统用户权限执行，**等同于管理员 / Shell 权限**：可以执行外部程序、访问本机文件（通过外部命令）和发起网络请求；请只安装可信来源的脚本，不要运行来路不明的插件；
 - 保存插件脚本会写入配置目录并设置 `0600` 权限，但插件仍然可以读取服务进程有权限读取的内容；请限制服务器访问权限；
-- 脚本中的 `update_check_url` 及其版本清单中指向的脚本会在服务端下载并以相同的插件权限执行；请使用可信的 HTTPS 地址并保护清单与脚本文件，避免更新地址被替换成恶意脚本，也不要把令牌、签名等敏感参数写进 URL；
+- 脚本中的 `updateCheckUrl` 及其版本清单中指向的脚本会在服务端下载并以相同的插件权限执行；请使用可信的 HTTPS 地址并保护清单与脚本文件，避免更新地址被替换成恶意脚本，也不要把令牌、签名等敏感参数写进 URL；
 - 暴露到公网时请使用 HTTPS 反向代理、强账号密码，并保护好管理会话与 `X-CSRF-Token`；
 - 处理用户语音输入时，优先使用参数化调用（`ctx.exec` 传入参数数组）而不是拼接 Shell 命令；对外部 HTTP 返回的数据做校验和错误处理；
 - 不要在日志、语音返回、错误文本中输出密码、令牌、Cookie、签名或完整二维码链接；

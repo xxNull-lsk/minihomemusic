@@ -223,7 +223,7 @@ func TestNexhomeExamplePlugin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save example plugin: %v", err)
 	}
-	if info.Name != "NEXHOME 语音控制" || info.Version != "1.1.0" || len(info.Commands) != 13 ||
+	if info.Name != "NEXHOME 语音控制" || info.Version != "1.1.1" || len(info.Commands) != 13 ||
 		len(info.Variables) != 8 || len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
 		t.Fatalf("plugin info = %+v", info)
 	}

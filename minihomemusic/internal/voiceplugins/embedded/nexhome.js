@@ -53,10 +53,10 @@ const DEFAULTS = {
   queryWords: "查询,查看,看看,检查",
   refreshCommands: "刷新智能家居,刷新智能家居设备,刷新NEXHOME,刷新NEXHOME设备,刷新网关设备,刷新HA设备",
   deviceListCommands: "家里有哪些设备,智能家居设备,智能家居设备列表,查看智能家居设备,查看家里设备",
-  cache_ttl_ms: 30000,
+  cacheTtlMs: 30000,
   property_ttl_ms: 8000,
   login_ttl_ms: 300000,
-  http_timeout_ms: 10000
+  httpTimeoutMs: 10000
 };
 
 const FAN_MODES_FULL = {
@@ -939,14 +939,14 @@ function nexhomeAuthHeaders(cfg) {
 }
 
 function gatewayRaw(ctx, cfg, method, path, payload) {
-  const timeoutMS = Number(DEFAULTS.http_timeout_ms);
+  const timeoutMS = Number(DEFAULTS.httpTimeoutMs);
   const headers = nexhomeAuthHeaders(cfg);
   headers.Accept = "application/json";
   const opts = {
     url: cfg.base + path,
     method: method,
     headers: headers,
-    timeout_ms: isFinite(timeoutMS) ? timeoutMS : 10000
+    timeoutMs: isFinite(timeoutMS) ? timeoutMS : 10000
   };
   if (payload !== undefined && payload !== null) {
     opts.json = payload;
@@ -956,7 +956,7 @@ function gatewayRaw(ctx, cfg, method, path, payload) {
   const requestDesc =
     method + " " + path +
     (payloadText ? " 请求=" + payloadText : "") +
-    " 超时=" + opts.timeout_ms + "ms";
+    " 超时=" + opts.timeoutMs + "ms";
   const startedAt = Date.now();
   let res;
   try {
@@ -1086,7 +1086,7 @@ function fetchDevices(ctx, force) {
   const cfg = ensureConfigured(ctx);
   const key = cacheKey(cfg);
   const now = Date.now();
-  const ttl = Number(DEFAULTS.cache_ttl_ms);
+  const ttl = Number(DEFAULTS.cacheTtlMs);
   if (
     !force &&
     deviceCache.devices &&
@@ -2945,7 +2945,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "NEXHOME 语音控制",
-  version: "1.1.0",
+  version: "1.1.1",
   author: "MiniHomeMusic",
   description: "直接通过局域网控制 NEXHOME 网关里的灯光、空调、地暖、窗帘、新风、传感器等设备，支持设备别名、设备组、情景模式和按房间批量控制",
   help: {
@@ -3010,7 +3010,7 @@ module.exports = {
       }
     ]
   },
-  timeout_ms: 60000,
+  timeoutMs: 60000,
   userVariables: [
     {
       key: "baseUrl",

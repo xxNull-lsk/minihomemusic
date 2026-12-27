@@ -209,10 +209,10 @@ function formatSessionExpiry(value?: string): string {
 const VOICE_PLUGIN_EXAMPLE = String.raw`module.exports = {
   name: "我的语音插件",
   version: "1.0.0",
-  // update_check_url: "https://example.com/voice-plugins/my-voice-plugin.json",
+  // updateCheckUrl: "https://example.com/voice-plugins/my-voice-plugin.json",
   author: "allan",
   description: "用 JS 扩展语音指令",
-  timeout_ms: 30000,
+  timeoutMs: 30000,
   commands: [
     {
       id: "greet",
@@ -4252,7 +4252,7 @@ export function SettingsView({
                 </div>
                 {voiceDetailPlugin.update_check_url ? (
                   <div>
-                    <dt>版本检查 URL</dt>
+                    <dt>更新检查地址（updateCheckUrl）</dt>
                     <dd className="voice-plugin-url">{voiceDetailPlugin.update_check_url}</dd>
                   </div>
                 ) : null}
@@ -7503,8 +7503,8 @@ export function SettingsView({
                   <code>ctx.http.request(options)</code>、<code>ctx.http.get(url, options?)</code>、
                   <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
                   脚本顶层可用 <code>userVariables</code> 声明配置项，通过
-                  <code>timeout_ms</code> 配置执行超时时间，通过 <code>help</code> 提供插件详情页的
-                  “配置帮助”内容；在脚本顶层声明 <code>update_check_url</code>（http/https 地址，可返回 JSON 版本清单或最新脚本）
+                  <code>timeoutMs</code> 配置执行超时时间，通过 <code>help</code> 提供插件详情页的
+                  “配置帮助”内容；在脚本顶层声明 <code>updateCheckUrl</code>（http/https 地址，可返回 JSON 版本清单或最新脚本）
                   即可在插件列表检查更新和升级。
                 </div>
               </details>

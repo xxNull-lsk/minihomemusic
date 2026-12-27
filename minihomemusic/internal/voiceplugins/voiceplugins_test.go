@@ -164,7 +164,7 @@ func TestRunMatchingResultsAndAsync(t *testing.T) {
 	m := newTestManager(t)
 	script := `module.exports = {
   name: "匹配测试",
-  timeout_ms: 2000,
+  timeoutMs: 2000,
   commands: [
     { id: "exact", match: "打开客厅灯", handler(ctx) { return "exact:" + ctx.query + ":" + ctx.device.did + ":" + ctx.plugin.name; } },
     { id: "regex", match: /^计算 (\d+) 加 (\d+)$/, handler(ctx, match) { return String(Number(match[1]) + Number(match[2])); } },
@@ -316,11 +316,11 @@ func TestRunExecHTTPLogAndErrors(t *testing.T) {
 
 	script := fmt.Sprintf(`module.exports = {
   name: "工具测试",
-  timeout_ms: 4000,
+  timeoutMs: 4000,
   commands: [
     { id: "exec", match: "执行命令", handler(ctx) {
       const res = ctx.exec("sh", ["-c", "printf 'out:'\"$FOO\""], {env: {FOO: "bar"}});
-      return res.exit_code + ":" + res.stdout;
+      return res.exitCode + ":" + res.stdout;
     }},
     { id: "shell", match: "执行外壳", handler(ctx) {
       const res = ctx.execShell("printf shell-$((1+1))");
@@ -328,7 +328,7 @@ func TestRunExecHTTPLogAndErrors(t *testing.T) {
     }},
     { id: "exit", match: "非零退出", handler(ctx) {
       const res = ctx.exec("sh", ["-c", "echo oops >&2; exit 3"]);
-      return res.exit_code + ":" + res.stderr.trim();
+      return res.exitCode + ":" + res.stderr.trim();
     }},
     { id: "get", match: "查询接口", handler(ctx) {
       const r = ctx.http.get(%q + "/echo?q=1", {headers: {"X-Test": "yes"}});
@@ -341,7 +341,7 @@ func TestRunExecHTTPLogAndErrors(t *testing.T) {
       return r.status + ":" + data.method + ":" + data.body + ":" + data.contentType;
     }},
     { id: "status", match: "接口状态", handler(ctx) {
-      const r = ctx.http.request({url: %q + "/status", method: "GET"});
+      const r = ctx.http.request({url: %q + "/status", method: "GET", timeoutMs: 2000, maxBytes: 4096});
       return r.status + ":" + r.ok + ":" + r.body + ":" + typeof r.headers;
     }},
     { id: "log", match: "记录日志", handler(ctx) {
@@ -401,7 +401,7 @@ func TestRunTimeout(t *testing.T) {
 	m := newTestManager(t)
 	script := `module.exports = {
   name: "超时测试",
-  timeout_ms: 100,
+  timeoutMs: 100,
   commands: [{ match: "卡住", handler() { while (true) {} } }]
 };`
 	if _, err := m.Save("", "timeout.js", script, nil); err != nil {

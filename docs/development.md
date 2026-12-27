@@ -421,7 +421,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 ### 语音插件
 
-MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令；完整的脚本接口、匹配规则、`ctx` 辅助方法、配置项/动态匹配与开发示例见 `docs/voice-plugin-development.md` 和 `examples/voice-plugins/simple-example.js`（随发布包附带）。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。列表仅展示名称、版本、状态与简要说明，并直接提供启用、编辑、删除操作；点击“详情 / 配置”进入独立详情页面，详情页面使用“基本信息 / 插件配置 / 语音指令 / 配置帮助”标签页分开显示，避免内容过长。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。用户插件可在脚本 `module.exports` 顶层声明 `update_check_url`（版本清单 JSON 或直接返回 `.js` / `.cjs` 的最新脚本，检查时比较脚本 `version`）手动检查更新与升级；内置插件直接比较程序内嵌版本，可在“自动升级内置语音插件”（默认开启）开启时于启动或重新开启时自动升级，也可手动升级；升级均保留启用状态和配置值，版本检查地址以新版本脚本为准。
+MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令；完整的脚本接口、匹配规则、`ctx` 辅助方法、配置项/动态匹配与开发示例见 `docs/voice-plugin-development.md` 和 `examples/voice-plugins/simple-example.js`（随发布包附带）。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。列表仅展示名称、版本、状态与简要说明，并直接提供启用、编辑、删除操作；点击“详情 / 配置”进入独立详情页面，详情页面使用“基本信息 / 插件配置 / 语音指令 / 配置帮助”标签页分开显示，避免内容过长。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。用户插件可在脚本 `module.exports` 顶层声明 `updateCheckUrl`（版本清单 JSON 或直接返回 `.js` / `.cjs` 的最新脚本，检查时比较脚本 `version`）手动检查更新与升级；内置插件直接比较程序内嵌版本，可在“自动升级内置语音插件”（默认开启）开启时于启动或重新开启时自动升级，也可手动升级；升级均保留启用状态和配置值，版本检查地址以新版本脚本为准。
 
 脚本使用 CommonJS 格式（`module.exports = {...}` 或 `exports...`），示例如下：
 
@@ -431,7 +431,7 @@ module.exports = {
   version: "1.0.0",
   author: "allan",
   description: "用 JS 扩展语音指令",
-  timeout_ms: 30000, // 可选，默认 30000，最大 300000
+  timeoutMs: 30000, // 可选，默认 30000，最大 300000
   commands: [
     {
       id: "greet",                    // 可选
@@ -498,17 +498,17 @@ module.exports = {
     commands: [{ match: "查询配置", handler(ctx) { return ctx.config.apiUrl || "未配置"; } }]
   };
   ```
-- 配置操作 `configActions`：脚本可在顶层声明供插件详情页面调用的配置辅助函数，例如 `configActions: { list_devices(ctx) { return [{entity_id, name, domain, state, controllable}]; } }`。插件声明 `list_devices` 后，详情页面“插件配置”中的“设备与别名”“设备组（N）”“情景模式（N）”会各自作为独立分组标签显示（后两者显示已配置数量），设备列表支持搜索、刷新设备，并可直接在设备行填写别名后点击“保存别名”；别名按 `{"entity_id": "别名"}` 写入 `aliases` 配置项（同时兼容旧的 `{"别名": "entity_id"}` 格式）。内置的 Home Assistant / NEXHOME / 米家语音控制插件还会额外显示“访问控制”分组：可选择不限制（默认，全部设备允许通过语音指令操作）、白名单（只有选中的设备允许通过语音指令操作）或黑名单（选中的设备不允许通过语音指令操作），白名单与黑名单二选一；配置保存在插件配置项 `deviceAccessMode`（`whitelist` / `blacklist`，留空表示不限制）和 `deviceAccessList`（JSON 数组，值为设备 `entity_id` / 地址 / did，也兼容逗号分隔），被限制的设备不会参与语音控制、调节、状态查询和“家里有哪些设备”清单，但配置页“设备与别名”仍显示全部设备。配置操作与命令使用相同的 `ctx` 辅助方法（`ctx.http`、`ctx.config` 等），执行受插件 `timeout_ms` 限制。
+- 配置操作 `configActions`：脚本可在顶层声明供插件详情页面调用的配置辅助函数，例如 `configActions: { list_devices(ctx) { return [{entity_id, name, domain, state, controllable}]; } }`。插件声明 `list_devices` 后，详情页面“插件配置”中的“设备与别名”“设备组（N）”“情景模式（N）”会各自作为独立分组标签显示（后两者显示已配置数量），设备列表支持搜索、刷新设备，并可直接在设备行填写别名后点击“保存别名”；别名按 `{"entity_id": "别名"}` 写入 `aliases` 配置项（同时兼容旧的 `{"别名": "entity_id"}` 格式）。内置的 Home Assistant / NEXHOME / 米家语音控制插件还会额外显示“访问控制”分组：可选择不限制（默认，全部设备允许通过语音指令操作）、白名单（只有选中的设备允许通过语音指令操作）或黑名单（选中的设备不允许通过语音指令操作），白名单与黑名单二选一；配置保存在插件配置项 `deviceAccessMode`（`whitelist` / `blacklist`，留空表示不限制）和 `deviceAccessList`（JSON 数组，值为设备 `entity_id` / 地址 / did，也兼容逗号分隔），被限制的设备不会参与语音控制、调节、状态查询和“家里有哪些设备”清单，但配置页“设备与别名”仍显示全部设备。配置操作与命令使用相同的 `ctx` 辅助方法（`ctx.http`、`ctx.config` 等），执行受插件 `timeoutMs` 限制。
 - 动态匹配 `matchQuery(ctx, query)`：可选顶层函数。声明后该插件自行根据 `ctx.config` 和规范化口令进行匹配，返回 `{id, arg?, match?}` 时执行对应指令，返回 `null` 时视为未命中（不再回退到静态 `match`），适合根据用户配置动态生成口令规则。
 - 指令示例 `examples`：命令对象可声明 `examples: ["示例口令"]`，会在详情页面“语音指令”标签页以“可以说”示例口令的形式展示；内部指令标识和原正则/前缀匹配规则折叠在“查看指令标识与匹配规则”中，便于普通用户先看能说的口令。
 - 使用说明 `help`：脚本顶层可声明 `help: { intro: "简介", sections: [{ title: "小节标题", items: ["说明一", "说明二"] }] }`，会在详情页面“配置帮助”标签页展示面向普通用户的使用步骤、常见问题与安全提示；未声明时显示插件简介和通用提示。脚本开发接口说明只在编辑插件时的“脚本接口说明”中查看。`intro` 与每项说明均为纯文本，最多 12 个小节、每节 20 项。
-- `ctx.exec(program, args?, options?)`：不经过 Shell 直接运行外部程序。`args` 为字符串数组（默认 `[]`）；`options` 支持 `{timeout_ms?, cwd?, env?}`（`timeout_ms` 默认 15000，最大 300000；`env` 对象会合并进继承的环境变量）。返回 `{exit_code, stdout, stderr}`；非零退出码会正常返回（通过 `exit_code` 判断），启动失败或超时会抛出异常；`stdout` / `stderr` 各自上限 1MB。
+- `ctx.exec(program, args?, options?)`：不经过 Shell 直接运行外部程序。`args` 为字符串数组（默认 `[]`）；`options` 支持 `{timeoutMs?, cwd?, env?}`（`timeoutMs` 默认 15000，最大 300000；`env` 对象会合并进继承的环境变量）。返回 `{exitCode, stdout, stderr}`；非零退出码会正常返回（通过 `exitCode` 判断），启动失败或超时会抛出异常；`stdout` / `stderr` 各自上限 1MB。
 - `ctx.execShell(command, options?)`：使用 `sh -c`（Unix）或 `cmd /C`（Windows）执行命令，返回值和 `options` 约定与 `ctx.exec` 相同。
-- `ctx.http.request(options)`：`options` 支持 `{url, method?, headers?, body?, json?, timeout_ms?}`。默认 `GET`；`json` 会序列化为 JSON 并设置 `Content-Type: application/json`；`timeout_ms` 默认 15000，最大 300000；响应体大小有限制。返回 `{status, ok, headers, body}`；网络错误或超时会抛出异常，HTTP 4xx / 5xx 不会抛出（请检查 `res.ok` / `res.status`）。
+- `ctx.http.request(options)`：`options` 支持 `{url, method?, headers?, body?, json?, timeoutMs?}`。默认 `GET`；`json` 会序列化为 JSON 并设置 `Content-Type: application/json`；`timeoutMs` 默认 15000，最大 300000；响应体大小有限制。返回 `{status, ok, headers, body}`；网络错误或超时会抛出异常，HTTP 4xx / 5xx 不会抛出（请检查 `res.ok` / `res.status`）。
 - `ctx.http.get(url, options?)`：GET 快捷方法；`ctx.http.post(url, body?, options?)`：POST 快捷方法，`body` 为对象时自动序列化为 JSON；其他方法可使用 `ctx.http.request`。
 - `ctx.mihome`：复用当前已登录小米账号的米家 MIoT 桥接能力（不需要也不暴露 Cookie / 令牌），提供 `devices()`、`spec(model)`、`get(did, props)`、`set(did, props)`、`action(did, siid, aiid, args?)` 同步方法，用于查询米家设备列表 / MIoT 规格并读写属性、执行动作；内置「米家语音控制」插件即基于该接口实现，详见 `docs/voice-plugin-development.md` 的 `ctx.mihome` 章节。
 - `ctx.log(...args)`：写入应用诊断日志的插件命名空间；`console.log` / `info` / `warn` / `error` 也会映射到应用日志。
-- 不支持 Node.js 的 `require` / 模块加载，脚本需自包含：进程与网络访问请使用上述 `ctx` 辅助方法。支持标准 JavaScript 内建对象、Promise 与异步处理函数。每个插件执行受顶层 `timeout_ms` 限制（默认 30 秒，最大 5 分钟），各辅助调用另有自己的超时限制。
+- 不支持 Node.js 的 `require` / 模块加载，脚本需自包含：进程与网络访问请使用上述 `ctx` 辅助方法。支持标准 JavaScript 内建对象、Promise 与异步处理函数。每个插件执行受顶层 `timeoutMs` 限制（默认 30 秒，最大 5 分钟），各辅助调用另有自己的超时限制。
 
 **Home Assistant 示例插件**
 
@@ -682,15 +682,15 @@ module.exports = {
 | `POST` / `GET` | `/api/xiaomi/qr/start`、`/api/xiaomi/qr/status` | 创建米家扫码登录二维码 / 轮询扫码状态 |
 | `POST` | `/api/voice/command` | 模拟语音口令（与对话轮询共用匹配 / 执行逻辑，便于测试） |
 | `GET` | `/api/voice/plugins` | 列出语音插件（返回 `{plugins: VoicePluginInfo[]}`） |
-| `POST` | `/api/voice/plugins/save` | 新增或更新语音插件，请求体 `{id?, file_name?, script, enabled?}`，返回 `{plugin}`；版本检查地址写在脚本的 `update_check_url` 字段中；脚本无效时返回 400 与编译错误 |
+| `POST` | `/api/voice/plugins/save` | 新增或更新语音插件，请求体 `{id?, file_name?, script, enabled?}`，返回 `{plugin}`；版本检查地址写在脚本的 `updateCheckUrl` 字段中；脚本无效时返回 400 与编译错误 |
 | `POST` | `/api/voice/plugins/upload` | 上传本地 `.js` / `.cjs` 文件（multipart 字段 `file`），返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/toggle` | 启用 / 禁用语音插件，请求体 `{id, enabled}`，返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/variables` | 保存语音插件配置项，请求体 `{id, variables}`，返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/action` | 调用插件 `configActions` 配置操作（如 `list_devices`），请求体 `{id, action, params?}`，返回 `{result}` |
 | `POST` | `/api/voice/plugins/remove` | 删除语音插件，请求体 `{id}`，返回 `{ok: true}` |
 | `POST` | `/api/voice/plugins/test` | 测试语音口令匹配与执行，请求体 `{query, id?}`，返回 `{matched, plugin_id?, plugin_name?, command_id?, result?, error?, hint?}`；传入 `id` 时即使插件已禁用也会测试该插件，不传时测试已启用插件；执行错误通过 `error` 返回且 HTTP 状态为 200 |
-| `POST` | `/api/voice/plugins/check-update` | 检查语音插件更新，请求体 `{id}`，返回 `{plugin_id, current_version?, latest_version?, update_available, builtin?, update_check_url?, notes?}`；内置插件比较程序内嵌版本，用户插件请求脚本中声明的 `update_check_url`（未声明返回 400，检查/下载/校验失败返回 502） |
-| `POST` | `/api/voice/plugins/upgrade` | 升级语音插件，请求体 `{id}`，返回 `{plugin}`；内置插件使用程序内嵌脚本，用户插件重新读取版本清单并下载校验新脚本后替换；保留启用状态、配置值与安装时间，版本检查地址以新脚本中的 `update_check_url` 为准（脚本未声明 URL 或已是最新版本返回 400，不存在返回 404，检查/下载/编译失败返回 502） |
+| `POST` | `/api/voice/plugins/check-update` | 检查语音插件更新，请求体 `{id}`，返回 `{plugin_id, current_version?, latest_version?, update_available, builtin?, update_check_url?, notes?}`；内置插件比较程序内嵌版本，用户插件请求脚本中声明的 `updateCheckUrl`（未声明返回 400，检查/下载/校验失败返回 502） |
+| `POST` | `/api/voice/plugins/upgrade` | 升级语音插件，请求体 `{id}`，返回 `{plugin}`；内置插件使用程序内嵌脚本，用户插件重新读取版本清单并下载校验新脚本后替换；保留启用状态、配置值与安装时间，版本检查地址以新脚本中的 `updateCheckUrl` 为准（脚本未声明 URL 或已是最新版本返回 400，不存在返回 404，检查/下载/编译失败返回 502） |
 | `POST` | `/api/voice/plugins/restore-builtin` | 恢复被删除的内置语音插件，请求体 `{id?}`；不传 `id` 恢复全部缺失的内置插件并返回 `{plugins}`，传 `id` 返回 `{plugin}` |
 | `GET` | `/api/voice/plugins/shared` | 读取跨插件设备组与情景模式配置，返回 `{groups, scenes}` |
 | `POST` | `/api/voice/plugins/shared/save` | 保存跨插件设备组与情景模式，请求体 `{groups: [{name, devices: [{plugin_id, plugin_name?, entity_id, name?, target?, domain?}]}], scenes: [{name, aliases?: [string], steps: [{command, condition?: {type: "time_range", start: "HH:MM", end: "HH:MM"}}], exit_steps?: [{command, condition?}]}]}`（`steps` / `exit_steps` 也兼容旧的纯字符串数组形式，`exit_steps` 省略或为空表示退出时不执行动作，时间段均为 24 小时制 `HH:MM`，`aliases` 为可选触发别名且不能与其他情景名称或别名重复），返回规范化后的 `{groups, scenes}` |

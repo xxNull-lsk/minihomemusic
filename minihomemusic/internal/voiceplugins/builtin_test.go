@@ -22,7 +22,7 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 	if !ok {
 		t.Fatalf("builtin plugin %q was not seeded", BuiltinHomeAssistantID)
 	}
-	if info.Enabled || info.Name != "Home Assistant 语音控制" || info.Version != "1.3.0" ||
+	if info.Enabled || info.Name != "Home Assistant 语音控制" || info.Version != "1.3.1" ||
 		info.FileName != "home-assistant.js" || info.Error != "" ||
 		len(info.Commands) != 8 || len(info.Variables) != 8 ||
 		len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
@@ -33,7 +33,7 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 	if !ok {
 		t.Fatalf("builtin plugin %q was not seeded", BuiltinNexhomeID)
 	}
-	if nexhome.Enabled || nexhome.Name != "NEXHOME 语音控制" || nexhome.Version != "1.1.0" ||
+	if nexhome.Enabled || nexhome.Name != "NEXHOME 语音控制" || nexhome.Version != "1.1.1" ||
 		nexhome.FileName != "nexhome.js" || nexhome.Error != "" ||
 		len(nexhome.Commands) != 13 || len(nexhome.Variables) != 8 ||
 		len(nexhome.ConfigActions) != 1 || nexhome.ConfigActions[0] != "list_devices" {
@@ -44,7 +44,7 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 	if !ok {
 		t.Fatalf("builtin plugin %q was not seeded", BuiltinMijiaID)
 	}
-	if mijia.Enabled || mijia.Name != "米家语音控制" || mijia.Version != "1.1.0" ||
+	if mijia.Enabled || mijia.Name != "米家语音控制" || mijia.Version != "1.1.1" ||
 		mijia.FileName != "mijia.js" || mijia.Error != "" ||
 		len(mijia.Commands) != 13 || len(mijia.Variables) != 6 ||
 		len(mijia.ConfigActions) != 1 || mijia.ConfigActions[0] != "list_devices" {

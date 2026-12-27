@@ -434,7 +434,7 @@ func (m *Manager) Get(id string) (PluginInfo, bool) {
 
 // Save creates a new voice plugin or updates an existing one. The script is
 // compiled in an isolated VM before anything is persisted. The optional
-// update_check_url field is declared inside the plugin script itself.
+// updateCheckUrl field is declared inside the plugin script itself.
 func (m *Manager) Save(id, fileName, script string, enabled *bool) (PluginInfo, error) {
 	if len(script) > MaxScriptBytes {
 		return PluginInfo{}, fmt.Errorf("语音插件脚本过大（最多 %d KB）", MaxScriptBytes/1024)
