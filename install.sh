@@ -921,7 +921,7 @@ rm -f \
   "$PREFIX/minihomemusic.pid" \
   "$LOG_PATH" \
   "$ERR_LOG_PATH"
-rm -rf "$PREFIX/examples"
+rm -rf "$PREFIX/examples" "$PREFIX/voice-plugins"
 
 if [ "$PURGE" -eq 1 ]; then
   if [ "$ASSUME_YES" -ne 1 ]; then
@@ -1016,6 +1016,7 @@ for doc_name in config.example.json README.md install.md update.md LICENSE VERSI
   fi
 done
 if [ -d "$DOC_BASE/examples" ]; then
+  rm -rf "$PREFIX/examples"
   mkdir -p "$PREFIX/examples"
   cp -R "$DOC_BASE/examples/." "$PREFIX/examples/"
 fi

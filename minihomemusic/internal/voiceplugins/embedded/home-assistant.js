@@ -33,6 +33,9 @@ const DEFAULTS = {
   // 设备组由详情页面的“设备组 / 保存设备组”写入，格式 {"设备组名称": ["entity_id1", "entity_id2"]}，
   // 例如 {"客厅灯组": ["light.living_room", "light.living_strip"]}
   groups: "",
+  // 情景模式由详情页面的“情景模式 / 保存情景模式”写入，格式 {"情景名称": ["步骤口令1", "步骤口令2"]}，
+  // 例如 {"观影模式": ["关闭客厅的所有窗帘", "关闭客厅所有灯光", "关闭餐厅所有灯光"]}
+  scenes: "",
   // 可在界面“语音指令关键词”中修改的默认口令关键词（用逗号分隔）
   onWords: "打开,开启,启动,开",
   offWords: "关闭,关掉,关上,停用,关",
@@ -286,6 +289,94 @@ function groupTargetsFor(ctx, cleanName) {
   for (let i = 0; i < groups.length; i++) {
     if (normalizeName(groups[i].name) === q) {
       return groups[i].targets;
+    }
+  }
+  return null;
+}
+
+let sceneCache = { raw: null, parsed: [] };
+
+function configuredScenes(ctx) {
+  const raw = configString(ctx, "scenes", DEFAULTS.scenes);
+  if (raw === sceneCache.raw) {
+    return sceneCache.parsed;
+  }
+  const scenes = [];
+  if (raw) {
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch (_) {
+      throw new Error("情景模式配置不是有效 JSON，请重新在情景模式中保存");
+    }
+    const indexByName = {};
+    const addScene = function (name, rawSteps) {
+      const label = String(name === undefined || name === null ? "" : name).trim();
+      const key = normalizeName(label);
+      if (!key) {
+        return;
+      }
+      let source = rawSteps;
+      if (source && typeof source === "object" && !Array.isArray(source)) {
+        source = source.steps || source.commands || source.actions;
+      }
+      if (typeof source === "string") {
+        source = source.split(/\n/);
+      }
+      if (!Array.isArray(source)) {
+        return;
+      }
+      const steps = [];
+      for (let i = 0; i < source.length; i++) {
+        const step = String(source[i] === undefined || source[i] === null ? "" : source[i]).trim();
+        if (step) {
+          steps.push(step);
+        }
+      }
+      if (steps.length === 0) {
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(indexByName, key)) {
+        const existing = scenes[indexByName[key]];
+        for (let i = 0; i < steps.length; i++) {
+          existing.steps.push(steps[i]);
+        }
+        return;
+      }
+      indexByName[key] = scenes.length;
+      scenes.push({ name: label, steps: steps });
+    };
+
+    if (Array.isArray(data)) {
+      for (let i = 0; i < data.length; i++) {
+        const item = data[i];
+        if (!item || typeof item !== "object") {
+          continue;
+        }
+        addScene(item.name || item.scene || item.id, item);
+      }
+    } else if (data && typeof data === "object") {
+      const keys = Object.keys(data);
+      for (let i = 0; i < keys.length; i++) {
+        addScene(keys[i], data[keys[i]]);
+      }
+    } else {
+      throw new Error("情景模式配置必须是 JSON 对象，例如 {\"观影模式\":[\"关闭客厅的所有窗帘\",\"关闭客厅所有灯光\"]}");
+    }
+  }
+  sceneCache = { raw: raw, parsed: scenes };
+  return scenes;
+}
+
+function findSceneByName(ctx, rawName) {
+  const q = normalizeName(cleanArg(rawName));
+  if (!q) {
+    return null;
+  }
+  const scenes = configuredScenes(ctx);
+  for (let i = 0; i < scenes.length; i++) {
+    if (normalizeName(scenes[i].name) === q) {
+      return scenes[i];
     }
   }
   return null;
@@ -1467,6 +1558,174 @@ function matchPrefixArg(words, query) {
   return "";
 }
 
+function matchSceneQuery(ctx, query) {
+  const scenes = configuredScenes(ctx);
+  if (scenes.length === 0) {
+    return null;
+  }
+  const raw = String(query || "").trim();
+  if (!raw) {
+    return null;
+  }
+  const candidates = [raw];
+  const scenePrefixes = [
+    "切换到", "切换成", "切换至", "切换的", "切换", "切到",
+    "进入", "启动", "执行", "运行", "打开", "开启"
+  ];
+  for (let i = 0; i < scenePrefixes.length; i++) {
+    const prefix = scenePrefixes[i];
+    if (raw.indexOf(prefix) === 0 && raw.length > prefix.length) {
+      candidates.push(raw.slice(prefix.length).trim());
+    }
+  }
+  const normalized = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = cleanArg(candidates[i]);
+    if (!candidate) {
+      continue;
+    }
+    const norm = normalizeName(candidate);
+    if (norm && normalized.indexOf(norm) < 0) {
+      normalized.push(norm);
+    }
+  }
+  for (let i = 0; i < scenes.length; i++) {
+    const sceneNorm = normalizeName(scenes[i].name);
+    if (!sceneNorm) {
+      continue;
+    }
+    for (let j = 0; j < normalized.length; j++) {
+      const cand = normalized[j];
+      if (
+        sceneNorm === cand ||
+        sceneNorm === normalizeName(cand + "模式") ||
+        normalizeName(sceneNorm + "模式") === cand
+      ) {
+        return scenes[i];
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeSceneStepQuery(text) {
+  let q = String(text === undefined || text === null ? "" : text).trim();
+  q = q.replace(/^[。！？!?，,.;；:："“”‘’\s\u3000]+|[。！？!?，,.;；:："“”‘’\s\u3000]+$/g, "");
+  const wakes = ["小爱同学", "小爱音箱"];
+  for (let i = 0; i < wakes.length; i++) {
+    if (q.indexOf(wakes[i]) === 0) {
+      q = q.slice(wakes[i].length).replace(/^[，,。.\s\u3000]+/, "");
+      break;
+    }
+  }
+  const polites = ["请帮我", "帮我", "请", "麻烦"];
+  for (let i = 0; i < polites.length; i++) {
+    if (q.indexOf(polites[i]) === 0) {
+      q = q.slice(polites[i].length).trim();
+      break;
+    }
+  }
+  return q.trim();
+}
+
+function executeSceneStep(ctx, stepText) {
+  const q = normalizeSceneStepQuery(stepText);
+  if (!q) {
+    throw new Error("步骤内容为空");
+  }
+  const matched = matchDynamicQuery(ctx, q);
+  if (!matched) {
+    throw new Error("没有匹配到可执行的语音指令");
+  }
+  if (matched.id === "scene") {
+    throw new Error("情景模式步骤不支持嵌套执行其他情景模式");
+  }
+  const parts = matched.match || [];
+  switch (matched.id) {
+    case "refresh":
+      return refreshDevices(ctx);
+    case "devices":
+      return listDevices(ctx);
+    case "set_temperature":
+      return setTemperature(ctx, parts[1], parts[2]);
+    case "set_brightness":
+      return setBrightness(ctx, parts[1], parts[2]);
+    case "turn_on": {
+      const entities = resolveEntities(ctx, matched.arg, false);
+      return toggleEntities(ctx, entities, true);
+    }
+    case "turn_off": {
+      const entities = resolveEntities(ctx, matched.arg, false);
+      return toggleEntities(ctx, entities, false);
+    }
+    case "query_state": {
+      fetchStates(ctx, true);
+      const entities = resolveEntities(ctx, matched.arg, true);
+      const items = [];
+      for (let i = 0; i < entities.length; i++) {
+        items.push(describeState(entities[i]));
+      }
+      return items.join("；");
+    }
+    default:
+      throw new Error("不支持的指令类型：" + matched.id);
+  }
+}
+
+function runScene(ctx, rawName) {
+  const scene = findSceneByName(ctx, rawName) || matchSceneQuery(ctx, rawName);
+  if (!scene) {
+    throw new Error("没有找到情景模式“" + cleanArg(rawName) + "”");
+  }
+  const steps = scene.steps;
+  if (!steps || steps.length === 0) {
+    throw new Error("情景模式“" + scene.name + "”没有配置步骤");
+  }
+  if (ctx && typeof ctx.log === "function") {
+    ctx.log("情景模式开始：" + scene.name + "（共" + steps.length + "步）");
+  }
+  const results = [];
+  let failedSteps = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    try {
+      const result = executeSceneStep(ctx, step);
+      const text = String(result === undefined || result === null ? "" : result).trim();
+      if (text) {
+        results.push(text);
+      }
+      if (ctx && typeof ctx.log === "function") {
+        ctx.log(
+          "情景模式步骤 " + (i + 1) + "/" + steps.length + "：" + step +
+          " → " + (text || "已执行")
+        );
+      }
+    } catch (err) {
+      failedSteps++;
+      if (ctx && typeof ctx.log === "function") {
+        ctx.log(
+          "情景模式步骤 " + (i + 1) + "/" + steps.length + " 失败：" + step +
+          "：" + errorText(err)
+        );
+      }
+    }
+  }
+  if (ctx && typeof ctx.log === "function") {
+    ctx.log(
+      "情景模式完成：" + scene.name + "，成功步骤 " + (steps.length - failedSteps) +
+      " 个，失败步骤 " + failedSteps + " 个"
+    );
+  }
+  if (results.length > 0) {
+    let out = "已执行情景模式“" + scene.name + "”：" + results.join("；");
+    if (failedSteps > 0) {
+      out += "，存在" + failedSteps + "个步骤没有执行成功";
+    }
+    return out;
+  }
+  return "情景模式“" + scene.name + "”执行失败，存在" + failedSteps + "个步骤没有执行成功";
+}
+
 function matchDynamicQuery(ctx, query) {
   const q = String(query || "").trim();
   if (!q) {
@@ -1483,6 +1742,11 @@ function matchDynamicQuery(ctx, query) {
     if (q === deviceListCommands[i]) {
       return { id: "devices" };
     }
+  }
+
+  const scene = matchSceneQuery(ctx, q);
+  if (scene) {
+    return { id: "scene", arg: scene.name, match: [q, scene.name] };
   }
 
   const onWords = configuredWords(ctx, "onWords", DEFAULTS.onWords);
@@ -1567,7 +1831,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "Home Assistant 语音控制",
-  version: "1.1.6",
+  version: "1.2.0",
   author: "MiniHomeMusic",
   description: "让小爱音箱听懂你的话，用来打开、关闭、查询和调节 Home Assistant 里的灯光、空调、插座、窗帘等智能家居设备，支持设备组和按房间批量控制",
   help: {
@@ -1589,6 +1853,7 @@ module.exports = {
           "设备组：在“设备组”里把多个设备设成一个组（例如“客厅灯组”），之后说“打开客厅灯组”“关闭客厅灯组”“把客厅灯组亮度调到 50%”即可同时控制组内所有设备。",
           "按房间批量控制：关闭餐厅所有的灯、打开餐厅所有的灯、关闭所有灯、把餐厅的灯都关掉；也可以说“打开所有设备”控制家里全部可控设备。",
           "多个设备一起控制：关闭餐厅的大灯、灯带和射灯；用顿号、逗号、分号或“和 / 及 / 与 / 跟 / 以及 / 还有”分隔多个设备，第一项带“的”时后续项目会自动沿用房间前缀（如“餐厅的”）；亮度、温度和状态查询同样支持多个设备。",
+          "情景模式：在“情景模式”里填写名称（例如“观影模式”）并按顺序添加多条指令步骤（例如：关闭客厅的所有窗帘、关闭客厅所有灯光、关闭餐厅所有灯光），保存后直接说“观影模式”或“切换到观影模式”即可按顺序执行；单个步骤失败不会中断后续步骤，执行结果和失败步骤数量会在语音和系统日志中说明。",
           "查询状态：查询客厅灯状态、客厅灯组状态、餐厅所有的灯状态、客厅温度多少、主卧空调怎么样了。",
           "查看设备：家里有哪些设备。",
           "更多说法见“语音指令”标签页；如果习惯别的说法，可以在“插件配置”里修改对应关键词。"
@@ -1706,6 +1971,18 @@ module.exports = {
       examples: ["家里有哪些设备", "智能家居设备列表"],
       handler(ctx) {
         return listDevices(ctx);
+      }
+    },
+    {
+      id: "scene",
+      description: "执行在插件配置中定义的情景模式，按顺序执行设定的多条语音指令（例如“观影模式”依次关闭窗帘、客厅灯光和餐厅灯光）",
+      match: [
+        /^(?:切换到|切换成|切换至|切换的|切换|切到|进入|启动|执行|运行|打开|开启)?(.+)$/
+      ],
+      examples: ["观影模式", "切换到观影模式"],
+      handler(ctx, match) {
+        const name = (ctx && ctx.arg) || (match && match[1]) || "";
+        return runScene(ctx, name);
       }
     },
     {

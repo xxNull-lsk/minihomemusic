@@ -22,7 +22,7 @@ type homeAssistantCall struct {
 }
 
 func TestHomeAssistantExamplePlugin(t *testing.T) {
-	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	scriptBytes, err := os.ReadFile(filepath.Join("embedded", "home-assistant.js"))
 	if err != nil {
 		t.Fatalf("read example plugin: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save example plugin: %v", err)
 	}
-	if info.Name != "Home Assistant 语音控制" || len(info.Commands) != 7 {
+	if info.Name != "Home Assistant 语音控制" || len(info.Commands) != 8 {
 		t.Fatalf("plugin info = %+v", info)
 	}
 	if len(info.Variables) != 8 || info.Variables[0].Key != "baseUrl" || info.Variables[0].Group != "连接配置" ||
@@ -124,7 +124,7 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 		info.Help.Sections[0].Title != "首次使用（4 步）" || len(info.Help.Sections[0].Items) != 4 {
 		t.Fatalf("plugin help = %+v", info.Help)
 	}
-	if len(info.Commands) != 7 || len(info.Commands[0].Examples) != 2 || info.Commands[0].Examples[0] != "刷新智能家居设备" {
+	if len(info.Commands) != 8 || len(info.Commands[0].Examples) != 2 || info.Commands[0].Examples[0] != "刷新智能家居设备" {
 		t.Fatalf("plugin command examples = %+v", info.Commands)
 	}
 	if res := runWithManager(t, m, "打开客厅灯"); res.Error == "" || !strings.Contains(res.Error, "长期访问令牌") {
@@ -381,7 +381,7 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 }
 
 func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
-	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	scriptBytes, err := os.ReadFile(filepath.Join("embedded", "home-assistant.js"))
 	if err != nil {
 		t.Fatalf("read example plugin: %v", err)
 	}
@@ -572,7 +572,7 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 }
 
 func TestHomeAssistantExamplePluginAggregateLightsFilterInvalidEntities(t *testing.T) {
-	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	scriptBytes, err := os.ReadFile(filepath.Join("embedded", "home-assistant.js"))
 	if err != nil {
 		t.Fatalf("read example plugin: %v", err)
 	}
@@ -780,7 +780,7 @@ func sortedIDsSet(ids []string) map[string]bool {
 }
 
 func TestHomeAssistantExamplePluginMultiDeviceCommand(t *testing.T) {
-	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	scriptBytes, err := os.ReadFile(filepath.Join("embedded", "home-assistant.js"))
 	if err != nil {
 		t.Fatalf("read example plugin: %v", err)
 	}
@@ -949,8 +949,208 @@ func TestHomeAssistantExamplePluginMultiDeviceCommand(t *testing.T) {
 	}
 }
 
+func TestHomeAssistantExamplePluginSceneModes(t *testing.T) {
+	scriptBytes, err := os.ReadFile(filepath.Join("embedded", "home-assistant.js"))
+	if err != nil {
+		t.Fatalf("read example plugin: %v", err)
+	}
+
+	const token = "test-ha-token-scene"
+	var mu sync.Mutex
+	var calls []homeAssistantCall
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"Unauthorized"}`)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/states":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"entity_id": "cover.living_curtain", "state": "open", "attributes": map[string]any{"friendly_name": "客厅窗帘"}},
+				{"entity_id": "light.living_main", "state": "on", "attributes": map[string]any{"friendly_name": "客厅主灯"}},
+				{"entity_id": "light.living_strip", "state": "on", "attributes": map[string]any{"friendly_name": "客厅灯带"}},
+				{"entity_id": "light.dining_main", "state": "on", "attributes": map[string]any{"friendly_name": "餐厅主灯"}},
+				{"entity_id": "light.dining_strip", "state": "on", "attributes": map[string]any{"friendly_name": "餐厅灯带"}},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/services/"):
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/services/"), "/")
+			if len(parts) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+			body := map[string]any{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode service body: %v", err)
+			}
+			mu.Lock()
+			calls = append(calls, homeAssistantCall{Domain: parts[0], Service: parts[1], Body: body})
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fixture.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	m, err := New(t.TempDir(), "", logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	info, err := m.Save("ha-scene", "home-assistant.js", string(scriptBytes), nil)
+	if err != nil {
+		t.Fatalf("Save plugin: %v", err)
+	}
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+		"scenes": `{
+			"观影模式": ["关闭客厅的所有窗帘", "关闭客厅所有灯光", "关闭餐厅所有灯光"],
+			"回家模式": ["打开客厅的所有灯光", "把餐厅主灯亮度调到30%"],
+			"错误步骤模式": ["关闭客厅的所有窗帘", "不存在的自定义指令", "关闭餐厅的灯光"]
+		}`,
+	}); err != nil {
+		t.Fatalf("SetVariables: %v", err)
+	}
+	resetCalls := func() {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+	}
+	takeCalls := func() []homeAssistantCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]homeAssistantCall(nil), calls...)
+	}
+	run := func(query string) ExecResult {
+		t.Helper()
+		res, err := m.Run(context.Background(), query, DeviceInfo{DID: "did-1", Name: "测试音箱"}, RunOptions{})
+		if err != nil {
+			t.Fatalf("Run(%q): %v", query, err)
+		}
+		if !res.Matched || res.PluginID != info.ID {
+			t.Fatalf("Run(%q) not matched: %+v", query, res)
+		}
+		return res
+	}
+
+	wantMovieResult := "已执行情景模式“观影模式”：已关闭客厅窗帘；已关闭客厅主灯，已关闭客厅灯带；已关闭餐厅主灯，已关闭餐厅灯带"
+	wantMovieCalls := []struct {
+		domain, service, entity string
+	}{
+		{"cover", "close_cover", "cover.living_curtain"},
+		{"light", "turn_off", "light.living_main"},
+		{"light", "turn_off", "light.living_strip"},
+		{"light", "turn_off", "light.dining_main"},
+		{"light", "turn_off", "light.dining_strip"},
+	}
+	checkMovieCalls := func(t *testing.T, got []homeAssistantCall) {
+		t.Helper()
+		if len(got) != len(wantMovieCalls) {
+			t.Fatalf("scene movie calls = %+v, want %d", got, len(wantMovieCalls))
+		}
+		for i, want := range wantMovieCalls {
+			if got[i].Domain != want.domain || got[i].Service != want.service ||
+				got[i].Body["entity_id"] != want.entity {
+				t.Fatalf("scene movie call %d = %+v, want %+v", i, got[i], want)
+			}
+		}
+	}
+
+	// Trigger forms: exact name, 切换到, 切换的, and 打开 + scene name.
+	for _, trigger := range []string{"观影模式", "切换到观影模式", "切换的观影模式", "打开观影模式"} {
+		resetCalls()
+		logBuf.Reset()
+		res := run(trigger)
+		if res.Error != "" || res.CommandID != "scene" || res.Result != wantMovieResult {
+			t.Fatalf("scene trigger %q result = %+v, want %q", trigger, res, wantMovieResult)
+		}
+		checkMovieCalls(t, takeCalls())
+		logs := logBuf.String()
+		for _, want := range []string{
+			"情景模式开始：观影模式（共3步）",
+			"情景模式步骤 1/3：关闭客厅的所有窗帘 → 已关闭客厅窗帘",
+			"情景模式步骤 2/3：关闭客厅所有灯光 → 已关闭客厅主灯，已关闭客厅灯带",
+			"情景模式步骤 3/3：关闭餐厅所有灯光 → 已关闭餐厅主灯，已关闭餐厅灯带",
+			"情景模式完成：观影模式，成功步骤 3 个，失败步骤 0 个",
+		} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("scene log missing %q: %q", want, logs)
+			}
+		}
+	}
+
+	// Scene steps support brightness commands.
+	resetCalls()
+	res := run("切换到回家模式")
+	if res.Error != "" ||
+		res.Result != "已执行情景模式“回家模式”：已打开客厅主灯，已打开客厅灯带；已将餐厅主灯亮度调至30%" {
+		t.Fatalf("scene home result = %+v", res)
+	}
+	got := takeCalls()
+	if len(got) != 3 ||
+		got[0].Domain != "light" || got[0].Service != "turn_on" || got[0].Body["entity_id"] != "light.living_main" ||
+		got[1].Domain != "light" || got[1].Service != "turn_on" || got[1].Body["entity_id"] != "light.living_strip" ||
+		got[2].Domain != "light" || got[2].Service != "turn_on" || got[2].Body["entity_id"] != "light.dining_main" ||
+		got[2].Body["brightness_pct"] != float64(30) {
+		t.Fatalf("scene home calls = %+v", got)
+	}
+
+	// A failed step is logged, does not stop following steps, and is included in
+	// the failure step count.
+	resetCalls()
+	logBuf.Reset()
+	res = run("错误步骤模式")
+	if res.Error != "" ||
+		res.Result != "已执行情景模式“错误步骤模式”：已关闭客厅窗帘；已关闭餐厅主灯，已关闭餐厅灯带，存在1个步骤没有执行成功" {
+		t.Fatalf("scene failed step result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 3 || got[0].Domain != "cover" || got[2].Body["entity_id"] != "light.dining_strip" {
+		t.Fatalf("scene failed step calls = %+v", got)
+	}
+	logs := logBuf.String()
+	for _, want := range []string{
+		"情景模式步骤 2/3 失败：不存在的自定义指令：没有匹配到可执行的语音指令",
+		"情景模式完成：错误步骤模式，成功步骤 2 个，失败步骤 1 个",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("scene failure log missing %q: %q", want, logs)
+		}
+	}
+
+	// Normal device commands still work when scenes are configured.
+	resetCalls()
+	res = run("打开客厅主灯")
+	if res.Error != "" || res.Result != "已打开客厅主灯" {
+		t.Fatalf("normal command with scenes result = %+v", res)
+	}
+	got = takeCalls()
+	if len(got) != 1 || got[0].Domain != "light" || got[0].Service != "turn_on" ||
+		got[0].Body["entity_id"] != "light.living_main" {
+		t.Fatalf("normal command with scenes calls = %+v", got)
+	}
+
+	// Invalid scenes config is reported clearly.
+	if _, err := m.SetVariables(info.ID, map[string]string{
+		"baseUrl": fixture.URL,
+		"token":   token,
+		"scenes":  `{bad`,
+	}); err != nil {
+		t.Fatalf("SetVariables invalid scenes: %v", err)
+	}
+	res = run("观影模式")
+	if res.Error == "" || !strings.Contains(res.Error, "情景模式配置不是有效 JSON") {
+		t.Fatalf("invalid scenes result = %+v", res)
+	}
+}
+
 func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
-	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "voice-plugins", "home-assistant.js"))
+	scriptBytes, err := os.ReadFile(filepath.Join("embedded", "home-assistant.js"))
 	if err != nil {
 		t.Fatalf("read example plugin: %v", err)
 	}

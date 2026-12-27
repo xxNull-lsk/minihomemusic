@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestBuiltinHomeAssistantPluginSeededDisabled(t *testing.T) {
+func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 	dir := t.TempDir()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	m, err := New(dir, "", logger)
@@ -22,62 +22,102 @@ func TestBuiltinHomeAssistantPluginSeededDisabled(t *testing.T) {
 	if !ok {
 		t.Fatalf("builtin plugin %q was not seeded", BuiltinHomeAssistantID)
 	}
-	if info.Enabled || info.Name != "Home Assistant 语音控制" || info.Version != "1.1.6" ||
+	if info.Enabled || info.Name != "Home Assistant 语音控制" || info.Version != "1.2.0" ||
 		info.FileName != "home-assistant.js" || info.Error != "" ||
-		len(info.Commands) != 7 || len(info.Variables) != 8 ||
+		len(info.Commands) != 8 || len(info.Variables) != 8 ||
 		len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
 		t.Fatalf("builtin plugin info = %+v", info)
 	}
-	scriptPath := filepath.Join(dir, BuiltinHomeAssistantID+".js")
-	if st, err := os.Stat(scriptPath); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("builtin script stat = %v, %v", st, err)
+
+	nexhome, ok := m.Get(BuiltinNexhomeID)
+	if !ok {
+		t.Fatalf("builtin plugin %q was not seeded", BuiltinNexhomeID)
+	}
+	if nexhome.Enabled || nexhome.Name != "NEXHOME 语音控制" || nexhome.Version != "1.0.0" ||
+		nexhome.FileName != "nexhome.js" || nexhome.Error != "" ||
+		len(nexhome.Commands) != 13 || len(nexhome.Variables) != 8 ||
+		len(nexhome.ConfigActions) != 1 || nexhome.ConfigActions[0] != "list_devices" {
+		t.Fatalf("builtin NEXHOME plugin info = %+v", nexhome)
+	}
+
+	for _, id := range []string{BuiltinHomeAssistantID, BuiltinNexhomeID} {
+		scriptPath := filepath.Join(dir, id+".js")
+		if st, err := os.Stat(scriptPath); err != nil || st.Mode().Perm() != 0o600 {
+			t.Fatalf("builtin script %s stat = %v, %v", id, st, err)
+		}
 	}
 	indexRaw, err := os.ReadFile(filepath.Join(dir, "voice_plugins.json"))
 	if err != nil {
 		t.Fatalf("read index: %v", err)
 	}
-	if !strings.Contains(string(indexRaw), BuiltinHomeAssistantID) || !strings.Contains(string(indexRaw), `"seeded_builtins"`) {
-		t.Fatalf("index = %s", indexRaw)
+	for _, id := range []string{BuiltinHomeAssistantID, BuiltinNexhomeID} {
+		if !strings.Contains(string(indexRaw), id) {
+			t.Fatalf("index missing %q: %s", id, indexRaw)
+		}
+	}
+	if !strings.Contains(string(indexRaw), `"seeded_builtins"`) {
+		t.Fatalf("index missing seeded_builtins: %s", indexRaw)
 	}
 
-	// Disabled built-in plugin does not participate in voice matching.
+	// Disabled built-in plugins do not participate in voice matching.
 	if res, err := m.Run(context.Background(), "打开客厅灯", DeviceInfo{}, RunOptions{}); err != nil || res.Matched {
 		t.Fatalf("disabled builtin matched = %+v, %v", res, err)
 	}
 
-	// Reloading does not duplicate or re-enable the seeded plugin.
+	// Reloading does not duplicate or re-enable the seeded plugins.
 	reloaded, err := New(dir, "", logger)
 	if err != nil {
 		t.Fatalf("reload New: %v", err)
 	}
-	if list := reloaded.List(); len(list) != 1 || list[0].ID != BuiltinHomeAssistantID || list[0].Enabled {
+	list := reloaded.List()
+	if len(list) != 2 || list[0].ID != BuiltinHomeAssistantID || list[0].Enabled ||
+		list[1].ID != BuiltinNexhomeID || list[1].Enabled {
 		t.Fatalf("reloaded list = %+v", list)
 	}
 
-	// Enabling works and running without a token reports the configuration hint.
+	// Enabling the Home Assistant plugin without a token reports its configuration hint.
 	if _, err := reloaded.Toggle(BuiltinHomeAssistantID, true); err != nil {
-		t.Fatalf("Toggle: %v", err)
+		t.Fatalf("Toggle HA: %v", err)
 	}
 	res, err := reloaded.Run(context.Background(), "打开客厅灯", DeviceInfo{}, RunOptions{})
 	if err != nil {
-		t.Fatalf("Run: %v", err)
+		t.Fatalf("Run HA: %v", err)
 	}
 	if !res.Matched || res.PluginID != BuiltinHomeAssistantID || !strings.Contains(res.Error, "长期访问令牌") {
-		t.Fatalf("enabled builtin result = %+v", res)
+		t.Fatalf("enabled HA builtin result = %+v", res)
 	}
 
-	// Removing a built-in plugin is permanent across restarts.
+	// Removing the Home Assistant plugin is permanent; the NEXHOME plugin remains.
 	if err := reloaded.Remove(BuiltinHomeAssistantID); err != nil {
-		t.Fatalf("Remove: %v", err)
+		t.Fatalf("Remove HA: %v", err)
+	}
+	if list := reloaded.List(); len(list) != 1 || list[0].ID != BuiltinNexhomeID {
+		t.Fatalf("list after HA remove = %+v", list)
+	}
+
+	// Enabling the NEXHOME plugin without gateway address reports its configuration hint.
+	if _, err := reloaded.Toggle(BuiltinNexhomeID, true); err != nil {
+		t.Fatalf("Toggle NEXHOME: %v", err)
+	}
+	res, err = reloaded.Run(context.Background(), "打开客厅灯", DeviceInfo{}, RunOptions{})
+	if err != nil {
+		t.Fatalf("Run NEXHOME: %v", err)
+	}
+	if !res.Matched || res.PluginID != BuiltinNexhomeID || !strings.Contains(res.Error, "NEXHOME 网关地址") {
+		t.Fatalf("enabled NEXHOME builtin result = %+v", res)
+	}
+
+	if err := reloaded.Remove(BuiltinNexhomeID); err != nil {
+		t.Fatalf("Remove NEXHOME: %v", err)
 	}
 	if len(reloaded.List()) != 0 {
-		t.Fatalf("builtin still listed after remove: %+v", reloaded.List())
+		t.Fatalf("plugins still listed after remove: %+v", reloaded.List())
 	}
 	again, err := New(dir, "", logger)
 	if err != nil {
 		t.Fatalf("New after remove: %v", err)
 	}
 	if len(again.List()) != 0 {
-		t.Fatalf("removed builtin was re-seeded: %+v", again.List())
+		t.Fatalf("removed builtins were re-seeded: %+v", again.List())
 	}
 }

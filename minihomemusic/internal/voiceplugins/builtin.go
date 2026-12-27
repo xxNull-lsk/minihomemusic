@@ -1,10 +1,12 @@
 package voiceplugins
 
-import "minihomemusic/examples"
-
 // BuiltinHomeAssistantID is the fixed plugin ID of the bundled Home Assistant
 // voice plugin. It is seeded on first startup in a disabled state.
 const BuiltinHomeAssistantID = "builtin-home-assistant"
+
+// BuiltinNexhomeID is the fixed plugin ID of the bundled NEXHOME voice plugin.
+// It is seeded on first startup in a disabled state.
+const BuiltinNexhomeID = "builtin-nexhome"
 
 type builtinPlugin struct {
 	ID       string
@@ -17,7 +19,12 @@ func builtinPlugins() []builtinPlugin {
 		{
 			ID:       BuiltinHomeAssistantID,
 			FileName: "home-assistant.js",
-			Script:   string(examples.HomeAssistantVoicePlugin()),
+			Script:   string(HomeAssistantVoicePlugin()),
+		},
+		{
+			ID:       BuiltinNexhomeID,
+			FileName: "nexhome.js",
+			Script:   string(NexhomeVoicePlugin()),
 		},
 	}
 }

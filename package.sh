@@ -7,8 +7,7 @@ DIST_DIR="$ROOT_DIR/dist"
 VERSION_FILE="$ROOT_DIR/VERSION"
 CHANGELOG_FILE="$ROOT_DIR/update.md"
 ALL_TARGETS="linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
-VOICE_PLUGIN_NAME="home-assistant.js"
-VOICE_PLUGIN_SRC="$APP_DIR/examples/voice-plugins/$VOICE_PLUGIN_NAME"
+EXAMPLE_VOICE_PLUGIN_DIR="$APP_DIR/examples/voice-plugins"
 
 warn() {
   printf '警告：%s\n' "$*" >&2
@@ -127,20 +126,19 @@ sha256_of() {
 
 stage_package_examples() {
   local pkg_dir="$1"
-  if [ ! -f "$VOICE_PLUGIN_SRC" ]; then
-    echo "未找到 Home Assistant 语音插件：$VOICE_PLUGIN_SRC" >&2
+  local examples_dir="$APP_DIR/examples"
+  if [ ! -d "$examples_dir/voice-plugins" ]; then
+    echo "未找到语音插件示例目录：$examples_dir/voice-plugins" >&2
     exit 1
   fi
-  if [ -d "$APP_DIR/examples" ]; then
-    cp -R "$APP_DIR/examples" "$pkg_dir/examples"
-  fi
-  mkdir -p "$pkg_dir/examples/voice-plugins"
-  cp "$VOICE_PLUGIN_SRC" "$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME"
-  chmod 0644 "$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME"
-  if [ ! -f "$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME" ]; then
-    echo "复制 Home Assistant 语音插件失败：$pkg_dir/examples/voice-plugins/$VOICE_PLUGIN_NAME" >&2
-    exit 1
-  fi
+  mkdir -p "$pkg_dir/examples"
+  cp -R "$examples_dir/." "$pkg_dir/examples/"
+  for required_file in README.md simple-example.js; do
+    if [ ! -f "$pkg_dir/examples/voice-plugins/$required_file" ]; then
+      echo "复制语音插件示例失败：$pkg_dir/examples/voice-plugins/$required_file" >&2
+      exit 1
+    fi
+  done
 }
 
 make_zip() {
@@ -952,9 +950,10 @@ if [ "${#T_LABEL[@]}" -eq 0 ]; then
   exit 1
 fi
 
-BUNDLED_VOICE_PLUGIN="$APP_DIR/examples/voice-plugins/home-assistant.js"
-if [ ! -f "$BUNDLED_VOICE_PLUGIN" ]; then
-  echo "缺少内置 Home Assistant 语音插件脚本：$BUNDLED_VOICE_PLUGIN" >&2
+if [ ! -d "$EXAMPLE_VOICE_PLUGIN_DIR" ] ||
+  [ ! -f "$EXAMPLE_VOICE_PLUGIN_DIR/README.md" ] ||
+  [ ! -f "$EXAMPLE_VOICE_PLUGIN_DIR/simple-example.js" ]; then
+  echo "缺少语音插件示例：$EXAMPLE_VOICE_PLUGIN_DIR（需要 README.md 和 simple-example.js）" >&2
   exit 1
 fi
 
@@ -962,7 +961,8 @@ update_changelog_markdown "$CHANGELOG_STAGE_FILE" "$NEXT_VERSION" "$RELEASE_NOTE
 echo "==> 已生成历史更新记录（打包完成后写入 $CHANGELOG_FILE 和 $DIST_DIR/update.md）"
 
 echo "==> 构建前端（npm ci + build）"
-echo "==> 内置语音插件：Home Assistant（默认不启用）"
+echo "==> 内置语音插件已通过 go:embed 编译进可执行文件：Home Assistant、NEXHOME（默认不启用）"
+echo "==> 示例语音插件：examples/voice-plugins/（开发说明与 simple-example.js）"
 (
   cd "$APP_DIR/web"
   PATH="$(dirname "$NPM_BIN"):$PATH" "$NPM_BIN" ci --no-audit --no-fund
@@ -1100,7 +1100,7 @@ finalize_git_release "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 
 echo "打包完成："
 echo "  版本：${NEXT_VERSION}（下次打包将递增为最后一组数字 +1）"
-echo "  语音插件：发布包内置入 examples/voice-plugins/$VOICE_PLUGIN_NAME"
+echo "  语音插件示例：发布包附带 examples/voice-plugins/（开发说明与 simple-example.js）"
 echo "  更新记录：$CHANGELOG_FILE（已内置到每个发布包，并复制到 $DIST_DIR/update.md）"
 for ((i = 0; i < ${#BUILT_ARCHIVES[@]}; i++)); do
   echo "  部署包：${BUILT_ARCHIVES[$i]}"

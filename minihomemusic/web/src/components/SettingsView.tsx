@@ -237,6 +237,13 @@ const VOICE_PLUGIN_EXAMPLE = String.raw`module.exports = {
   ]
 };`
 
+function isNexhomeVoicePlugin(plugin: VoicePluginInfo | null | undefined): boolean {
+  if (!plugin) return false
+  return [plugin.id, plugin.file_name, plugin.name].some((value) =>
+    (value || '').toLowerCase().includes('nexhome'),
+  )
+}
+
 function parseVoiceDeviceAliases(
   raw: string | undefined,
   devices: VoicePluginDevice[],
@@ -345,6 +352,80 @@ function serializeVoiceDeviceGroups(groups: VoicePluginDeviceGroup[]): Record<st
     const entityIds = normalizeVoiceGroupMemberList(group.entity_ids)
     if (entityIds.length === 0) continue
     map[name] = entityIds
+  }
+  return map
+}
+
+interface VoicePluginScene {
+  name: string
+  steps: string[]
+}
+
+function normalizeVoiceSceneSteps(value: unknown): string[] {
+  const raw =
+    typeof value === 'string'
+      ? value.split(/[,，\n]/)
+      : Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string')
+        : []
+  const seen = new Set<string>()
+  const steps: string[] = []
+  for (const item of raw) {
+    const step = item.trim()
+    if (!step || seen.has(step)) continue
+    seen.add(step)
+    steps.push(step)
+  }
+  return steps
+}
+
+function parseVoicePluginScenes(raw: string | undefined): VoicePluginScene[] {
+  if (!raw || !raw.trim()) return []
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!data || typeof data !== 'object') return []
+  const scenes: VoicePluginScene[] = []
+  const pushScene = (name: unknown, stepsRaw: unknown) => {
+    const sceneName = typeof name === 'string' ? name.trim() : ''
+    if (!sceneName) return
+    const steps = normalizeVoiceSceneSteps(stepsRaw)
+    if (steps.length === 0) return
+    const existingIndex = scenes.findIndex((scene) => scene.name === sceneName)
+    if (existingIndex >= 0) {
+      scenes[existingIndex] = { name: sceneName, steps }
+    } else {
+      scenes.push({ name: sceneName, steps })
+    }
+  }
+  if (Array.isArray(data)) {
+    for (const item of data) {
+      if (!item || typeof item !== 'object') continue
+      const record = item as Record<string, unknown>
+      pushScene(
+        record.name ?? record.scene ?? record.title,
+        record.steps ?? record.commands ?? record.actions,
+      )
+    }
+    return scenes
+  }
+  for (const [name, value] of Object.entries(data as Record<string, unknown>)) {
+    pushScene(name, value)
+  }
+  return scenes
+}
+
+function serializeVoicePluginScenes(scenes: VoicePluginScene[]): Record<string, string[]> {
+  const map: Record<string, string[]> = {}
+  for (const scene of scenes) {
+    const name = scene.name.trim()
+    if (!name) continue
+    const steps = normalizeVoiceSceneSteps(scene.steps)
+    if (steps.length === 0) continue
+    map[name] = steps
   }
   return map
 }
@@ -507,8 +588,10 @@ export function SettingsView({
   const [voiceDetailTab, setVoiceDetailTab] = useState<
     'basic' | 'config' | 'commands' | 'help'
   >('basic')
+  const [voiceConfigSection, setVoiceConfigSection] = useState('')
   const [voiceDevices, setVoiceDevices] = useState<VoicePluginDevice[]>([])
   const [voiceDevicesLoading, setVoiceDevicesLoading] = useState(false)
+  const [voiceDevicesLoaded, setVoiceDevicesLoaded] = useState(false)
   const [voiceDevicesError, setVoiceDevicesError] = useState('')
   const [voiceDeviceFilter, setVoiceDeviceFilter] = useState('')
   const [voiceAliasDrafts, setVoiceAliasDrafts] = useState<Record<string, string>>({})
@@ -516,6 +599,13 @@ export function SettingsView({
   const [voiceNewGroupName, setVoiceNewGroupName] = useState('')
   const [voiceNewGroupMembers, setVoiceNewGroupMembers] = useState<Record<string, boolean>>({})
   const [voiceGroupError, setVoiceGroupError] = useState('')
+  const [voiceGroupSavedNotice, setVoiceGroupSavedNotice] = useState('')
+  const [voiceSceneDrafts, setVoiceSceneDrafts] = useState<VoicePluginScene[]>([])
+  const [voiceNewSceneName, setVoiceNewSceneName] = useState('')
+  const [voiceNewSceneSteps, setVoiceNewSceneSteps] = useState<string[]>([])
+  const [voiceNewSceneStepInput, setVoiceNewSceneStepInput] = useState('')
+  const [voiceSceneError, setVoiceSceneError] = useState('')
+  const [voiceSceneSavedNotice, setVoiceSceneSavedNotice] = useState('')
   const [voiceTestQuery, setVoiceTestQuery] = useState('')
   const [voiceTestScope, setVoiceTestScope] = useState('')
   const [voiceTestBusy, setVoiceTestBusy] = useState(false)
@@ -1399,15 +1489,33 @@ export function SettingsView({
       setVoiceNewGroupName('')
       setVoiceNewGroupMembers({})
       setVoiceGroupError('')
+      setVoiceGroupSavedNotice('')
+      setVoiceSceneDrafts(parseVoicePluginScenes(plugin.variable_values?.scenes))
+      setVoiceNewSceneName('')
+      setVoiceNewSceneSteps([])
+      setVoiceNewSceneStepInput('')
+      setVoiceSceneError('')
+      setVoiceSceneSavedNotice('')
       setVoiceDeviceFilter('')
+      setVoiceDevicesLoaded(true)
     } catch (err) {
-      const message = err instanceof Error ? err.message : '读取 Home Assistant 设备列表失败'
+      const vendorName = isNexhomeVoicePlugin(plugin) ? 'NEXHOME' : 'Home Assistant'
+      const message = err instanceof Error ? err.message : `读取 ${vendorName} 设备列表失败`
       setVoiceDevices([])
       setVoiceAliasDrafts({})
-      setVoiceGroupDrafts([])
+      // 设备列表读取失败时仍保留已配置的设备组与情景模式，避免场景配置依赖设备加载。
+      setVoiceGroupDrafts(parseVoiceDeviceGroups(plugin.variable_values?.groups))
       setVoiceNewGroupName('')
       setVoiceNewGroupMembers({})
       setVoiceGroupError('')
+      setVoiceGroupSavedNotice('')
+      setVoiceSceneDrafts(parseVoicePluginScenes(plugin.variable_values?.scenes))
+      setVoiceNewSceneName('')
+      setVoiceNewSceneSteps([])
+      setVoiceNewSceneStepInput('')
+      setVoiceSceneError('')
+      setVoiceSceneSavedNotice('')
+      setVoiceDevicesLoaded(false)
       setVoiceDevicesError(message)
     } finally {
       setVoiceDevicesLoading(false)
@@ -1470,12 +1578,14 @@ export function SettingsView({
     setVoiceNewGroupName('')
     setVoiceNewGroupMembers({})
     setVoiceGroupError('')
+    setVoiceGroupSavedNotice('')
     onToast('success', `已添加设备组「${name}」，记得点击“保存设备组”`)
   }
 
   const handleRemoveVoiceGroup = (name: string) => {
     setVoiceGroupDrafts((prev) => prev.filter((group) => group.name !== name))
     setVoiceGroupError('')
+    setVoiceGroupSavedNotice('')
   }
 
   const handleSaveVoicePluginGroups = (plugin: VoicePluginInfo) => {
@@ -1505,6 +1615,189 @@ export function SettingsView({
         return next
       })
       onToast('success', `语音插件「${plugin.name}」设备组已保存`)
+      setVoiceGroupSavedNotice(`已保存 ${canonicalGroups.length} 个设备组`)
+    })
+  }
+
+  const handleRemoveVoiceScene = (name: string) => {
+    setVoiceSceneDrafts((prev) => prev.filter((scene) => scene.name !== name))
+    setVoiceSceneError('')
+    setVoiceSceneSavedNotice('')
+  }
+
+  const handleEditVoiceSceneStep = (sceneName: string, stepIndex: number, value: string) => {
+    setVoiceSceneDrafts((prev) =>
+      prev.map((scene) => {
+        if (scene.name !== sceneName) return scene
+        const steps = scene.steps.map((step, index) => (index === stepIndex ? value : step))
+        return { ...scene, steps }
+      }),
+    )
+    setVoiceSceneError('')
+    setVoiceSceneSavedNotice('')
+  }
+
+  const handleRemoveVoiceSceneStep = (sceneName: string, stepIndex: number) => {
+    setVoiceSceneDrafts((prev) =>
+      prev.map((scene) =>
+        scene.name === sceneName
+          ? { ...scene, steps: scene.steps.filter((_, index) => index !== stepIndex) }
+          : scene,
+      ),
+    )
+    setVoiceSceneError('')
+    setVoiceSceneSavedNotice('')
+  }
+
+  const handleMoveVoiceSceneStep = (sceneName: string, stepIndex: number, delta: number) => {
+    setVoiceSceneDrafts((prev) =>
+      prev.map((scene) => {
+        if (scene.name !== sceneName) return scene
+        const targetIndex = stepIndex + delta
+        if (targetIndex < 0 || targetIndex >= scene.steps.length) return scene
+        const steps = [...scene.steps]
+        ;[steps[stepIndex], steps[targetIndex]] = [steps[targetIndex], steps[stepIndex]]
+        return { ...scene, steps }
+      }),
+    )
+    setVoiceSceneError('')
+    setVoiceSceneSavedNotice('')
+  }
+
+  const handleAddVoiceSceneDraftStep = () => {
+    const step = voiceNewSceneStepInput.trim()
+    if (!step) {
+      setVoiceSceneError('请填写语音指令步骤')
+      return
+    }
+    setVoiceNewSceneSteps((prev) => [...prev, step])
+    setVoiceNewSceneStepInput('')
+    setVoiceSceneError('')
+  }
+
+  const handleEditVoiceSceneDraftStep = (stepIndex: number, value: string) => {
+    setVoiceNewSceneSteps((prev) =>
+      prev.map((step, index) => (index === stepIndex ? value : step)),
+    )
+    setVoiceSceneError('')
+  }
+
+  const handleMoveVoiceSceneDraftStep = (stepIndex: number, delta: number) => {
+    setVoiceNewSceneSteps((prev) => {
+      const targetIndex = stepIndex + delta
+      if (targetIndex < 0 || targetIndex >= prev.length) return prev
+      const next = [...prev]
+      ;[next[stepIndex], next[targetIndex]] = [next[targetIndex], next[stepIndex]]
+      return next
+    })
+    setVoiceSceneError('')
+  }
+
+  const handleRemoveVoiceSceneDraftStep = (stepIndex: number) => {
+    setVoiceNewSceneSteps((prev) => prev.filter((_, index) => index !== stepIndex))
+    setVoiceSceneError('')
+  }
+
+  const handleAddVoiceScene = () => {
+    const name = voiceNewSceneName.trim()
+    if (!name) {
+      setVoiceSceneError('请填写情景模式名称')
+      return
+    }
+    if (voiceNewSceneSteps.some((step) => !step.trim())) {
+      setVoiceSceneError('情景模式步骤不能为空，请填写或移除空白步骤')
+      return
+    }
+    const steps = normalizeVoiceSceneSteps(voiceNewSceneSteps)
+    if (steps.length === 0) {
+      setVoiceSceneError('请至少添加一个语音指令步骤')
+      return
+    }
+    setVoiceSceneDrafts((prev) => {
+      const next = prev.filter((scene) => scene.name !== name)
+      next.push({ name, steps })
+      return next
+    })
+    setVoiceNewSceneName('')
+    setVoiceNewSceneSteps([])
+    setVoiceNewSceneStepInput('')
+    setVoiceSceneError('')
+    setVoiceSceneSavedNotice('')
+    onToast('success', `已添加情景模式「${name}」，记得点击“保存情景模式”`)
+  }
+
+  const handleSaveVoicePluginScenes = (plugin: VoicePluginInfo) => {
+    if (voiceNewSceneSteps.some((step) => !step.trim())) {
+      setVoiceSceneError('情景模式步骤不能为空，请填写或移除空白步骤')
+      return
+    }
+    const pendingName = voiceNewSceneName.trim()
+    const pendingStepInput = voiceNewSceneStepInput.trim()
+    let pendingSteps = normalizeVoiceSceneSteps(voiceNewSceneSteps)
+    if (pendingStepInput) {
+      pendingSteps = normalizeVoiceSceneSteps([...pendingSteps, pendingStepInput])
+    }
+    let sceneDrafts = voiceSceneDrafts
+    if (pendingName || pendingSteps.length > 0) {
+      if (!pendingName) {
+        setVoiceSceneError('请填写情景模式名称')
+        return
+      }
+      if (pendingSteps.length === 0) {
+        setVoiceSceneError('请至少添加一个语音指令步骤')
+        return
+      }
+      sceneDrafts = [
+        ...voiceSceneDrafts.filter((scene) => scene.name.trim() !== pendingName),
+        { name: pendingName, steps: pendingSteps },
+      ]
+    }
+    for (const scene of sceneDrafts) {
+      const name = scene.name.trim()
+      if (!name) {
+        setVoiceSceneError('存在未命名情景模式，请删除该情景后再保存')
+        return
+      }
+      if (scene.steps.length === 0) {
+        setVoiceSceneError(`情景模式「${name}」没有语音指令步骤，请添加或删除该情景后再保存`)
+        return
+      }
+      if (scene.steps.some((step) => !step.trim())) {
+        setVoiceSceneError(`情景模式「${name}」存在空白步骤，请填写或删除后再保存`)
+        return
+      }
+    }
+    const sceneMap = serializeVoicePluginScenes(sceneDrafts)
+    const canonicalScenes: VoicePluginScene[] = Object.entries(sceneMap).map(
+      ([name, steps]) => ({ name, steps }),
+    )
+    const values: Record<string, string> = { ...(plugin.variable_values || {}) }
+    for (const variable of plugin.variables || []) {
+      values[variable.key] = plugin.variable_values?.[variable.key] || ''
+    }
+    values.scenes = JSON.stringify(sceneMap)
+    setVoiceSceneError('')
+    void runVoicePluginAction(`scenes:${plugin.id}`, async () => {
+      await api.saveVoicePluginVariables(plugin.id, values)
+      setVoiceSceneDrafts(canonicalScenes)
+      setVoiceNewSceneName('')
+      setVoiceNewSceneSteps([])
+      setVoiceNewSceneStepInput('')
+      setVoiceVariableDrafts((prev) => {
+        const draft = prev[plugin.id]
+        if (!draft || !('scenes' in draft)) return prev
+        const nextDraft = { ...draft }
+        delete nextDraft.scenes
+        const next = { ...prev }
+        if (Object.keys(nextDraft).length === 0) {
+          delete next[plugin.id]
+        } else {
+          next[plugin.id] = nextDraft
+        }
+        return next
+      })
+      onToast('success', `语音插件「${plugin.name}」情景模式已保存`)
+      setVoiceSceneSavedNotice(`已保存 ${canonicalScenes.length} 个情景模式`)
     })
   }
 
@@ -1512,8 +1805,10 @@ export function SettingsView({
     const hasConfig = Boolean(plugin.variables?.length || plugin.config_actions?.length)
     setVoiceDetailPluginId(plugin.id)
     setVoiceDetailTab(hasConfig ? 'config' : 'basic')
+    setVoiceConfigSection('')
     setVoicePluginError('')
     setVoiceDevices([])
+    setVoiceDevicesLoaded(false)
     setVoiceDevicesError('')
     setVoiceDeviceFilter('')
     setVoiceAliasDrafts({})
@@ -1521,12 +1816,21 @@ export function SettingsView({
     setVoiceNewGroupName('')
     setVoiceNewGroupMembers({})
     setVoiceGroupError('')
+    setVoiceGroupSavedNotice('')
+    setVoiceSceneDrafts([])
+    setVoiceNewSceneName('')
+    setVoiceNewSceneSteps([])
+    setVoiceNewSceneStepInput('')
+    setVoiceSceneError('')
+    setVoiceSceneSavedNotice('')
   }
 
   const closeVoicePluginDetail = () => {
     if (voicePluginBusy) return
     setVoiceDetailPluginId(null)
+    setVoiceConfigSection('')
     setVoiceDevices([])
+    setVoiceDevicesLoaded(false)
     setVoiceDevicesError('')
     setVoiceDeviceFilter('')
     setVoiceAliasDrafts({})
@@ -1534,6 +1838,13 @@ export function SettingsView({
     setVoiceNewGroupName('')
     setVoiceNewGroupMembers({})
     setVoiceGroupError('')
+    setVoiceGroupSavedNotice('')
+    setVoiceSceneDrafts([])
+    setVoiceNewSceneName('')
+    setVoiceNewSceneSteps([])
+    setVoiceNewSceneStepInput('')
+    setVoiceSceneError('')
+    setVoiceSceneSavedNotice('')
   }
 
   const openEditVoicePlugin = (plugin: VoicePluginInfo) => {
@@ -1693,21 +2004,29 @@ export function SettingsView({
   const voiceDetailCanListDevices = Boolean(
     voiceDetailPlugin?.config_actions?.includes('list_devices'),
   )
-  const voiceDetailBaseUrl = voiceDetailPlugin?.variable_values?.baseUrl || ''
-  const voiceDetailToken = voiceDetailPlugin?.variable_values?.token || ''
+  const voiceDetailVendorName = isNexhomeVoicePlugin(voiceDetailPlugin)
+    ? 'NEXHOME'
+    : 'Home Assistant'
+  const voiceDetailConnectionKey = voiceDetailPlugin
+    ? JSON.stringify(
+        Object.entries(voiceDetailPlugin.variable_values || {})
+          .filter(([key]) => key !== 'aliases' && key !== 'groups' && key !== 'scenes')
+          .sort(([a], [b]) => a.localeCompare(b)),
+      )
+    : ''
 
   useEffect(() => {
     if (!voiceDetailPlugin || !voiceDetailCanListDevices) return
     void loadVoicePluginDevices(voiceDetailPlugin)
-    // 地址或令牌保存后会自动重新加载设备列表；插件列表刷新不重复请求
+    // 连接变量（如地址、令牌、SN）保存后会自动重新加载设备列表；插件列表刷新不重复请求
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [voiceDetailPluginId, voiceDetailCanListDevices, voiceDetailBaseUrl, voiceDetailToken])
+  }, [voiceDetailPluginId, voiceDetailCanListDevices, voiceDetailConnectionKey])
 
   const voiceDetailConfigVariables = (voiceDetailPlugin?.variables || []).filter(
     (variable) =>
       !(
         voiceDetailCanListDevices &&
-        (variable.key === 'aliases' || variable.key === 'groups')
+        (variable.key === 'aliases' || variable.key === 'groups' || variable.key === 'scenes')
       ),
   )
   const voiceDetailVariableGroups: Array<{
@@ -1723,6 +2042,35 @@ export function SettingsView({
     }
     group.variables.push(variable)
   }
+  const voiceConfigSubtabs: Array<{ key: string; label: string }> = voiceDetailVariableGroups.map(
+    (group) => ({
+      key: `vars:${group.name || 'default'}`,
+      label: group.name || '基本配置',
+    }),
+  )
+  if (voiceDetailCanListDevices) {
+    voiceConfigSubtabs.push(
+      {
+        key: 'devices',
+        label: voiceDevicesLoaded
+          ? `设备与别名（${voiceDevices.length}）`
+          : '设备与别名',
+      },
+      { key: 'groups', label: `设备组（${voiceGroupDrafts.length}）` },
+      { key: 'scenes', label: `情景模式（${voiceSceneDrafts.length}）` },
+    )
+  }
+  const activeConfigSection = voiceConfigSubtabs.some(
+    (tab) => tab.key === voiceConfigSection,
+  )
+    ? voiceConfigSection
+    : (voiceConfigSubtabs[0]?.key ?? '')
+  const activeVariableGroup =
+    activeConfigSection.startsWith('vars:')
+      ? voiceDetailVariableGroups.find(
+          (group) => `vars:${group.name || 'default'}` === activeConfigSection,
+        ) || null
+      : null
   const voiceDeviceKeyword = voiceDeviceFilter.trim().toLowerCase()
   const filteredVoiceDevices = voiceDeviceKeyword
     ? voiceDevices.filter((device) => {
@@ -2272,17 +2620,39 @@ export function SettingsView({
 
           {activeDetailTab === 'config' && hasConfigTab ? (
             <div className="voice-plugin-tab-panel" role="tabpanel">
-              {voiceDetailConfigVariables.length > 0 ? (
+              {voiceConfigSubtabs.length > 0 ? (
+                <div
+                  className="voice-plugin-subtabs"
+                  role="tablist"
+                  aria-label="插件配置分区"
+                >
+                  {voiceConfigSubtabs.map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeConfigSection === tab.key}
+                      className={cx(
+                        'voice-plugin-subtab',
+                        activeConfigSection === tab.key && 'is-active',
+                      )}
+                      onClick={() => setVoiceConfigSection(tab.key)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {activeVariableGroup ? (
                 <section className="voice-plugin-detail-section">
                   <h4>插件配置</h4>
                   <p className="field-hint">
                     保存后，配置值会在执行语音指令时通过 ctx.config 传入脚本。
                   </p>
-                  {voiceDetailVariableGroups.map((group, groupIndex) => (
-                    <div className="voice-plugin-config-group" key={group.name || `group-${groupIndex}`}>
-                      {group.name ? <h5>{group.name}</h5> : null}
+                  <div className="voice-plugin-config-group">
+                    {activeVariableGroup.name ? <h5>{activeVariableGroup.name}</h5> : null}
                       <div className="form-grid">
-                        {group.variables.map((variable) => (
+                        {activeVariableGroup.variables.map((variable) => (
                           <label className="field" key={variable.key}>
                             <span>{variable.name || variable.key}</span>
                             {variable.type === 'textarea' ? (
@@ -2321,8 +2691,7 @@ export function SettingsView({
                           </label>
                         ))}
                       </div>
-                    </div>
-                  ))}
+                  </div>
                   <div className="voice-plugin-detail-save">
                     <button
                       type="button"
@@ -2335,13 +2704,14 @@ export function SettingsView({
                   </div>
                 </section>
               ) : null}
-              {voiceDetailCanListDevices ? (
+              {activeConfigSection === 'devices' ? (
                 <section className="voice-plugin-detail-section">
                   <div className="voice-plugin-device-head">
                     <div>
-                      <h4>设备列表</h4>
+                      <h4>设备与别名</h4>
                       <p className="field-hint">
-                        从 Home Assistant 读取的设备与实体；直接在设备右侧填写别名并点击“保存别名”，即可用别名进行语音控制。
+                        从 {voiceDetailVendorName} 读取的设备与
+                        {isNexhomeVoicePlugin(voiceDetailPlugin) ? '地址' : '实体'}；直接在设备右侧填写别名并点击“保存别名”，即可用别名进行语音控制。
                       </p>
                     </div>
                     <button
@@ -2362,6 +2732,9 @@ export function SettingsView({
                       {voiceDevicesError}
                     </p>
                   ) : null}
+                  {voiceDevicesLoading ? (
+                    <p className="field-hint">正在加载设备列表…</p>
+                  ) : null}
                   {voiceDevices.length > 0 ? (
                     <>
                       <label className="field voice-plugin-device-filter">
@@ -2370,7 +2743,7 @@ export function SettingsView({
                           type="search"
                           value={voiceDeviceFilter}
                           onChange={(event) => setVoiceDeviceFilter(event.target.value)}
-                          placeholder="设备名称、entity_id 或别名"
+                          placeholder="设备名称、设备标识/地址或别名"
                           spellCheck={false}
                         />
                       </label>
@@ -2421,9 +2794,23 @@ export function SettingsView({
                             : '保存别名'}
                         </button>
                       </div>
-                      <div className="voice-plugin-group-section">
-                        <h4>设备组</h4>
+                    </>
+                  ) : !voiceDevicesLoading && !voiceDevicesError ? (
+                    <p className="field-hint">
+                      {isNexhomeVoicePlugin(voiceDetailPlugin)
+                        ? '暂无设备。请先填写并保存 NEXHOME 网关地址与 IOTID / SN，然后点击“刷新设备列表”。'
+                        : '暂无设备。请先填写并保存 Home Assistant 地址与长期访问令牌，然后点击“刷新设备列表”。'}
+                    </p>
+                  ) : null}
+                </section>
+              ) : null}
+              {activeConfigSection === 'groups' ? (
+                <section className="voice-plugin-detail-section">
+                        <h4>设备组（{voiceGroupDrafts.length}）</h4>
                         <p className="field-hint">
+                          {voiceGroupDrafts.length > 0
+                            ? `已配置 ${voiceGroupDrafts.length} 个设备组。`
+                            : '还没有配置设备组。'}
                           把多个设备编成一组后，可以用一句语音指令（例如“打开客厅灯组”）同时控制组内设备。
                         </p>
                         {voiceGroupDrafts.length > 0 ? (
@@ -2480,7 +2867,15 @@ export function SettingsView({
                           </label>
                           <div className="voice-plugin-group-picker">
                             <span className="voice-plugin-group-picker-label">选择设备</span>
-                            {filteredVoiceDevices.length > 0 ? (
+                            {voiceDevices.length === 0 ? (
+                              <p className="field-hint">
+                                {voiceDevicesLoading
+                                  ? '正在加载设备列表，请稍候…'
+                                  : voiceDevicesError
+                                    ? '设备列表加载失败，请先到「设备与别名」重试刷新。'
+                                    : '还没有可用设备，请先到「设备与别名」加载设备列表，再回来选择设备。'}
+                              </p>
+                            ) : filteredVoiceDevices.length > 0 ? (
                               <div className="voice-plugin-group-checklist">
                                 {filteredVoiceDevices.map((device) => (
                                   <label
@@ -2534,14 +2929,244 @@ export function SettingsView({
                                 : '保存设备组'}
                             </button>
                           </div>
+                          {voiceGroupSavedNotice ? (
+                            <p className="voice-plugin-saved-notice" role="status">
+                              {voiceGroupSavedNotice}
+                            </p>
+                          ) : null}
                         </div>
-                      </div>
-                    </>
-                  ) : !voiceDevicesLoading && !voiceDevicesError ? (
+                </section>
+              ) : null}
+              {activeConfigSection === 'scenes' ? (
+                <section className="voice-plugin-detail-section voice-plugin-scene-section">
+                    <h4>情景模式（{voiceSceneDrafts.length}）</h4>
                     <p className="field-hint">
-                      暂无设备。请先填写并保存 Home Assistant 地址与长期访问令牌，然后点击“刷新设备列表”。
+                      {voiceSceneDrafts.length > 0
+                        ? `已配置 ${voiceSceneDrafts.length} 个情景模式。`
+                        : '还没有配置情景模式。'}
+                      一个情景模式包含若干按顺序执行的语音指令。对小爱说“观影模式”或“切换到观影模式”即可触发，并依次执行下面配置的所有步骤。
                     </p>
-                  ) : null}
+                    {voiceSceneDrafts.length > 0 ? (
+                      <div className="voice-plugin-scene-list">
+                        {voiceSceneDrafts.map((scene) => (
+                          <div className="voice-plugin-scene-row" key={scene.name}>
+                            <div className="voice-plugin-scene-info">
+                              <strong>{scene.name}</strong>
+                              <ol className="voice-plugin-scene-steps">
+                                {scene.steps.map((step, stepIndex) => (
+                                  <li
+                                    className="voice-plugin-scene-step"
+                                    key={`${scene.name}-${stepIndex}`}
+                                  >
+                                    <span className="voice-plugin-scene-step-index">
+                                      {stepIndex + 1}.
+                                    </span>
+                                    <input
+                                      className="voice-plugin-scene-step-input"
+                                      type="text"
+                                      value={step}
+                                      onChange={(event) =>
+                                        handleEditVoiceSceneStep(
+                                          scene.name,
+                                          stepIndex,
+                                          event.target.value,
+                                        )
+                                      }
+                                      aria-label={`情景模式「${scene.name}」第 ${stepIndex + 1} 步语音指令`}
+                                      spellCheck={false}
+                                      disabled={Boolean(voicePluginBusy)}
+                                    />
+                                    <div className="voice-plugin-scene-step-actions">
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost voice-plugin-scene-step-btn"
+                                        onClick={() =>
+                                          handleMoveVoiceSceneStep(scene.name, stepIndex, -1)
+                                        }
+                                        disabled={Boolean(voicePluginBusy) || stepIndex === 0}
+                                        aria-label={`上移第 ${stepIndex + 1} 步`}
+                                      >
+                                        上移
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost voice-plugin-scene-step-btn"
+                                        onClick={() =>
+                                          handleMoveVoiceSceneStep(scene.name, stepIndex, 1)
+                                        }
+                                        disabled={
+                                          Boolean(voicePluginBusy) ||
+                                          stepIndex === scene.steps.length - 1
+                                        }
+                                        aria-label={`下移第 ${stepIndex + 1} 步`}
+                                      >
+                                        下移
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-danger-ghost voice-plugin-scene-step-btn"
+                                        onClick={() =>
+                                          handleRemoveVoiceSceneStep(scene.name, stepIndex)
+                                        }
+                                        disabled={Boolean(voicePluginBusy)}
+                                        aria-label={`删除第 ${stepIndex + 1} 步`}
+                                      >
+                                        删除步骤
+                                      </button>
+                                    </div>
+                                  </li>
+                                ))}
+                              </ol>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-danger-ghost"
+                              onClick={() => handleRemoveVoiceScene(scene.name)}
+                              disabled={Boolean(voicePluginBusy)}
+                            >
+                              删除情景
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="field-hint">还没有情景模式。</p>
+                    )}
+                    <div className="voice-plugin-scene-form">
+                      <label className="field voice-plugin-scene-name-field">
+                        <span>情景模式名称</span>
+                        <input
+                          type="text"
+                          value={voiceNewSceneName}
+                          onChange={(event) => {
+                            setVoiceNewSceneName(event.target.value)
+                            setVoiceSceneError('')
+                          }}
+                          placeholder="例如：观影模式"
+                          spellCheck={false}
+                          disabled={Boolean(voicePluginBusy)}
+                        />
+                      </label>
+                      <div className="voice-plugin-scene-step-editor">
+                        <label className="field voice-plugin-scene-step-field">
+                          <span>语音指令步骤</span>
+                          <input
+                            type="text"
+                            value={voiceNewSceneStepInput}
+                            onChange={(event) => {
+                              setVoiceNewSceneStepInput(event.target.value)
+                              setVoiceSceneError('')
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault()
+                                handleAddVoiceSceneDraftStep()
+                              }
+                            }}
+                            placeholder="例如：关闭客厅的所有窗帘"
+                            spellCheck={false}
+                            disabled={Boolean(voicePluginBusy)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={handleAddVoiceSceneDraftStep}
+                          disabled={Boolean(voicePluginBusy)}
+                        >
+                          添加步骤
+                        </button>
+                      </div>
+                      {voiceNewSceneSteps.length > 0 ? (
+                        <ol className="voice-plugin-scene-draft-steps">
+                          {voiceNewSceneSteps.map((step, stepIndex) => (
+                            <li
+                              className="voice-plugin-scene-draft-step"
+                              key={stepIndex}
+                            >
+                              <span className="voice-plugin-scene-step-index">
+                                {stepIndex + 1}.
+                              </span>
+                              <input
+                                className="voice-plugin-scene-step-input"
+                                type="text"
+                                value={step}
+                                onChange={(event) =>
+                                  handleEditVoiceSceneDraftStep(stepIndex, event.target.value)
+                                }
+                                aria-label={`新情景模式第 ${stepIndex + 1} 步语音指令`}
+                                spellCheck={false}
+                                disabled={Boolean(voicePluginBusy)}
+                              />
+                              <div className="voice-plugin-scene-step-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost voice-plugin-scene-step-btn"
+                                  onClick={() => handleMoveVoiceSceneDraftStep(stepIndex, -1)}
+                                  disabled={Boolean(voicePluginBusy) || stepIndex === 0}
+                                  aria-label={`上移第 ${stepIndex + 1} 步`}
+                                >
+                                  上移
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost voice-plugin-scene-step-btn"
+                                  onClick={() => handleMoveVoiceSceneDraftStep(stepIndex, 1)}
+                                  disabled={
+                                    Boolean(voicePluginBusy) ||
+                                    stepIndex === voiceNewSceneSteps.length - 1
+                                  }
+                                  aria-label={`下移第 ${stepIndex + 1} 步`}
+                                >
+                                  下移
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-ghost voice-plugin-scene-step-btn"
+                                  onClick={() => handleRemoveVoiceSceneDraftStep(stepIndex)}
+                                  disabled={Boolean(voicePluginBusy)}
+                                  aria-label={`移除第 ${stepIndex + 1} 步`}
+                                >
+                                  移除
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <p className="field-hint">还没有添加步骤，请逐条填写指令并点击“添加步骤”。</p>
+                      )}
+                      {voiceSceneError ? (
+                        <p className="field-error" role="alert">
+                          {voiceSceneError}
+                        </p>
+                      ) : null}
+                      <div className="voice-plugin-group-actions voice-plugin-scene-actions">
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={handleAddVoiceScene}
+                          disabled={Boolean(voicePluginBusy)}
+                        >
+                          添加情景模式
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => handleSaveVoicePluginScenes(voiceDetailPlugin)}
+                          disabled={Boolean(voicePluginBusy)}
+                        >
+                          {voicePluginBusy === `scenes:${voiceDetailPlugin.id}`
+                            ? '保存中…'
+                            : '保存情景模式'}
+                        </button>
+                      </div>
+                      {voiceSceneSavedNotice ? (
+                        <p className="voice-plugin-saved-notice" role="status">
+                          {voiceSceneSavedNotice}
+                        </p>
+                      ) : null}
+                    </div>
                 </section>
               ) : null}
             </div>
