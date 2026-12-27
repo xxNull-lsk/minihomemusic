@@ -1676,6 +1676,12 @@ function splitMultiTargets(rawName) {
   return out.length >= 2 ? out : [];
 }
 
+function logMissingTarget(ctx, message) {
+  if (ctx && typeof ctx.log === "function") {
+    ctx.log("未找到设备，已忽略：" + message);
+  }
+}
+
 function resolveMultiDevices(ctx, rawName, includeAllDomains) {
   const name = cleanArg(rawName);
   if (!name) {
@@ -1708,6 +1714,10 @@ function resolveMultiDevices(ctx, rawName, includeAllDomains) {
     }
     try {
       const list = resolveEntitiesSingle(ctx, part, includeAllDomains);
+      if (list.length === 0) {
+        logMissingTarget(ctx, "多设备指令中的“" + part + "”");
+        continue;
+      }
       for (let j = 0; j < list.length; j++) {
         const device = list[j];
         if (!seen[device.entity_id]) {
@@ -1729,7 +1739,7 @@ function resolveMultiDevices(ctx, rawName, includeAllDomains) {
     if (firstError) {
       throw firstError;
     }
-    return null;
+    return resolved;
   }
   if (failed > 0) {
     resolved.__failedTargets = failed;
@@ -1761,7 +1771,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
       resolved = resolveGroupMembers(ctx, devices, groupTargets, {});
     }
     if (resolved.length === 0) {
-      throw new Error("设备组“" + name + "”中没有找到可用设备");
+      logMissingTarget(ctx, "设备组“" + name + "”中没有找到可用设备");
+      return resolved;
     }
     return resolved;
   }
@@ -1774,7 +1785,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
       resolved = resolveAliasEntities(devices, aliasTargets);
     }
     if (resolved.length === 0) {
-      throw new Error("别名“" + name + "”指向的设备不存在");
+      logMissingTarget(ctx, "别名“" + name + "”指向的设备不存在");
+      return resolved;
     }
     return resolved;
   }
@@ -1791,7 +1803,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
       aggregated = resolveAggregateDevicesWithGroups(ctx, devices, intent, aliasMap);
     }
     if (aggregated.length === 0) {
-      throw new Error(aggregateMissingMessage(intent));
+      logMissingTarget(ctx, aggregateMissingMessage(intent));
+      return aggregated;
     }
     return aggregated;
   }
@@ -1808,7 +1821,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
         return aggregated;
       }
     }
-    throw new Error("没有找到名为“" + name + "”的设备");
+    logMissingTarget(ctx, "没有找到名为“" + name + "”的设备");
+    return [];
   }
   const topScore = matches[0].score;
   const top = [];
@@ -2651,6 +2665,7 @@ function runScene(ctx, rawName) {
   }
   const results = [];
   let failedSteps = 0;
+  let skippedSteps = 0;
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     try {
@@ -2658,11 +2673,13 @@ function runScene(ctx, rawName) {
       const text = String(result === undefined || result === null ? "" : result).trim();
       if (text) {
         results.push(text);
+      } else {
+        skippedSteps++;
       }
       if (ctx && typeof ctx.log === "function") {
         ctx.log(
           "情景模式步骤 " + (i + 1) + "/" + steps.length + "：" + step +
-          " → " + (text || "已执行")
+          " → " + (text || "未找到可用设备，已忽略")
         );
       }
     } catch (err) {
@@ -2677,8 +2694,9 @@ function runScene(ctx, rawName) {
   }
   if (ctx && typeof ctx.log === "function") {
     ctx.log(
-      "情景模式完成：" + scene.name + "，成功步骤 " + (steps.length - failedSteps) +
-      " 个，失败步骤 " + failedSteps + " 个"
+      "情景模式完成：" + scene.name + "，成功步骤 " + (steps.length - failedSteps - skippedSteps) +
+      " 个，失败步骤 " + failedSteps + " 个" +
+      (skippedSteps > 0 ? "，跳过步骤 " + skippedSteps + " 个" : "")
     );
   }
   if (results.length > 0) {
@@ -2687,6 +2705,9 @@ function runScene(ctx, rawName) {
       out += "，存在" + failedSteps + "个步骤没有执行成功";
     }
     return out;
+  }
+  if (failedSteps === 0) {
+    return "";
   }
   return "情景模式“" + scene.name + "”执行失败，存在" + failedSteps + "个步骤没有执行成功";
 }
@@ -2889,9 +2910,9 @@ module.exports = {
         items: [
           "无法连接 NEXHOME 网关：确认本机与网关在同一个局域网，地址和端口填写正确（默认端口 8085），网关没有启用访问限制。",
           "提示认证失败：IOTID / SN 填错或包含多余空格，请从施工 APP 或 AIHome 重新确认后保存插件配置。",
-          "没有找到设备：先在“设备与别名”刷新设备列表；新加入网关的设备需要网关先同步完成。部分网关型号（如 Z100-A）无法查看负载 ID 时，可能需要联系施工方确认 IOTID。",
+          "没有找到设备：插件在找不到设备时会静默忽略，不会播报错误；请先在“设备与别名”刷新设备列表，新加入网关的设备需要网关先同步完成。部分网关型号（如 Z100-A）无法查看负载 ID 时，可能需要联系施工方确认 IOTID。",
           "有些设备显示暂不支持：插件按 Home Assistant NEXHOME 集成已支持的网关设备类型处理灯光、空调、地暖、窗帘、新风、传感器等；遇到新型号会显示为不可控设备，不影响其他设备使用。",
-          "控制部分设备没成功：单个设备失败不会中断，会继续控制其他设备；语音只播报成功设备，失败数量写入结果和系统日志，每个设备的成功结果、失败原因和汇总都可以在系统日志中查看。每次与 NEXHOME 网关的 HTTP 通信也会记录方法、路径、请求说明、状态码、耗时和响应长度，便于排查超时或认证问题。"
+          "控制部分设备没成功：找不到设备时静默忽略；设备存在但执行失败不会中断其余设备，语音只播报成功设备，失败数量写入结果和系统日志，每个设备的成功结果、失败原因和汇总都可以在系统日志中查看。每次与 NEXHOME 网关的 HTTP 通信也会记录方法、路径、请求说明、状态码、耗时和响应长度，便于排查超时或认证问题。"
         ]
       },
       {

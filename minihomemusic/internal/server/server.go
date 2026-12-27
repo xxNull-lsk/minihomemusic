@@ -137,6 +137,7 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 	deviceAdapter := xiaomiadapter.NewClient(filepath.Join(cfg.Dir(), ".mi.token"), logger)
 	deviceAdapter.SetCredentials(c.Account, c.Password, c.Cookie)
 	deviceAdapter.SetFadeEnabled(c.FadeEnabled)
+	voicePluginMgr.SetMiHome(deviceAdapter.MiHomeService())
 
 	lib := library.New(cfg.MusicDir(), filepath.Join(cfg.Dir(), "favorites.json"), c.ExcludeDirs)
 	p := player.New(deviceAdapter)

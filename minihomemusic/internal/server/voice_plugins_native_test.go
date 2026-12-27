@@ -39,7 +39,7 @@ func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 	env.expectStatus(initial, http.StatusOK)
 	initialPlugins := decodeBody[nativeVoicePluginsResponse](t, initial).Plugins
 	builtin, ok := findVoicePlugin(initialPlugins, voiceplugins.BuiltinHomeAssistantID)
-	if len(initialPlugins) != 2 || !ok || builtin.Enabled || builtin.Name != "Home Assistant 语音控制" ||
+	if len(initialPlugins) != 3 || !ok || builtin.Enabled || builtin.Name != "Home Assistant 语音控制" ||
 		builtin.Error != "" || len(builtin.Commands) != 8 {
 		t.Fatalf("initial voice plugins = %+v", initialPlugins)
 	}
@@ -47,6 +47,11 @@ func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 	if !ok || nexhome.Enabled || nexhome.Name != "NEXHOME 语音控制" ||
 		nexhome.Error != "" || len(nexhome.Commands) != 13 {
 		t.Fatalf("initial NEXHOME voice plugin = %+v", nexhome)
+	}
+	mijia, ok := findVoicePlugin(initialPlugins, voiceplugins.BuiltinMijiaID)
+	if !ok || mijia.Enabled || mijia.Name != "米家语音控制" ||
+		mijia.Error != "" || len(mijia.Commands) != 13 {
+		t.Fatalf("initial Mijia voice plugin = %+v", mijia)
 	}
 
 	script := `module.exports = {
@@ -95,7 +100,7 @@ func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 	list := env.request(http.MethodGet, "/api/voice/plugins", nil)
 	env.expectStatus(list, http.StatusOK)
 	listedPlugins := decodeBody[nativeVoicePluginsResponse](t, list).Plugins
-	if _, ok := findVoicePlugin(listedPlugins, saved.ID); len(listedPlugins) != 3 || !ok {
+	if _, ok := findVoicePlugin(listedPlugins, saved.ID); len(listedPlugins) != 4 || !ok {
 		t.Fatalf("voice plugin list = %+v", listedPlugins)
 	}
 
@@ -226,11 +231,14 @@ func TestNativeVoicePluginAPIAndVoiceExecution(t *testing.T) {
 	finalList := env.request(http.MethodGet, "/api/voice/plugins", nil)
 	env.expectStatus(finalList, http.StatusOK)
 	finalPlugins := decodeBody[nativeVoicePluginsResponse](t, finalList).Plugins
-	if builtin, ok := findVoicePlugin(finalPlugins, voiceplugins.BuiltinHomeAssistantID); len(finalPlugins) != 2 || !ok || builtin.Enabled {
+	if builtin, ok := findVoicePlugin(finalPlugins, voiceplugins.BuiltinHomeAssistantID); len(finalPlugins) != 3 || !ok || builtin.Enabled {
 		t.Fatalf("final voice plugins = %+v", finalPlugins)
 	}
 	if nexhome, ok := findVoicePlugin(finalPlugins, voiceplugins.BuiltinNexhomeID); !ok || nexhome.Enabled {
 		t.Fatalf("final NEXHOME voice plugin = %+v", finalPlugins)
+	}
+	if mijia, ok := findVoicePlugin(finalPlugins, voiceplugins.BuiltinMijiaID); !ok || mijia.Enabled {
+		t.Fatalf("final Mijia voice plugin = %+v", finalPlugins)
 	}
 	if _, err := os.Stat(scriptFile); !os.IsNotExist(err) {
 		t.Fatalf("removed script still exists: %v", err)
@@ -326,7 +334,7 @@ func TestNativeVoicePluginVariablesAPI(t *testing.T) {
 	listResp := env.request(http.MethodGet, "/api/voice/plugins", nil)
 	env.expectStatus(listResp, http.StatusOK)
 	listed := decodeBody[nativeVoicePluginsResponse](t, listResp)
-	if plugin, ok := findVoicePlugin(listed.Plugins, saved.ID); len(listed.Plugins) != 3 || !ok || plugin.VariableValues["greeting"] != "你好" {
+	if plugin, ok := findVoicePlugin(listed.Plugins, saved.ID); len(listed.Plugins) != 4 || !ok || plugin.VariableValues["greeting"] != "你好" {
 		t.Fatalf("listed plugins = %+v", listed.Plugins)
 	}
 }

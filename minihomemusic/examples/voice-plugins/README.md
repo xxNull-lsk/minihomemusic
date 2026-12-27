@@ -24,7 +24,7 @@
 
 插件默认处于禁用状态；只有启用的插件参与第 3 步匹配。管理接口和“测试语音指令”可以指定插件 ID 单独执行某个插件（允许测试已禁用插件）。
 
-> 内置的 Home Assistant 与 NEXHOME 语音插件已经通过 `go:embed` 编译进可执行文件，并在首次启动时自动安装到 `conf/voice_plugins/`（默认未启用）。它们不属于 `examples/voice-plugins/` 示例目录，不需要随发布包额外复制脚本文件。
+> 内置的 Home Assistant、NEXHOME 与米家语音插件已经通过 `go:embed` 编译进可执行文件，并在首次启动时自动安装到 `conf/voice_plugins/`（默认未启用）。它们不属于 `examples/voice-plugins/` 示例目录，不需要随发布包额外复制脚本文件。
 
 ---
 
@@ -235,6 +235,11 @@ handler 的第二个参数在精确匹配 / 前缀匹配时为 `null`；在正�
 | `ctx.http.request(options)` | 发起 HTTP 请求 |
 | `ctx.http.get(url, options?)` | GET 快捷方式 |
 | `ctx.http.post(url, body?, options?)` | POST 快捷方式 |
+| `ctx.mihome.devices()` | 列出当前已登录小米账号下的米家设备 |
+| `ctx.mihome.spec(model)` | 读取设备型号对应的 MIoT Spec v2 设备规格 |
+| `ctx.mihome.get(did, props)` | 读取 MIoT 设备属性 |
+| `ctx.mihome.set(did, props)` | 写入 MIoT 设备属性 |
+| `ctx.mihome.action(did, siid, aiid, args?)` | 执行 MIoT 设备动作 |
 
 脚本中还可以使用预置的 `console.log` / `console.info` / `console.warn` / `console.error`，它们等价于写入插件日志。不支持 `require` 或任何 Node.js 模块（调用会抛出错误）；请使用 `ctx.http`、`ctx.exec` 等宿主能力。
 
@@ -303,6 +308,50 @@ const data = JSON.parse(res.body);
 - 默认 `User-Agent` 为 `MiniHomeMusic-VoicePlugin`，未手动设置 `User-Agent` 时使用；`headers` 中的键会覆盖默认值；
 - `ctx.http.get(url, options?)` 等价于 `request({ url, method: "GET", ...options })`；
 - `ctx.http.post(url, body?, options?)` 等价于 `POST`，`body` 省略时可以不传或用 `options.json` / `options.body` 指定。
+
+### 5.3 米家 MIoT：`ctx.mihome`
+
+`ctx.mihome` 复用 MiniHomeMusic 当前已登录的小米账号（包括米家扫码或 Cookie 登录保存的会话），在服务端完成登录、签名和重试，插件不需要也不应该自行处理账号密码或令牌。插件脚本中拿不到任何 Cookie、serviceToken 或签名。需要已在「系统设置 → 智能音箱」完成小米账号登录；未登录时会抛出可读的中文错误。
+
+所有方法在 JS 侧都是同步的（内部带请求超时），失败时抛出异常：
+
+```js
+const devices = ctx.mihome.devices();
+// [{ did, name, model, online, local_ip, mac, home_name, room_name }]
+
+const spec = ctx.mihome.spec(devices[0].model);
+// MIoT Spec v2：{ type, description, services: [{ iid, type, properties, actions }] }
+
+const results = ctx.mihome.get("设备 did", [
+  { siid: 2, piid: 1 },
+  { siid: 2, piid: 2 }
+]);
+// [{ did, siid, piid, code, value }]，code === 0 表示成功
+
+const setResults = ctx.mihome.set("设备 did", [
+  { siid: 2, piid: 1, value: true },
+  { siid: 2, piid: 2, value: 60 }
+]);
+// [{ did, siid, piid, code }]，code === 0 表示成功
+
+ctx.mihome.action("设备 did", 2, 1, ["参数1"]);
+```
+
+| 方法 | 说明 |
+| --- | --- |
+| `ctx.mihome.devices()` | 调用米家云设备列表，返回当前账号下的设备；包含 `did`、名称、型号、在线状态、局域网 IP、MAC 及房间 / 家庭名称（如能获取） |
+| `ctx.mihome.spec(model)` | 按设备型号查询 MIoT Spec v2，服务端缓存型号映射与规格；返回对象包含设备类型 `type` 与 `services`，可用于动态推断设备能力 |
+| `ctx.mihome.get(did, props)` | 批量读取属性；`props` 为 `{ siid, piid }` 数组，返回数组中的 `code` 是 MIoT 单属性状态码（非 0 不抛异常，由插件自行判断） |
+| `ctx.mihome.set(did, props)` | 批量写入属性；`props` 为 `{ siid, piid, value }` 数组，`value` 支持布尔、数字、字符串；`false` / `0` / 空字符串会原样发送。返回每个属性的 `code` |
+| `ctx.mihome.action(did, siid, aiid, args?)` | 执行 MIoT 动作；`args` 为可选参数数组；设备返回非 0 状态码或请求失败时抛异常 |
+
+注意事项：
+
+- `props` 默认一次调用最多 1000 项，服务端会自动分批请求米家云；
+- `spec` 返回的属性 / 服务 / 设备类型 URN 形如 `urn:miot-spec-v2:property:on:...`，常用标识是冒号分段后的类型名（例如 `on`、`brightness`、`target-temperature`、`motor-control`）；
+- `value-list` 中的 `value` 是该属性的真实写入值，`description` / `comment` 用于匹配中文口令；
+- 内置的「米家语音控制」插件（`internal/voiceplugins/embedded/mijia.js`）就是基于 `ctx.mihome` 动态读取 MIoT 设备规格，实现灯光、开关、空调、取暖器、热水器、窗帘、风扇、净化器、加湿器、扫地机器人和传感器查询；可以参考它的写法；
+- `ctx.mihome` 仅在服务端支持米家桥接时提供；如果没有该属性，脚本应给出明确提示而不是调用报错。
 
 ---
 
@@ -580,4 +629,4 @@ if (!token) {
 
 仓库的 `minihomemusic/examples/voice-plugins/` 目录包含本开发说明和 `simple-example.js`，会随发布包一起打包到 `examples/voice-plugins/`，方便用户解压后直接参考和上传测试。
 
-内置的 Home Assistant / NEXHOME 语音插件源码位于 `minihomemusic/internal/voiceplugins/embedded/`，通过 `go:embed` 编译进主程序，首次启动时自动释放到 `conf/voice_plugins/`（默认未启用），无需也不依赖发布包中的示例脚本。
+内置的 Home Assistant / NEXHOME / 米家语音插件源码位于 `minihomemusic/internal/voiceplugins/embedded/`，通过 `go:embed` 编译进主程序，首次启动时自动释放到 `conf/voice_plugins/`（默认未启用），无需也不依赖发布包中的示例脚本。

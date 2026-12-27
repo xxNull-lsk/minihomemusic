@@ -1036,6 +1036,12 @@ function splitMultiTargets(rawName) {
   return out.length >= 2 ? out : [];
 }
 
+function logMissingTarget(ctx, message) {
+  if (ctx && typeof ctx.log === "function") {
+    ctx.log("未找到设备，已忽略：" + message);
+  }
+}
+
 function resolveMultiEntities(ctx, rawName, includeAllDomains) {
   const name = cleanArg(rawName);
   if (!name) {
@@ -1068,6 +1074,10 @@ function resolveMultiEntities(ctx, rawName, includeAllDomains) {
     }
     try {
       const list = resolveEntitiesSingle(ctx, part, includeAllDomains);
+      if (list.length === 0) {
+        logMissingTarget(ctx, "多设备指令中的“" + part + "”");
+        continue;
+      }
       for (let j = 0; j < list.length; j++) {
         const entity = list[j];
         if (!seen[entity.entity_id]) {
@@ -1089,7 +1099,7 @@ function resolveMultiEntities(ctx, rawName, includeAllDomains) {
     if (firstError) {
       throw firstError;
     }
-    return null;
+    return resolved;
   }
   if (failed > 0) {
     resolved.__failedTargets = failed;
@@ -1121,7 +1131,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
       resolved = resolveGroupMembers(ctx, states, groupTargets, {});
     }
     if (resolved.length === 0) {
-      throw new Error("设备组“" + name + "”中没有找到可用设备");
+      logMissingTarget(ctx, "设备组“" + name + "”中没有找到可用设备");
+      return resolved;
     }
     return resolved;
   }
@@ -1134,7 +1145,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
       resolved = resolveAliasEntities(states, aliasTargets);
     }
     if (resolved.length === 0) {
-      throw new Error("别名“" + name + "”指向的设备不存在");
+      logMissingTarget(ctx, "别名“" + name + "”指向的设备不存在");
+      return resolved;
     }
     return resolved;
   }
@@ -1151,7 +1163,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
       aggregated = resolveAggregateEntitiesWithGroups(ctx, states, intent, aliasMap);
     }
     if (aggregated.length === 0) {
-      throw new Error(aggregateMissingMessage(intent));
+      logMissingTarget(ctx, aggregateMissingMessage(intent));
+      return aggregated;
     }
     return aggregated;
   }
@@ -1168,7 +1181,8 @@ function resolveEntitiesSingle(ctx, rawName, includeAllDomains) {
         return aggregated;
       }
     }
-    throw new Error("没有找到名为“" + name + "”的设备");
+    logMissingTarget(ctx, "没有找到名为“" + name + "”的设备");
+    return [];
   }
   const topScore = matches[0].score;
   const top = [];
@@ -1227,6 +1241,13 @@ function logControlDevice(ctx, action, entity, ok, detail) {
   } else {
     ctx.log("控制失败：" + action + " " + label + (detail ? "：" + detail : ""));
   }
+}
+
+function logControlSkip(ctx, action, entity, detail) {
+  if (!ctx || typeof ctx.log !== "function") {
+    return;
+  }
+  ctx.log("跳过不可用设备：" + action + " " + entityLogLabel(entity) + (detail ? "：" + detail : ""));
 }
 
 function logControlSummary(ctx, action, successes, failures) {
@@ -1305,8 +1326,7 @@ function toggleEntities(ctx, entities, on) {
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     if (isUnusableEntityState(entityStateText(entity))) {
-      logControlDevice(ctx, action, entity, false, unusableStateReason(entity));
-      failures++;
+      logControlSkip(ctx, action, entity, unusableStateReason(entity));
       continue;
     }
     const callDomain = entity.domain === "group" ? "homeassistant" : entity.domain;
@@ -1342,8 +1362,7 @@ function setBrightness(ctx, rawName, rawValue) {
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     if (isUnusableEntityState(entityStateText(entity))) {
-      logControlDevice(ctx, action, entity, false, unusableStateReason(entity));
-      failures++;
+      logControlSkip(ctx, action, entity, unusableStateReason(entity));
       continue;
     }
     if (entity.domain !== "light") {
@@ -1389,8 +1408,7 @@ function setTemperature(ctx, rawName, rawValue) {
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
     if (isUnusableEntityState(entityStateText(entity))) {
-      logControlDevice(ctx, action, entity, false, unusableStateReason(entity));
-      failures++;
+      logControlSkip(ctx, action, entity, unusableStateReason(entity));
       continue;
     }
     if (entity.domain !== "climate" && entity.domain !== "water_heater") {
@@ -1663,7 +1681,12 @@ function executeSceneStep(ctx, stepText) {
       const entities = resolveEntities(ctx, matched.arg, true);
       const items = [];
       for (let i = 0; i < entities.length; i++) {
-        items.push(describeState(entities[i]));
+        const entity = entities[i];
+        if (isUnusableEntityState(entityStateText(entity))) {
+          logControlSkip(ctx, "查询", entity, unusableStateReason(entity));
+          continue;
+        }
+        items.push(describeState(entity));
       }
       return items.join("；");
     }
@@ -1686,6 +1709,7 @@ function runScene(ctx, rawName) {
   }
   const results = [];
   let failedSteps = 0;
+  let skippedSteps = 0;
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     try {
@@ -1693,11 +1717,13 @@ function runScene(ctx, rawName) {
       const text = String(result === undefined || result === null ? "" : result).trim();
       if (text) {
         results.push(text);
+      } else {
+        skippedSteps++;
       }
       if (ctx && typeof ctx.log === "function") {
         ctx.log(
           "情景模式步骤 " + (i + 1) + "/" + steps.length + "：" + step +
-          " → " + (text || "已执行")
+          " → " + (text || "未找到可用设备，已忽略")
         );
       }
     } catch (err) {
@@ -1712,8 +1738,9 @@ function runScene(ctx, rawName) {
   }
   if (ctx && typeof ctx.log === "function") {
     ctx.log(
-      "情景模式完成：" + scene.name + "，成功步骤 " + (steps.length - failedSteps) +
-      " 个，失败步骤 " + failedSteps + " 个"
+      "情景模式完成：" + scene.name + "，成功步骤 " + (steps.length - failedSteps - skippedSteps) +
+      " 个，失败步骤 " + failedSteps + " 个" +
+      (skippedSteps > 0 ? "，跳过步骤 " + skippedSteps + " 个" : "")
     );
   }
   if (results.length > 0) {
@@ -1722,6 +1749,9 @@ function runScene(ctx, rawName) {
       out += "，存在" + failedSteps + "个步骤没有执行成功";
     }
     return out;
+  }
+  if (failedSteps === 0) {
+    return "";
   }
   return "情景模式“" + scene.name + "”执行失败，存在" + failedSteps + "个步骤没有执行成功";
 }
@@ -1870,11 +1900,11 @@ module.exports = {
       {
         title: "遇到问题",
         items: [
-          "语音没反应或提示找不到设备：先在“设备列表”点击“刷新设备列表”，再确认插件已启用、设备别名或设备组填写正确。",
+          "语音没反应：插件在找不到设备或设备不可用时会静默忽略，不会播报错误；请先在“设备列表”点击“刷新设备列表”，再确认插件已启用、设备别名或设备组填写正确。",
           "提示认证失败：长期访问令牌可能已失效，请在 Home Assistant 重新创建一个令牌并保存插件配置。",
           "Home Assistant 里新增、改名或删除了设备：对小爱音箱说“刷新智能家居设备”，或在“设备列表”点击“刷新设备列表”。",
           "按房间批量控制没找到设备：确认设备名称或别名里包含房间名（例如“餐厅灯”“餐厅吊灯”），或把设备加入设备组后用组名控制；批量控制“灯”时会操作 light 实体以及名称 / 别名带“灯”的 switch 实体，并排除设置 / 模式类配置开关。",
-          "控制部分设备没成功：单个设备失败不会中断，会继续控制其他设备；语音只播报成功的设备名称和“存在X个设备没有开启/关闭”（亮度 / 温度同样只播报成功设备与失败数量），每个设备的成功结果、失败原因和汇总都可以在系统日志中查看；每次与 Home Assistant 的 HTTP 通信也会记录请求路径、请求内容、状态码、耗时和响应摘要，便于排查超时、认证或接口异常。",
+          "控制部分设备没成功：找不到设备或设备不可用（unavailable / unknown）时会静默忽略，不报错也不计入失败；在线设备执行失败不会中断其余设备，语音只播报成功的设备名称和“存在X个设备没有开启/关闭”（亮度 / 温度同样只播报成功设备与失败数量），每个设备的成功结果、失败原因和汇总都可以在系统日志中查看；每次与 Home Assistant 的 HTTP 通信也会记录请求路径、请求内容、状态码、耗时和响应摘要，便于排查超时、认证或接口异常。",
           "无法连接 Home Assistant：确认当前的电脑或服务器能打开填写的地址和端口，地址需要以 http:// 或 https:// 开头。"
         ]
       },
@@ -2054,7 +2084,12 @@ module.exports = {
         const entities = resolveEntities(ctx, match[1], true);
         const parts = [];
         for (let i = 0; i < entities.length; i++) {
-          parts.push(describeState(entities[i]));
+          const entity = entities[i];
+          if (isUnusableEntityState(entityStateText(entity))) {
+            logControlSkip(ctx, "查询", entity, unusableStateReason(entity));
+            continue;
+          }
+          parts.push(describeState(entity));
         }
         return parts.join("；");
       }

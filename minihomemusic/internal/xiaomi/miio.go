@@ -1,6 +1,7 @@
 package xiaomi
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/md5"
@@ -366,6 +367,9 @@ func (c *Client) clearMiioToken() {
 }
 
 func (c *Client) miotAction(ctx context.Context, did string, siid, aiid int, args []any) error {
+	if args == nil {
+		args = []any{}
+	}
 	payload := map[string]any{
 		"params": map[string]any{
 			"did":  did,
@@ -374,21 +378,37 @@ func (c *Client) miotAction(ctx context.Context, did string, siid, aiid int, arg
 			"in":   args,
 		},
 	}
+	result, err := c.miioCall(ctx, "/miotspec/action", payload)
+	if err != nil {
+		return err
+	}
+	return miioResultObjectError(result)
+}
+
+// miioCall runs a signed MIoT request, refreshing the miio login once when
+// the service reports an authentication failure. It returns the raw JSON
+// "result" field from the response envelope.
+func (c *Client) miioCall(ctx context.Context, uri string, payload any) (json.RawMessage, error) {
+	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		auth, err := c.ensureMiioAuth(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		err = c.miioRequest(ctx, auth, "/miotspec/action", payload)
+		result, err := c.miioSignedRequest(ctx, auth, uri, payload)
 		if err == nil {
-			return nil
+			return result, nil
 		}
+		lastErr = err
 		if attempt == 1 || !isMiioAuthError(err) {
-			return err
+			return nil, err
 		}
 		c.clearMiioToken()
 	}
-	return errors.New("小米 MIoT 请求失败")
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errors.New("小米 MIoT 请求失败")
 }
 
 func isMiioAuthError(err error) bool {
@@ -401,24 +421,50 @@ func isMiioAuthError(err error) bool {
 }
 
 func (c *Client) miioRequest(ctx context.Context, auth miioAuth, uri string, payload any) error {
-	dataBytes, err := json.Marshal(payload)
+	result, err := c.miioSignedRequest(ctx, auth, uri, payload)
 	if err != nil {
 		return err
+	}
+	return miioResultObjectError(result)
+}
+
+func miioResultObjectError(result json.RawMessage) error {
+	trimmed := bytes.TrimSpace(result)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var body struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Msg     string `json:"msg"`
+	}
+	if err := json.Unmarshal(trimmed, &body); err == nil && body.Code != 0 {
+		return fmt.Errorf("小米 MIoT 执行失败 code=%d: %s", body.Code, shortText(firstNonEmpty(body.Message, body.Msg, "unknown")))
+	}
+	return nil
+}
+
+// miioSignedRequest performs one signed MIoT POST and validates the response
+// envelope. It returns the raw "result" value without interpreting it.
+func (c *Client) miioSignedRequest(ctx context.Context, auth miioAuth, uri string, payload any) (json.RawMessage, error) {
+	dataBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
 	}
 	data := string(dataBytes)
 	nonceRaw := make([]byte, 12)
 	if _, err := cryptorand.Read(nonceRaw[:8]); err != nil {
-		return err
+		return nil, err
 	}
 	binary.BigEndian.PutUint32(nonceRaw[8:], uint32(time.Now().Unix()/60))
 	nonce := base64.StdEncoding.EncodeToString(nonceRaw)
 	secBytes, err := base64.StdEncoding.DecodeString(auth.Ssecurity)
 	if err != nil {
-		return fmt.Errorf("解析小米 MIoT 登录凭据失败: %w", err)
+		return nil, fmt.Errorf("解析小米 MIoT 登录凭据失败: %w", err)
 	}
 	nonceBytes, err := base64.StdEncoding.DecodeString(nonce)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	nonceHash := sha256.New()
 	nonceHash.Write(secBytes)
@@ -426,7 +472,7 @@ func (c *Client) miioRequest(ctx context.Context, auth miioAuth, uri string, pay
 	snonce := base64.StdEncoding.EncodeToString(nonceHash.Sum(nil))
 	snonceKey, err := base64.StdEncoding.DecodeString(snonce)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	msg := uri + "&" + snonce + "&" + nonce + "&data=" + data
 	mac := hmac.New(sha256.New, snonceKey)
@@ -437,7 +483,7 @@ func (c *Client) miioRequest(ctx context.Context, auth miioAuth, uri string, pay
 	form.Set("signature", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, miioBase+uri, strings.NewReader(form.Encode()))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", miioUA)
@@ -446,15 +492,15 @@ func (c *Client) miioRequest(ctx context.Context, auth miioAuth, uri string, pay
 		auth.UserID, auth.ServiceToken, auth.DeviceID))
 	resp, err := c.transport.Do(req)
 	if err != nil {
-		return fmt.Errorf("小米 MIoT 请求失败: %s", safeErrorText(err))
+		return nil, fmt.Errorf("小米 MIoT 请求失败: %s", safeErrorText(err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return fmt.Errorf("读取小米 MIoT 响应失败: %s", safeErrorText(err))
+		return nil, fmt.Errorf("读取小米 MIoT 响应失败: %s", safeErrorText(err))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("小米 MIoT 接口返回 HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("小米 MIoT 接口返回 HTTP %d", resp.StatusCode)
 	}
 	var env struct {
 		Code    int             `json:"code"`
@@ -462,19 +508,13 @@ func (c *Client) miioRequest(ctx context.Context, auth miioAuth, uri string, pay
 		Result  json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
-		return fmt.Errorf("解析小米 MIoT 响应失败: %w", err)
+		return nil, fmt.Errorf("解析小米 MIoT 响应失败: %w", err)
 	}
 	if env.Code != 0 {
-		return fmt.Errorf("小米 MIoT 接口错误 code=%d: %s", env.Code, shortText(firstNonEmpty(env.Message, "unknown")))
+		return nil, fmt.Errorf("小米 MIoT 接口错误 code=%d: %s", env.Code, shortText(firstNonEmpty(env.Message, "unknown")))
 	}
-	if len(env.Result) > 0 {
-		var result struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		}
-		if err := json.Unmarshal(env.Result, &result); err == nil && result.Code != 0 {
-			return fmt.Errorf("小米 MIoT 执行失败 code=%d: %s", result.Code, shortText(firstNonEmpty(result.Message, "unknown")))
-		}
+	if len(env.Result) == 0 {
+		return nil, nil
 	}
-	return nil
+	return append(json.RawMessage(nil), env.Result...), nil
 }

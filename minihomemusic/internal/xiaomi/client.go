@@ -185,6 +185,12 @@ type Client struct {
 
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
+
+	// Mi Home / MIoT cloud state (see mihome.go).
+	mihomeMu       sync.Mutex
+	miotModelCache map[string]miotModelCacheEntry
+	miotSpecCache  map[string]miotSpecCacheEntry
+	miotSpecBases  []string
 }
 
 func New(tokenPath string) *Client {

@@ -40,7 +40,18 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 		t.Fatalf("builtin NEXHOME plugin info = %+v", nexhome)
 	}
 
-	for _, id := range []string{BuiltinHomeAssistantID, BuiltinNexhomeID} {
+	mijia, ok := m.Get(BuiltinMijiaID)
+	if !ok {
+		t.Fatalf("builtin plugin %q was not seeded", BuiltinMijiaID)
+	}
+	if mijia.Enabled || mijia.Name != "米家语音控制" || mijia.Version != "1.0.0" ||
+		mijia.FileName != "mijia.js" || mijia.Error != "" ||
+		len(mijia.Commands) != 13 || len(mijia.Variables) != 6 ||
+		len(mijia.ConfigActions) != 1 || mijia.ConfigActions[0] != "list_devices" {
+		t.Fatalf("builtin Mijia plugin info = %+v", mijia)
+	}
+
+	for _, id := range []string{BuiltinHomeAssistantID, BuiltinNexhomeID, BuiltinMijiaID} {
 		scriptPath := filepath.Join(dir, id+".js")
 		if st, err := os.Stat(scriptPath); err != nil || st.Mode().Perm() != 0o600 {
 			t.Fatalf("builtin script %s stat = %v, %v", id, st, err)
@@ -50,7 +61,7 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read index: %v", err)
 	}
-	for _, id := range []string{BuiltinHomeAssistantID, BuiltinNexhomeID} {
+	for _, id := range []string{BuiltinHomeAssistantID, BuiltinNexhomeID, BuiltinMijiaID} {
 		if !strings.Contains(string(indexRaw), id) {
 			t.Fatalf("index missing %q: %s", id, indexRaw)
 		}
@@ -70,8 +81,9 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 		t.Fatalf("reload New: %v", err)
 	}
 	list := reloaded.List()
-	if len(list) != 2 || list[0].ID != BuiltinHomeAssistantID || list[0].Enabled ||
-		list[1].ID != BuiltinNexhomeID || list[1].Enabled {
+	if len(list) != 3 || list[0].ID != BuiltinHomeAssistantID || list[0].Enabled ||
+		list[1].ID != BuiltinNexhomeID || list[1].Enabled ||
+		list[2].ID != BuiltinMijiaID || list[2].Enabled {
 		t.Fatalf("reloaded list = %+v", list)
 	}
 
@@ -91,7 +103,7 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 	if err := reloaded.Remove(BuiltinHomeAssistantID); err != nil {
 		t.Fatalf("Remove HA: %v", err)
 	}
-	if list := reloaded.List(); len(list) != 1 || list[0].ID != BuiltinNexhomeID {
+	if list := reloaded.List(); len(list) != 2 || list[0].ID != BuiltinNexhomeID || list[1].ID != BuiltinMijiaID {
 		t.Fatalf("list after HA remove = %+v", list)
 	}
 
@@ -107,8 +119,23 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 		t.Fatalf("enabled NEXHOME builtin result = %+v", res)
 	}
 
+	// Enabling the Mijia plugin without the Mi Home host bridge reports a hint.
+	if _, err := reloaded.Toggle(BuiltinMijiaID, true); err != nil {
+		t.Fatalf("Toggle Mijia: %v", err)
+	}
+	res, err = reloaded.Run(context.Background(), "打开客厅灯", DeviceInfo{}, RunOptions{OnlyPluginID: BuiltinMijiaID})
+	if err != nil {
+		t.Fatalf("Run Mijia: %v", err)
+	}
+	if !res.Matched || res.PluginID != BuiltinMijiaID || res.Error == "" {
+		t.Fatalf("enabled Mijia builtin result = %+v", res)
+	}
+
 	if err := reloaded.Remove(BuiltinNexhomeID); err != nil {
 		t.Fatalf("Remove NEXHOME: %v", err)
+	}
+	if err := reloaded.Remove(BuiltinMijiaID); err != nil {
+		t.Fatalf("Remove Mijia: %v", err)
 	}
 	if len(reloaded.List()) != 0 {
 		t.Fatalf("plugins still listed after remove: %+v", reloaded.List())

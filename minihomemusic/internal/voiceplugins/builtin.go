@@ -8,6 +8,10 @@ const BuiltinHomeAssistantID = "builtin-home-assistant"
 // It is seeded on first startup in a disabled state.
 const BuiltinNexhomeID = "builtin-nexhome"
 
+// BuiltinMijiaID is the fixed plugin ID of the bundled Mi Home (MIoT) voice
+// plugin. It is seeded on first startup in a disabled state.
+const BuiltinMijiaID = "builtin-mijia"
+
 type builtinPlugin struct {
 	ID       string
 	FileName string
@@ -25,6 +29,11 @@ func builtinPlugins() []builtinPlugin {
 			ID:       BuiltinNexhomeID,
 			FileName: "nexhome.js",
 			Script:   string(NexhomeVoicePlugin()),
+		},
+		{
+			ID:       BuiltinMijiaID,
+			FileName: "mijia.js",
+			Script:   string(MijiaVoicePlugin()),
 		},
 	}
 }

@@ -325,8 +325,8 @@ func TestHomeAssistantExamplePlugin(t *testing.T) {
 		t.Fatalf("refresh state requests = %d, want %d", afterStateRequests, beforeStateRequests+1)
 	}
 
-	// Missing device and authentication failure are reported as voice plugin errors.
-	if res := run("打开不存在的设备"); res.Error == "" || !strings.Contains(res.Error, "没有找到名为“不存在的设备”的设备") {
+	// Missing devices are ignored silently instead of reporting an error.
+	if res := run("打开不存在的设备"); res.Error != "" || res.Result != "" {
 		t.Fatalf("missing device result = %+v", res)
 	}
 
@@ -460,28 +460,20 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 		return append([]homeAssistantCall(nil), calls...)
 	}
 
-	// State queries still describe unavailable devices.
+	// Queries and controls silently skip unavailable (offline) devices.
 	query := runWithManager(t, m, "查询离线灯状态")
-	if query.Error != "" || !strings.Contains(query.Result, "不可用") {
+	if query.Error != "" || query.Result != "" {
 		t.Fatalf("query unavailable result = %+v", query)
 	}
 
-	// Single unavailable target reports the failure count without issuing a call.
-	for _, tc := range []struct {
-		command string
-		want    string
-	}{
-		{"打开离线灯", "存在1个设备没有开启"},
-		{"关闭离线灯", "存在1个设备没有关闭"},
-		{"把离线灯亮度调到50%", "存在1个设备没有调节成功"},
-	} {
+	for _, command := range []string{"打开离线灯", "关闭离线灯", "把离线灯亮度调到50%"} {
 		logBuf.Reset()
-		res := runWithManager(t, m, tc.command)
-		if res.Error != "" || res.Result != tc.want {
-			t.Fatalf("%q result = %+v, want %q", tc.command, res, tc.want)
+		res := runWithManager(t, m, command)
+		if res.Error != "" || res.Result != "" {
+			t.Fatalf("%q should be silent, got %+v", command, res)
 		}
-		if logs := logBuf.String(); !strings.Contains(logs, "控制失败") || !strings.Contains(logs, "light.offline_lamp") {
-			t.Fatalf("%q failure log = %q", tc.command, logs)
+		if logs := logBuf.String(); !strings.Contains(logs, "跳过不可用设备") || !strings.Contains(logs, "light.offline_lamp") {
+			t.Fatalf("%q skip log = %q", command, logs)
 		}
 	}
 	if got := takeCalls(); len(got) != 0 {
@@ -499,12 +491,12 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 		t.Fatalf("GET states communication log = %q", logs)
 	}
 
-	// Batch commands continue after a per-device failure or invalid state, report
-	// only successful device names plus a failure count, and log every attempt.
+	// Batch commands silently skip offline entities, continue after an online
+	// execution failure, and report only online failures plus successful names.
 	resetCalls()
 	logBuf.Reset()
 	res := runWithManager(t, m, "关闭餐厅的所有灯")
-	if res.Error != "" || res.Result != "已关闭餐厅主灯，已关闭餐厅灯带，存在2个设备没有关闭" {
+	if res.Error != "" || res.Result != "已关闭餐厅主灯，已关闭餐厅灯带，存在1个设备没有关闭" {
 		t.Fatalf("aggregate with failures result = %+v", res)
 	}
 	got := takeCalls()
@@ -526,22 +518,19 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 		"simulated device failure",
 		"控制成功：关闭 餐厅主灯（light.dining_main）",
 		"控制失败：关闭 餐厅故障灯（light.dining_broken）",
-		"控制失败：关闭 餐厅离线灯（light.dining_offline）",
+		"跳过不可用设备：关闭 餐厅离线灯（light.dining_offline）",
 		"当前状态不可用（unavailable）",
-		"控制汇总：关闭，成功 2 个，失败 2 个",
+		"控制汇总：关闭，成功 2 个，失败 1 个",
 	} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("aggregate failure log missing %q: %q", want, logs)
 		}
 	}
-	if strings.Contains(logs, "跳过不可用设备") {
-		t.Fatalf("aggregate should log detailed failure, not skip message: %q", logs)
-	}
 
 	resetCalls()
 	logBuf.Reset()
 	res = runWithManager(t, m, "打开餐厅灯组")
-	if res.Error != "" || res.Result != "已打开餐厅主灯，存在1个设备没有开启" {
+	if res.Error != "" || res.Result != "已打开餐厅主灯" {
 		t.Fatalf("group with unavailable result = %+v", res)
 	}
 	got = takeCalls()
@@ -549,24 +538,24 @@ func TestHomeAssistantExamplePluginUnavailableEntity(t *testing.T) {
 		got[0].Body["entity_id"] != "light.dining_main" {
 		t.Fatalf("group with unavailable calls = %+v", got)
 	}
-	if logs := logBuf.String(); !strings.Contains(logs, "控制失败") || !strings.Contains(logs, "餐厅离线灯") ||
+	if logs := logBuf.String(); !strings.Contains(logs, "跳过不可用设备") || !strings.Contains(logs, "餐厅离线灯") ||
 		!strings.Contains(logs, "控制成功") || !strings.Contains(logs, "餐厅主灯") ||
-		!strings.Contains(logs, "控制汇总：开启，成功 1 个，失败 1 个") {
+		!strings.Contains(logs, "控制汇总：开启，成功 1 个，失败 0 个") {
 		t.Fatalf("group failure log = %q", logs)
 	}
 
-	// If every matched target is unavailable, only the failure count is reported.
+	// If every matched target is offline, the command is silently ignored.
 	resetCalls()
 	logBuf.Reset()
 	res = runWithManager(t, m, "打开坏灯组")
-	if res.Error != "" || res.Result != "存在1个设备没有开启" {
+	if res.Error != "" || res.Result != "" {
 		t.Fatalf("all-unavailable group result = %+v", res)
 	}
 	if got := takeCalls(); len(got) != 0 {
 		t.Fatalf("all-unavailable group service calls = %d, want 0", len(got))
 	}
-	if logs := logBuf.String(); !strings.Contains(logs, "控制失败") || !strings.Contains(logs, "light.dining_offline") ||
-		!strings.Contains(logs, "控制汇总：开启，成功 0 个，失败 1 个") {
+	if logs := logBuf.String(); !strings.Contains(logs, "跳过不可用设备") || !strings.Contains(logs, "light.dining_offline") ||
+		!strings.Contains(logs, "控制汇总：开启，成功 0 个，失败 0 个") {
 		t.Fatalf("all-unavailable group log = %q", logs)
 	}
 }
@@ -658,10 +647,10 @@ func TestHomeAssistantExamplePluginAggregateLightsFilterInvalidEntities(t *testi
 		"light.dining_spot":         true,
 		"switch.dining_lamp_switch": true,
 	}
-	wantResult := "已关闭餐厅灯带，已关闭餐厅大灯，已关闭餐厅射灯，已关闭餐厅灯开关，存在2个设备没有关闭"
+	wantResult := "已关闭餐厅灯带，已关闭餐厅大灯，已关闭餐厅射灯，已关闭餐厅灯开关"
 
 	// Light-domain lights plus switches whose name contains 灯 are controlled;
-	// configuration/mode entities are excluded and invalid targets become failures.
+	// configuration/mode entities and offline entities are excluded.
 	resetCalls()
 	logBuf.Reset()
 	res := runWithManager(t, m, "关闭餐厅的所有灯")
@@ -695,11 +684,11 @@ func TestHomeAssistantExamplePluginAggregateLightsFilterInvalidEntities(t *testi
 	for _, want := range []string{
 		"控制成功：关闭 餐厅灯带（light.dining_strip）",
 		"控制成功：关闭 餐厅灯开关（switch.dining_lamp_switch）",
-		"控制失败：关闭 餐厅  灯（light.dining_master）",
+		"跳过不可用设备：关闭 餐厅  灯（light.dining_master）",
 		"当前状态不可用（unknown）",
-		"控制失败：关闭 餐厅  氛围灯（light.dining_ambient）",
+		"跳过不可用设备：关闭 餐厅  氛围灯（light.dining_ambient）",
 		"当前状态不可用（unavailable）",
-		"控制汇总：关闭，成功 4 个，失败 2 个",
+		"控制汇总：关闭，成功 4 个，失败 0 个",
 	} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("filtered failure log missing %q: %q", want, logs)
@@ -728,7 +717,7 @@ func TestHomeAssistantExamplePluginAggregateLightsFilterInvalidEntities(t *testi
 	logBuf.Reset()
 	res = runWithManager(t, m, "把餐厅所有灯亮度调到50%")
 	if res.Error != "" ||
-		res.Result != "已将餐厅灯带亮度调至50%，已将餐厅大灯亮度调至50%，已将餐厅射灯亮度调至50%，存在3个设备没有调节成功" {
+		res.Result != "已将餐厅灯带亮度调至50%，已将餐厅大灯亮度调至50%，已将餐厅射灯亮度调至50%，存在1个设备没有调节成功" {
 		t.Fatalf("filtered brightness result = %+v", res)
 	}
 	got = takeCalls()
@@ -933,18 +922,18 @@ func TestHomeAssistantExamplePluginMultiDeviceCommand(t *testing.T) {
 		t.Fatalf("multi explicit names calls = %+v", got)
 	}
 
-	// A target item that cannot be matched becomes a failed device count and is
-	// logged, while the other items still execute.
+	// A target item that cannot be matched is ignored silently while the other
+	// items still execute.
 	resetCalls()
 	logBuf.Reset()
 	res = runWithManager(t, m, "关闭餐厅的大灯、灯带和不存在灯")
-	if res.Error != "" || res.Result != "已关闭餐厅大灯，已关闭餐厅灯带，存在1个设备没有关闭" {
+	if res.Error != "" || res.Result != "已关闭餐厅大灯，已关闭餐厅灯带" {
 		t.Fatalf("multi partial match result = %+v", res)
 	}
 	if got = takeCalls(); len(got) != 2 {
 		t.Fatalf("multi partial match calls = %+v", got)
 	}
-	if logs := logBuf.String(); !strings.Contains(logs, "多设备指令匹配失败") || !strings.Contains(logs, "不存在灯") {
+	if logs := logBuf.String(); !strings.Contains(logs, "未找到设备，已忽略") || !strings.Contains(logs, "不存在灯") {
 		t.Fatalf("multi partial match log = %q", logs)
 	}
 }
@@ -1428,9 +1417,9 @@ func TestHomeAssistantExamplePluginGroupsAndAggregateCommands(t *testing.T) {
 		t.Fatalf("query dining all lights result = %+v", res)
 	}
 
-	// Unknown room/category target reports a clear error and issues no calls.
+	// Unknown room/category target is ignored silently and issues no calls.
 	resetCalls()
-	if res := run("关闭书房所有的灯"); res.Error == "" || !strings.Contains(res.Error, "没有找到“书房”里的灯") {
+	if res := run("关闭书房所有的灯"); res.Error != "" || res.Result != "" {
 		t.Fatalf("missing room lights result = %+v", res)
 	}
 	if len(takeCalls()) != 0 {

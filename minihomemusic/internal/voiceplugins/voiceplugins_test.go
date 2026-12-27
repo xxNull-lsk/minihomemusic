@@ -107,7 +107,7 @@ func TestManagerCRUDPersistenceAndValidation(t *testing.T) {
 			reloadedInfo = &list[i]
 		}
 	}
-	if len(list) != 3 || reloadedInfo == nil || reloadedInfo.Name != "更新后的插件" ||
+	if len(list) != 4 || reloadedInfo == nil || reloadedInfo.Name != "更新后的插件" ||
 		reloadedInfo.Enabled || reloadedInfo.Script != updatedScript || !reloadedInfo.InstalledAt.Equal(info.InstalledAt) {
 		t.Fatalf("reloaded list = %+v", list)
 	}

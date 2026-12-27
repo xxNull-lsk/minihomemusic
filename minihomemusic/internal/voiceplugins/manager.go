@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"minihomemusic/internal/mihome"
 	"minihomemusic/internal/redact"
 )
 
@@ -149,6 +150,9 @@ type Manager struct {
 	clientMu sync.RWMutex
 	client   *http.Client
 
+	miHomeMu sync.RWMutex
+	miHome   mihome.Service
+
 	now func() time.Time
 }
 
@@ -182,6 +186,21 @@ func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
 	}
 	m.seedBuiltins()
 	return m, nil
+}
+
+// SetMiHome registers the Mi Home (MIoT) service exposed to voice plugins as
+// ctx.mihome. It is optional; plugins that do not use it are unaffected.
+func (m *Manager) SetMiHome(svc mihome.Service) {
+	m.miHomeMu.Lock()
+	m.miHome = svc
+	m.miHomeMu.Unlock()
+}
+
+func (m *Manager) miHomeService() mihome.Service {
+	m.miHomeMu.RLock()
+	svc := m.miHome
+	m.miHomeMu.RUnlock()
+	return svc
 }
 
 // SetProxy configures the HTTP client used by ctx.http helpers.

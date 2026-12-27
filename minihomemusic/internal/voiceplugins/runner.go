@@ -21,6 +21,7 @@ import (
 
 	"github.com/dop251/goja"
 
+	"minihomemusic/internal/mihome"
 	"minihomemusic/internal/redact"
 )
 
@@ -768,6 +769,16 @@ func buildPluginContext(m *Manager, rt *pluginRuntime, ctx context.Context, rawQ
 	_ = httpObj.Set("post", vm.ToValue(m.httpPostFunc(vm, ctx)))
 	set("http", httpObj)
 
+	if svc := m.miHomeService(); svc != nil {
+		homeObj := vm.NewObject()
+		_ = homeObj.Set("devices", vm.ToValue(mihomeDevicesFunc(vm, ctx, svc)))
+		_ = homeObj.Set("spec", vm.ToValue(mihomeSpecFunc(vm, ctx, svc)))
+		_ = homeObj.Set("get", vm.ToValue(mihomeGetFunc(vm, ctx, svc)))
+		_ = homeObj.Set("set", vm.ToValue(mihomeSetFunc(vm, ctx, svc)))
+		_ = homeObj.Set("action", vm.ToValue(mihomeActionFunc(vm, ctx, svc)))
+		set("mihome", homeObj)
+	}
+
 	logFunc := func(call goja.FunctionCall) goja.Value {
 		msg := redact.Text(redact.ReplaceValues(formatJSArgs(call.Arguments), m.variablesFor(rt.pluginID)))
 		if len(msg) > 2048 {
@@ -1211,6 +1222,199 @@ func parseStringArrayArg(value goja.Value) ([]string, error) {
 		out = append(out, item.String())
 	}
 	return out, nil
+}
+
+func jsStringArgument(call goja.FunctionCall, index int) string {
+	if index < 0 || index >= len(call.Arguments) {
+		return ""
+	}
+	value := call.Argument(index)
+	if isNullish(value) {
+		return ""
+	}
+	return strings.TrimSpace(value.String())
+}
+
+func jsIntValue(value goja.Value) (int, bool) {
+	if isNullish(value) {
+		return 0, false
+	}
+	switch v := value.Export().(type) {
+	case int64:
+		return int(v), true
+	case int:
+		return v, true
+	case float64:
+		return int(v), true
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(v))
+		return parsed, err == nil
+	}
+	return int(value.ToInteger()), true
+}
+
+func parseMiHomePropsArg(value goja.Value, requireValue bool) ([]mihome.Prop, error) {
+	if isNullish(value) {
+		return nil, errors.New("属性列表不能为空")
+	}
+	arr, ok := value.(*goja.Object)
+	if !ok || arr.ClassName() != "Array" {
+		return nil, errors.New("属性列表必须是数组，例如 [{siid:2,piid:1}]")
+	}
+	length := int(arr.Get("length").ToInteger())
+	if length <= 0 {
+		return nil, errors.New("属性列表不能为空")
+	}
+	if length > 1000 {
+		return nil, errors.New("一次最多操作 1000 个属性")
+	}
+	out := make([]mihome.Prop, 0, length)
+	for i := 0; i < length; i++ {
+		itemVal := arr.Get(strconv.Itoa(i))
+		item, ok := itemVal.(*goja.Object)
+		if !ok || item.ClassName() == "Array" || item.ClassName() == "Function" {
+			return nil, fmt.Errorf("属性 #%d 必须是对象", i+1)
+		}
+		siid, ok := jsIntProp(item, "siid")
+		if !ok || siid <= 0 {
+			return nil, fmt.Errorf("属性 #%d 缺少有效的 siid", i+1)
+		}
+		piid, ok := jsIntProp(item, "piid")
+		if !ok || piid <= 0 {
+			return nil, fmt.Errorf("属性 #%d 缺少有效的 piid", i+1)
+		}
+		prop := mihome.Prop{SIID: int(siid), PIID: int(piid)}
+		if valueVal := item.Get("value"); !isNullish(valueVal) {
+			prop.Value = valueVal.Export()
+		} else if requireValue {
+			return nil, fmt.Errorf("属性 #%d 缺少 value", i+1)
+		}
+		out = append(out, prop)
+	}
+	return out, nil
+}
+
+func parseMiHomeActionArgs(value goja.Value) ([]any, error) {
+	if isNullish(value) {
+		return []any{}, nil
+	}
+	arr, ok := value.(*goja.Object)
+	if !ok || arr.ClassName() != "Array" {
+		return nil, errors.New("动作参数必须是数组")
+	}
+	length := int(arr.Get("length").ToInteger())
+	if length > 100 {
+		return nil, errors.New("动作参数过多")
+	}
+	out := make([]any, 0, length)
+	for i := 0; i < length; i++ {
+		item := arr.Get(strconv.Itoa(i))
+		if isNullish(item) {
+			out = append(out, nil)
+			continue
+		}
+		out = append(out, item.Export())
+	}
+	return out, nil
+}
+
+// jsJSONValue converts arbitrary Go data (structs, slices, maps) into plain
+// JavaScript values by going through encoding/json.
+func jsJSONValue(vm *goja.Runtime, value any) goja.Value {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return vm.ToValue(value)
+	}
+	var generic any
+	if err := json.Unmarshal(data, &generic); err != nil {
+		return vm.ToValue(value)
+	}
+	return jsValue(vm, generic)
+}
+
+func mihomeDevicesFunc(vm *goja.Runtime, runCtx context.Context, svc mihome.Service) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		devices, err := svc.ListDevices(runCtx)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		return jsJSONValue(vm, devices)
+	}
+}
+
+func mihomeSpecFunc(vm *goja.Runtime, runCtx context.Context, svc mihome.Service) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		model := jsStringArgument(call, 0)
+		if model == "" {
+			panic(vm.NewGoError(errors.New("ctx.mihome.spec 缺少设备型号 model")))
+		}
+		spec, err := svc.Spec(runCtx, model)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		return jsJSONValue(vm, spec)
+	}
+}
+
+func mihomeGetFunc(vm *goja.Runtime, runCtx context.Context, svc mihome.Service) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		did := jsStringArgument(call, 0)
+		if did == "" {
+			panic(vm.NewGoError(errors.New("ctx.mihome.get 缺少设备 DID")))
+		}
+		props, err := parseMiHomePropsArg(call.Argument(1), false)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		results, err := svc.GetProps(runCtx, did, props)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		return jsJSONValue(vm, results)
+	}
+}
+
+func mihomeSetFunc(vm *goja.Runtime, runCtx context.Context, svc mihome.Service) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		did := jsStringArgument(call, 0)
+		if did == "" {
+			panic(vm.NewGoError(errors.New("ctx.mihome.set 缺少设备 DID")))
+		}
+		props, err := parseMiHomePropsArg(call.Argument(1), true)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		results, err := svc.SetProps(runCtx, did, props)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		return jsJSONValue(vm, results)
+	}
+}
+
+func mihomeActionFunc(vm *goja.Runtime, runCtx context.Context, svc mihome.Service) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		did := jsStringArgument(call, 0)
+		if did == "" {
+			panic(vm.NewGoError(errors.New("ctx.mihome.action 缺少设备 DID")))
+		}
+		siid, ok := jsIntValue(call.Argument(1))
+		if !ok || siid <= 0 {
+			panic(vm.NewGoError(errors.New("ctx.mihome.action 缺少有效的 siid")))
+		}
+		aiid, ok := jsIntValue(call.Argument(2))
+		if !ok || aiid <= 0 {
+			panic(vm.NewGoError(errors.New("ctx.mihome.action 缺少有效的 aiid")))
+		}
+		args, err := parseMiHomeActionArgs(call.Argument(3))
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		if err := svc.Action(runCtx, did, siid, aiid, args); err != nil {
+			panic(vm.NewGoError(err))
+		}
+		return goja.Undefined()
+	}
 }
 
 func optionInt(opts map[string]any, key string, defaultValue, maxValue int64) (int64, error) {

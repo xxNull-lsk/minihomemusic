@@ -644,11 +644,18 @@ func TestNexhomeExamplePlugin(t *testing.T) {
 		t.Fatalf("all lights calls = %+v", calls)
 	}
 	fixture.resetCalls()
-	if res := run("关闭厨房所有的灯"); res.Error == "" || !strings.Contains(res.Error, "没有找到“厨房”里的灯") {
+	if res := run("关闭厨房所有的灯"); res.Error != "" || res.Result != "" {
 		t.Fatalf("missing aggregate result = %+v", res)
 	}
 	if calls := fixture.takeCalls(); len(calls) != 0 {
 		t.Fatalf("missing aggregate issued calls: %+v", calls)
+	}
+	fixture.resetCalls()
+	if res := run("关闭不存在的设备"); res.Error != "" || res.Result != "" {
+		t.Fatalf("missing device result = %+v", res)
+	}
+	if calls := fixture.takeCalls(); len(calls) != 0 {
+		t.Fatalf("missing device issued calls: %+v", calls)
 	}
 
 	// Group state query and group brightness.
