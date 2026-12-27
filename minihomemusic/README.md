@@ -37,7 +37,7 @@ MiniHomeMusic（小家音乐台）的目标是把“本地曲库 + 在线搜歌 
 - **播放歌单设置**：可在“系统设置 → 播放与访问地址”中设置“播放歌单起始歌曲”（`从第一首开始` / `从随机一首开始`，默认随机一首）和“播放歌单播放方式”（`随机播放` / `顺序循环播放`，默认随机播放）。点击音乐库“播放全部”、通过语音“播放歌单 xxx”“播放 xxx”（回退到歌单）、“播放 xxx 的歌”（匹配歌单 / 歌手歌曲）开始播放歌单时，会按这两项设置选择起始歌曲并切换播放模式；显式点击“随机播放”按钮仍始终随机播放。
 - **系统设置**：采用左侧分类导航（账号与安全 / 智能音箱 / 播放与访问 / 本地曲库 / 下载插件 / 语音插件 / AI 推荐 / 在线与网络 / 关于），支持访问账号管理（查看用户名 / 访问模式 / 会话过期时间、修改用户名或密码、查看并撤销活跃会话、退出当前登录 / 退出全部设备）、账号与 Cookie、扫码登录、音箱选择、局域网主机地址、音乐目录、忽略目录、在线代理、曲库刷新、设备刷新等；“语音插件”分类用于新增 / 编辑 / 上传 / 启用 / 禁用 / 删除语音扩展脚本并测试口令；“本地曲库”的音乐目录字段提供“选择目录”按钮，打开与首次引导相同的目录选择对话框，从文件系统根目录开始浏览，支持上一级、根目录、输入绝对路径跳转、点击文件夹进入和选择当前目录，显示当前目录路径并校验读写权限；无读写权限、系统根目录以及 Linux/macOS 的 `/etc`、`/proc`、`/sys`、`/dev`、`/var`、`/tmp`、`/usr`、`/boot`、`/run`、`/bin`、`/sbin`、`/lib*` 等目录（macOS 另含 `/System`、`/Library`、`/private`、`/Applications`、`/cores`），Windows 的 `Windows`（含 System32）、`Program Files`、`Program Files (x86)`、`ProgramData`、`$Recycle.Bin`、`System Volume Information` 等目录不可选择，手动输入这些路径或无效路径也会被拒绝；修改音乐目录后会出现“迁移原音乐目录下的文件”选项（默认不勾选），勾选后保存会把原目录中的歌曲和子文件夹移动到新目录，不勾选则只切换目录、原文件保留在原处；其中“智能音箱”中的“扫码登录”入口会打开米家 App 扫码登录弹窗，弹出二维码并自动轮询扫码状态，成功后自动刷新音箱列表并更新默认设备，也可用于重新登录或切换账号；“播放与访问地址”还提供“播放歌单起始歌曲”与“播放歌单播放方式”设置（默认随机一首 + 随机播放，旧配置缺少这两个字段时自动使用默认值），用于点击“播放全部”或语音开始播放歌单时选择起始歌曲与播放模式，显式点击“随机播放”按钮仍始终随机播放。
 - **实时同步**：SSE 向前端推送播放器、曲库和设备状态，多标签页保持一致。
-- **在线更新与一键升级**：在“系统设置 → 关于”查看当前版本、检查最新发布并下载匹配当前平台的发布资源；校验 SHA-256 后替换当前可执行文件并自动重启服务。升级源地址由 `upgrade_url` 配置（默认 GitHub Releases），也可指向自建 JSON 版本清单，下载遵循 `proxy` 设置。升级要求服务用户对可执行文件目录有写权限；重启会清空内存中的网页会话，可能需要重新登录。发布包中的 `install.sh` 同样支持覆盖升级已安装的旧版本：识别已有安装目录与启动参数，保留配置/令牌/收藏/插件/音乐，备份旧程序（`minihomemusic.bak`）并在启动失败时回滚；旧版本 `setting.json` 首次启动时自动迁移并备份为 `setting.json.bak`。
+- **在线更新与一键升级**：在“系统设置 → 关于”查看当前版本、检查最新发布，页面会显示当前平台升级包的下载地址（文件名、大小、SHA-256，可复制或打开链接）并支持下载匹配当前平台的发布资源；校验 SHA-256 后替换当前可执行文件并自动重启服务。也可以选择手动下载的升级包点击「上传并升级」，后端计算校验值（升级源提供 SHA-256 / 大小时会核对）、解压并验证可执行文件，失败时与在线升级一样自动回退。升级源地址由 `upgrade_url` 配置（默认 GitHub Releases），也可指向自建 JSON 版本清单，下载遵循 `proxy` 设置。升级要求服务用户对可执行文件目录有写权限；重启会清空内存中的网页会话，可能需要重新登录。发布包中的 `install.sh` 同样支持覆盖升级已安装的旧版本：识别已有安装目录与启动参数，保留配置/令牌/收藏/插件/音乐，备份旧程序（`minihomemusic.bak`）并在启动失败时回滚；旧版本 `setting.json` 首次启动时自动迁移并备份为 `setting.json.bak`。
 - **响应式界面**：桌面三栏布局与移动端紧凑布局；键盘空格可播放 / 暂停；保留 `prefers-reduced-motion`。
 
 ## 架构
@@ -572,7 +572,8 @@ module.exports = {
 
 ### 在线更新与升级服务器
 
-- 在“系统设置 → 关于”可查看当前版本、检查更新（`GET /api/system/update/check`）、下载并应用更新（`POST /api/system/update/apply`）以及查看升级状态（`GET /api/system/update/status`）。
+- 在“系统设置 → 关于”可查看当前版本、检查更新（`GET /api/system/update/check`，响应包含当前平台标签 `platform` 与当前平台选中的升级包 `asset`（`name` / `url` / `size` / `sha256`），页面会显示升级包下载地址、文件名、大小与 SHA-256，可复制或打开链接手动下载）、下载并应用更新（`POST /api/system/update/apply`）、手动上传升级包（`POST /api/system/update/upload`）以及查看升级状态（`GET /api/system/update/status`）。
+- 手动上传升级：在升级页面选择手动下载的升级包并点击「上传并升级」，以 `multipart/form-data` 提交 `file`（可选 `asset_name` / `version` / `sha256` / `size`）到 `POST /api/system/update/upload`；后端计算校验值（若升级源提供 SHA-256 / 大小则进行校验），解压并验证可执行文件后，按与在线升级相同的方式备份当前程序与配置、替换并自动重启，失败时同样自动回退。手动上传同样要求运行服务的用户对可执行文件目录有写权限，重启会清空内存中的网页登录会话。
 - 更新源地址由 `upgrade_url` 配置（默认 `https://github.com/xxNull-lsk/minihomemusic/releases`），可在设置中修改，也可写入 `setting.json`。当地址为 `https://github.com/<owner>/<repo>/releases`（以及 `/releases/latest`、`/releases/tag/<tag>`）时，后端调用 GitHub API 获取最新或指定标签的 Release；其他地址按 JSON 版本索引解析。
 - 支持 JSON 索引文件方式升级：索引记录多个版本 `versions`，每个版本包含 `version`、`notes`（该版本的更新内容）、`published_at`、`assets` 等字段；升级文件与 JSON 文件放在同级目录，`assets` 中可以只写文件名（`name`），后端会自动以 JSON 所在目录为基准解析下载地址。打包脚本会生成/维护这种索引并输出到仓库根目录 `updates.json` 与 `dist/updates.json`。
 - 升级流程：按当前系统与 CPU 架构选择匹配的发布资源，下载后校验 SHA-256（优先使用发布资源自带的 digest / `SHA256SUMS` 清单）。替换前先把当前程序备份为 `minihomemusic.bak`，校验当前 `setting.json` 为有效 JSON 并备份为 `setting.json.bak`，再写入升级回退标记、替换可执行文件并自动重启。下载请求遵循 `proxy` 设置；服务重启会清空内存中的网页登录会话，用户可能需要重新登录。
@@ -672,8 +673,9 @@ module.exports = {
 | `GET` | `/api/events` | SSE：`player` / `library` / `devices` 事件（远程访问时不推送设备事件） |
 | `GET` / `PUT` | `/api/settings` | 读取 / 保存配置（小米密码与 Cookie 不回显，访问账号信息通过 `/api/auth/status` 获取；`PUT` 可传可选布尔字段 `migrate_music_files`（配合 `music_path`，表示是否迁移旧音乐目录文件）；另含 `upgrade_url` 更新源地址） |
 | `GET` | `/api/system/dirs?path=<绝对路径>` | 列出指定目录的子文件夹、当前路径及是否可写；省略 `path` 默认为文件系统根目录；屏蔽系统目录，拒绝相对路径、无效路径和非文件夹 |
-| `GET` | `/api/system/update/check` | 检查最新版本（使用 `upgrade_url`，下载与检查遵循 `proxy` 设置） |
+| `GET` | `/api/system/update/check` | 检查最新版本（使用 `upgrade_url`，下载与检查遵循 `proxy` 设置）；响应包含 `platform`（当前平台标签）与 `asset`（当前平台选中的升级包 `name` / `url` / `size` / `sha256`） |
 | `POST` | `/api/system/update/apply` | 下载匹配当前平台的发布资源，校验 SHA-256 后替换可执行文件并重启服务；需要可执行文件目录写权限，重启后会话失效、可能需重新登录 |
+| `POST` | `/api/system/update/upload` | 手动上传升级包（`multipart/form-data`，字段 `file`，可选 `asset_name` / `version` / `sha256` / `size`）；后端计算校验值（升级源提供 SHA-256 / size 时核对），解压并验证可执行文件后备份、替换并重启，失败自动回退；需要可执行文件目录写权限，重启后会话失效、可能需重新登录 |
 | `GET` | `/api/system/update/status` | 查询在线升级状态 |
 | `GET` | `/api/devices`、`/api/devices/status` | 设备列表 / 音箱播放状态 |
 | `POST` | `/api/devices/refresh`、`/api/devices/tts` | 登录并刷新设备 / 发送语音测试 |

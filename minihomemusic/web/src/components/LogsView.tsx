@@ -91,13 +91,23 @@ function LogEntryCard({ entry, archiveId }: LogEntryCardProps) {
   )
 }
 
+export type LogsTab = 'current' | 'archive'
+
 interface LogsViewProps {
   settings: Settings
+  tab: LogsTab
+  onTabChange: (tab: LogsTab) => void
   onSettingsSaved: (envelope: SettingsEnvelope) => void
   onToast: (kind: 'success' | 'error' | 'info', text: string) => void
 }
 
-export function LogsView({ settings, onSettingsSaved, onToast }: LogsViewProps) {
+export function LogsView({
+  settings,
+  tab,
+  onTabChange,
+  onSettingsSaved,
+  onToast,
+}: LogsViewProps) {
   const [typeFilter, setTypeFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [fromDate, setFromDate] = useState('')
@@ -416,6 +426,30 @@ export function LogsView({ settings, onSettingsSaved, onToast }: LogsViewProps) 
         </div>
       </section>
 
+      <div className="logs-tabs" role="tablist" aria-label="日志视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'current'}
+          className={`logs-tab${tab === 'current' ? ' is-active' : ''}`}
+          onClick={() => onTabChange('current')}
+        >
+          当前日志
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'archive'}
+          className={`logs-tab${tab === 'archive' ? ' is-active' : ''}`}
+          onClick={() => onTabChange('archive')}
+        >
+          归档日志
+          {archives.length > 0 ? <span className="logs-tab-count">{archives.length}</span> : null}
+        </button>
+      </div>
+
+      {tab === 'current' ? (
+        <>
       <section className="logs-filters" aria-label="日志筛选">
         <div className="logs-filter-grid">
           <label className="field logs-field">
@@ -629,7 +663,10 @@ export function LogsView({ settings, onSettingsSaved, onToast }: LogsViewProps) 
           </div>
         </div>
       ) : null}
+        </>
+      ) : null}
 
+      {tab === 'archive' ? (
       <section className="logs-archive-panel" aria-label="日志归档">
         <div className="logs-archive-head">
           <div>
@@ -685,90 +722,6 @@ export function LogsView({ settings, onSettingsSaved, onToast }: LogsViewProps) 
             最近归档：{lastArchiveAt ? formatLogTime(lastArchiveAt) : '暂无'}
             {archiveEnabled ? ` · 每 ${settings.log_archive_interval_days || 7} 天自动归档` : ' · 定时归档已关闭'}
           </span>
-        </div>
-
-        <div className="logs-archive-block">
-          <div className="logs-archive-block-head">
-            <h3>归档记录</h3>
-            <button
-              type="button"
-              className="btn btn-ghost logs-refresh-btn"
-              onClick={() => setArchiveReloadKey((value) => value + 1)}
-              disabled={archivesLoading}
-            >
-              <IconRefresh size={14} className={archivesLoading ? 'spin' : undefined} />
-              {archivesLoading ? '刷新中…' : '刷新归档'}
-            </button>
-          </div>
-          {archivesError ? (
-            <div className="banner banner-error" role="alert">
-              <span>{archivesError}</span>
-              <button
-                type="button"
-                className="text-link"
-                onClick={() => setArchiveReloadKey((value) => value + 1)}
-              >
-                重试
-              </button>
-            </div>
-          ) : null}
-          {!archivesError && archives.length === 0 ? (
-            <p className="field-hint logs-archive-empty">
-              {archivesLoading ? '正在加载归档记录…' : '还没有归档日志，点击“归档当前日志”可生成第一份归档。'}
-            </p>
-          ) : null}
-          {archives.length > 0 ? (
-            <div className="logs-archive-list">
-              {archives.map((archive) => (
-                <article className="logs-archive-item" key={archive.id}>
-                  <div className="logs-archive-item-main">
-                    <strong>{archive.id}</strong>
-                    <span>{formatLogTime(archive.created_at)}</span>
-                  </div>
-                  <div className="logs-archive-item-meta">
-                    <span>{archive.entry_count} 条</span>
-                    <span>{formatBytes(archive.size_bytes)}</span>
-                    <span>
-                      {archive.trigger === 'auto'
-                        ? '定时归档'
-                        : archive.trigger === 'manual'
-                          ? '手动归档'
-                          : '归档'}
-                    </span>
-                    {archive.first_entry_at && archive.last_entry_at ? (
-                      <span title={`${archive.first_entry_at} ~ ${archive.last_entry_at}`}>
-                        时间范围 {formatLogTime(archive.first_entry_at)} ~{' '}
-                        {formatLogTime(archive.last_entry_at)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="logs-archive-item-actions">
-                    <a
-                      className="btn btn-outline"
-                      href={api.auditArchiveDownloadUrl(archive.id, 'jsonl')}
-                      download
-                    >
-                      下载
-                    </a>
-                    <a
-                      className="btn btn-ghost"
-                      href={api.auditArchiveDownloadUrl(archive.id, 'csv')}
-                      download
-                    >
-                      CSV
-                    </a>
-                    <a
-                      className="btn btn-ghost"
-                      href={api.auditArchiveDownloadUrl(archive.id, 'json')}
-                      download
-                    >
-                      JSON
-                    </a>
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : null}
         </div>
 
         <div className="logs-archive-block">
@@ -927,7 +880,92 @@ export function LogsView({ settings, onSettingsSaved, onToast }: LogsViewProps) 
             </div>
           ) : null}
         </div>
+        <div className="logs-archive-block">
+          <div className="logs-archive-block-head">
+            <h3>归档记录</h3>
+            <button
+              type="button"
+              className="btn btn-ghost logs-refresh-btn"
+              onClick={() => setArchiveReloadKey((value) => value + 1)}
+              disabled={archivesLoading}
+            >
+              <IconRefresh size={14} className={archivesLoading ? 'spin' : undefined} />
+              {archivesLoading ? '刷新中…' : '刷新归档'}
+            </button>
+          </div>
+          {archivesError ? (
+            <div className="banner banner-error" role="alert">
+              <span>{archivesError}</span>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => setArchiveReloadKey((value) => value + 1)}
+              >
+                重试
+              </button>
+            </div>
+          ) : null}
+          {!archivesError && archives.length === 0 ? (
+            <p className="field-hint logs-archive-empty">
+              {archivesLoading ? '正在加载归档记录…' : '还没有归档日志，点击“归档当前日志”可生成第一份归档。'}
+            </p>
+          ) : null}
+          {archives.length > 0 ? (
+            <div className="logs-archive-list">
+              {archives.map((archive) => (
+                <article className="logs-archive-item" key={archive.id}>
+                  <div className="logs-archive-item-main">
+                    <strong>{archive.id}</strong>
+                    <span>{formatLogTime(archive.created_at)}</span>
+                  </div>
+                  <div className="logs-archive-item-meta">
+                    <span>{archive.entry_count} 条</span>
+                    <span>{formatBytes(archive.size_bytes)}</span>
+                    <span>
+                      {archive.trigger === 'auto'
+                        ? '定时归档'
+                        : archive.trigger === 'manual'
+                          ? '手动归档'
+                          : '归档'}
+                    </span>
+                    {archive.first_entry_at && archive.last_entry_at ? (
+                      <span title={`${archive.first_entry_at} ~ ${archive.last_entry_at}`}>
+                        时间范围 {formatLogTime(archive.first_entry_at)} ~{' '}
+                        {formatLogTime(archive.last_entry_at)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="logs-archive-item-actions">
+                    <a
+                      className="btn btn-outline"
+                      href={api.auditArchiveDownloadUrl(archive.id, 'jsonl')}
+                      download
+                    >
+                      下载
+                    </a>
+                    <a
+                      className="btn btn-ghost"
+                      href={api.auditArchiveDownloadUrl(archive.id, 'csv')}
+                      download
+                    >
+                      CSV
+                    </a>
+                    <a
+                      className="btn btn-ghost"
+                      href={api.auditArchiveDownloadUrl(archive.id, 'json')}
+                      download
+                    >
+                      JSON
+                    </a>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
       </section>
+      ) : null}
     </div>
   )
 }

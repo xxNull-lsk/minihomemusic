@@ -60,6 +60,8 @@ type CheckResult struct {
 	CurrentVersion  string   `json:"current_version"`
 	LatestVersion   string   `json:"latest_version"`
 	UpdateAvailable bool     `json:"update_available"`
+	Platform        string   `json:"platform,omitempty"`
+	Asset           *Asset   `json:"asset,omitempty"`
 	Release         Release  `json:"release"`
 	CurrentRelease  *Release `json:"current_release,omitempty"`
 	CurrentNotes    string   `json:"current_notes,omitempty"`

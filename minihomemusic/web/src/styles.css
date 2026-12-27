@@ -2642,6 +2642,167 @@ section[hidden] {
   font-size: 12px;
 }
 
+.update-downloads {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-latest + .update-downloads {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.update-downloads-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.update-downloads-head strong {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.update-downloads-head span {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.update-download-asset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper-strong);
+}
+
+.update-download-info {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.update-download-name {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.update-download-size {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-download-url {
+  display: block;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--fog);
+  color: var(--ink-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+
+.update-download-hash {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.update-download-hash code {
+  flex: 1;
+  min-width: 180px;
+  color: var(--ink-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.update-download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.update-download-actions .btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.update-upload {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+}
+
+.update-upload-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.update-upload-controls input[type='file'] {
+  flex: 1;
+  min-width: 200px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--paper-strong);
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.update-upload-controls input[type='file']:focus {
+  outline: none;
+  border-color: var(--pine-600);
+  box-shadow: 0 0 0 3px rgba(40, 103, 95, 0.12);
+}
+
+.update-upload-controls input[type='file']:disabled {
+  background: var(--fog);
+  color: var(--muted);
+}
+
+.update-upload-controls .btn {
+  padding: 7px 14px;
+  font-size: 12px;
+}
+
+.update-upload-file {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.update-upload .field-error {
+  margin-top: 10px;
+}
+
 @media (max-width: 720px) {
   .update-panel {
     padding: 14px;
@@ -2652,6 +2813,16 @@ section[hidden] {
   }
 
   .update-hint {
+    min-width: 0;
+  }
+
+  .update-download-actions .btn,
+  .update-upload-controls .btn {
+    flex: 1 1 auto;
+  }
+
+  .update-upload-controls input[type='file'] {
+    flex-basis: 100%;
     min-width: 0;
   }
 }
@@ -7287,6 +7458,59 @@ input[type='range']:disabled {
   line-height: 1.8;
 }
 
+.logs-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 16px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: 0 4px 14px rgba(14, 43, 40, 0.04);
+}
+
+.logs-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 18px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.logs-tab:hover {
+  background: var(--fog);
+  color: var(--ink);
+}
+
+.logs-tab.is-active {
+  border-color: var(--line);
+  background: var(--jade-soft);
+  color: var(--pine-700);
+}
+
+.logs-tab-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(51, 110, 101, 0.14);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.logs-tabs + .logs-archive-panel {
+  margin-top: 0;
+}
+
 .logs-filters {
   margin-bottom: 16px;
   padding: 18px 20px 16px;
@@ -7687,6 +7911,16 @@ input[type='range']:disabled {
 }
 
 /* ---------- Log Archiving & Raw Log Links ---------- */
+
+.settings-log-archive-settings {
+  margin-top: 0;
+}
+
+.settings-log-archive-actions {
+  margin-top: 14px;
+}
+
+
 
 .logs-raw-links .logs-raw-link-btn {
   padding: 0;

@@ -32,6 +32,7 @@ import type {
   TracksResponse,
   UpdateCheckResponse,
   UpdateStatusResponse,
+  UpdateUploadMeta,
   VoicePluginInfo,
   VoicePluginsResponse,
   VoicePluginSavePayload,
@@ -70,6 +71,7 @@ function syncAuthCsrf(path: string, data: unknown): void {
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers)
+  // 仅字符串 body（JSON）才设置 Content-Type；FormData 上传交由浏览器生成 multipart 边界
   if (options.body && typeof options.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
@@ -210,6 +212,20 @@ export const api = {
   checkUpdate: () => request<UpdateCheckResponse>('/api/system/update/check'),
   applyUpdate: () =>
     request<UpdateStatusResponse>('/api/system/update/apply', { method: 'POST' }),
+  uploadUpdate: (file: File, meta: UpdateUploadMeta = {}) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (meta.asset_name) form.append('asset_name', meta.asset_name)
+    if (meta.version) form.append('version', meta.version)
+    if (meta.sha256) form.append('sha256', meta.sha256)
+    if (typeof meta.size === 'number' && Number.isFinite(meta.size)) {
+      form.append('size', String(meta.size))
+    }
+    return request<UpdateStatusResponse>('/api/system/update/upload', {
+      method: 'POST',
+      body: form,
+    })
+  },
   updateStatus: () => request<UpdateStatusResponse>('/api/system/update/status'),
   systemChangelog: () => request<ChangelogResponse>('/api/system/changelog'),
   settings: () => request<SettingsEnvelope>('/api/settings'),

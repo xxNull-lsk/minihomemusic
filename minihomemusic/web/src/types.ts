@@ -107,6 +107,15 @@ export interface UpdateCheckResponse {
   release: UpdateRelease
   current_release?: UpdateRelease
   current_notes?: string
+  platform?: string
+  asset?: UpdateAsset
+}
+
+export interface UpdateUploadMeta {
+  asset_name?: string
+  version?: string
+  sha256?: string
+  size?: number
 }
 
 export type UpdateState = 'idle' | 'checking' | 'downloading' | 'installing' | 'restarting' | 'done' | 'error'

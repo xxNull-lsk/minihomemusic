@@ -412,6 +412,7 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/system/dirs", s.handleSystemDirs)
 	mux.HandleFunc("GET /api/system/update/check", s.handleUpdateCheck)
 	mux.HandleFunc("POST /api/system/update/apply", s.handleUpdateApply)
+	mux.HandleFunc("POST /api/system/update/upload", s.handleUpdateUpload)
 	mux.HandleFunc("GET /api/system/update/status", s.handleUpdateStatus)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("POST /api/logs/raw-link", s.handleRawLogLink)

@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent, ReactNode } from 'react'
 import { api } from '../api'
 import type {
   AIRecommendTheme,
+  AuditArchiveInfo,
   AuthSessionInfo,
   AuthStatus,
   ChangelogResponse,
@@ -34,6 +35,7 @@ import {
   IconFolder,
   IconHeadphones,
   IconLibrary,
+  IconLog,
   IconNote,
   IconPlus,
   IconQrCode,
@@ -58,6 +60,7 @@ export type SettingsCategoryId =
   | 'voice'
   | 'ai'
   | 'network'
+  | 'logs'
   | 'about'
 
 export interface ThemeActionRequest {
@@ -75,6 +78,7 @@ const settingsCategories = [
   { id: 'voice' as const, label: '语音插件', icon: IconSparkles },
   { id: 'ai' as const, label: 'AI 推荐', icon: IconNote },
   { id: 'network' as const, label: '在线与网络', icon: IconSearch },
+  { id: 'logs' as const, label: '日志归档', icon: IconLog },
   { id: 'about' as const, label: '关于', icon: IconSettings },
 ] as const
 
@@ -96,6 +100,7 @@ interface SettingsViewProps {
   onLogout: () => void
   onAuthUpdated: (status: AuthStatus) => void
   onSettingsReload: () => Promise<void>
+  onOpenLogs?: (tab: 'current' | 'archive') => void
   onToast: (kind: 'success' | 'error' | 'info', text: string) => void
 }
 
@@ -637,6 +642,7 @@ export function SettingsView({
   onLogout,
   onAuthUpdated,
   onSettingsReload,
+  onOpenLogs,
   onToast,
 }: SettingsViewProps) {
   const [form, setForm] = useState<SettingsForm>(() => formFromSettings(settings))
@@ -757,6 +763,20 @@ export function SettingsView({
   const [changelogData, setChangelogData] = useState<ChangelogResponse | null>(null)
   const [upgrade, setUpgrade] = useState<UpgradeProgress | null>(null)
   const [updateManualRefresh, setUpdateManualRefresh] = useState(false)
+  const [updateUploadFile, setUpdateUploadFile] = useState<File | null>(null)
+  const [updateUploadBusy, setUpdateUploadBusy] = useState(false)
+  const [updateUploadError, setUpdateUploadError] = useState('')
+  const [logArchiveEnabled, setLogArchiveEnabled] = useState(settings.log_archive_enabled !== false)
+  const [logArchiveInterval, setLogArchiveInterval] = useState(
+    String(settings.log_archive_interval_days || 7),
+  )
+  const [logArchiveSaving, setLogArchiveSaving] = useState(false)
+  const [logArchiveBusy, setLogArchiveBusy] = useState(false)
+  const [logArchiveError, setLogArchiveError] = useState('')
+  const [logArchives, setLogArchives] = useState<AuditArchiveInfo[]>([])
+  const [logArchivesLoading, setLogArchivesLoading] = useState(false)
+  const [logArchivesError, setLogArchivesError] = useState('')
+  const updateUploadInputRef = useRef<HTMLInputElement | null>(null)
   const updateCheckLock = useRef(false)
   const upgradeRunRef = useRef(0)
   const upgradeActiveRef = useRef(false)
@@ -867,6 +887,33 @@ export function SettingsView({
   useEffect(() => {
     if (category === 'ai') void onSettingsReload()
   }, [category, onSettingsReload])
+
+  useEffect(() => {
+    setLogArchiveEnabled(settings.log_archive_enabled !== false)
+    setLogArchiveInterval(String(settings.log_archive_interval_days || 7))
+  }, [settings.log_archive_enabled, settings.log_archive_interval_days])
+
+  const loadLogArchives = useCallback(async (announce = false) => {
+    setLogArchivesLoading(true)
+    setLogArchivesError('')
+    try {
+      const response = await api.auditArchives()
+      setLogArchives(response.archives || [])
+      if (announce) onToast('success', '归档日志列表已刷新')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '读取归档日志失败'
+      setLogArchivesError(message)
+      onToast('error', message)
+    } finally {
+      setLogArchivesLoading(false)
+    }
+    // 仅在进入日志归档分类时加载，避免父级回调变化重复请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (category === 'logs') void loadLogArchives()
+  }, [category, loadLogArchives])
 
   const loadVoicePlugins = useCallback(async (announce = false) => {
     setVoicePluginsLoading(true)
@@ -1366,26 +1413,12 @@ export function SettingsView({
     }
   }
 
-  const startUpgrade = async () => {
-    if (upgradeActiveRef.current || updateCheckLock.current) return
-    upgradeActiveRef.current = true
-    const runId = ++upgradeRunRef.current
-    const initialVersion = system.version || updateCheckResult?.current_version || ''
-    setUpdateCheckError('')
-    setUpdateManualRefresh(false)
-    setUpgrade({ phase: 'preparing', message: '正在启动升级…' })
-    let current: UpdateStatusResponse
-    try {
-      current = await api.applyUpdate()
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '启动升级失败'
-      if (upgradeRunRef.current !== runId) return
-      setUpgrade({ phase: 'error', error: message })
-      upgradeActiveRef.current = false
-      onToast('error', message)
-      return
-    }
-    if (upgradeRunRef.current !== runId) return
+  const watchUpgrade = async (
+    runId: number,
+    initialStatus: UpdateStatusResponse,
+    initialVersion: string,
+  ) => {
+    let current = initialStatus
     while (upgradeRunRef.current === runId && mountedRef.current) {
       const status = current
       setUpgrade({
@@ -1446,6 +1479,120 @@ export function SettingsView({
         return
       }
     }
+  }
+
+  const startUpgrade = async () => {
+    if (upgradeActiveRef.current || updateCheckLock.current) return
+    upgradeActiveRef.current = true
+    const runId = ++upgradeRunRef.current
+    const initialVersion = system.version || updateCheckResult?.current_version || ''
+    setUpdateCheckError('')
+    setUpdateManualRefresh(false)
+    setUpgrade({ phase: 'preparing', message: '正在启动升级…' })
+    let current: UpdateStatusResponse
+    try {
+      current = await api.applyUpdate()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '启动升级失败'
+      if (upgradeRunRef.current !== runId) return
+      setUpgrade({ phase: 'error', error: message })
+      upgradeActiveRef.current = false
+      onToast('error', message)
+      return
+    }
+    if (upgradeRunRef.current !== runId) return
+    await watchUpgrade(runId, current, initialVersion)
+  }
+
+  const copyUpdateUrl = async (url: string) => {
+    const fallbackCopy = (): boolean => {
+      const textarea = document.createElement('textarea')
+      textarea.value = url
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      let ok = false
+      try {
+        ok = document.execCommand('copy')
+      } catch {
+        ok = false
+      }
+      document.body.removeChild(textarea)
+      return ok
+    }
+    let copied = false
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(url)
+        copied = true
+      } catch {
+        copied = false
+      }
+    }
+    if (!copied) copied = fallbackCopy()
+    onToast(copied ? 'success' : 'error', copied ? '下载地址已复制' : '复制失败，请手动复制下载地址')
+  }
+
+  const handleUploadFileNameChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] || null
+    setUpdateUploadFile(file)
+    setUpdateUploadError('')
+  }
+
+  const handleUploadUpgrade = async () => {
+    if (updateUploadBusy || upgradeActiveRef.current || updateCheckLock.current) return
+    if (!updateUploadFile) {
+      setUpdateUploadError('请先选择升级包文件')
+      return
+    }
+    upgradeActiveRef.current = true
+    const runId = ++upgradeRunRef.current
+    const initialVersion = system.version || updateCheckResult?.current_version || ''
+    const checkedAsset =
+      updateCheckResult?.update_available
+        ? updateCheckResult.asset ||
+          updateCheckResult.release?.assets?.find((item) => item.name === updateUploadFile.name)
+        : undefined
+    const checkedVersion = updateCheckResult?.update_available
+      ? normalizeVersion(updateCheckResult.latest_version || updateCheckResult.release?.version)
+      : ''
+    setUpdateCheckError('')
+    setUpdateUploadError('')
+    setUpdateManualRefresh(false)
+    setUpdateUploadBusy(true)
+    setUpgrade({ phase: 'preparing', message: '正在上传升级包…' })
+    let current: UpdateStatusResponse
+    try {
+      current = await api.uploadUpdate(
+        updateUploadFile,
+        checkedAsset
+          ? {
+              asset_name: checkedAsset.name,
+              ...(checkedVersion ? { version: checkedVersion } : {}),
+              ...(checkedAsset.sha256 ? { sha256: checkedAsset.sha256 } : {}),
+              ...(typeof checkedAsset.size === 'number'
+                ? { size: checkedAsset.size }
+                : { size: updateUploadFile.size }),
+            }
+          : {},
+      )
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '上传升级包失败'
+      if (upgradeRunRef.current !== runId) return
+      setUpgrade({ phase: 'error', error: message })
+      setUpdateUploadError(message)
+      upgradeActiveRef.current = false
+      setUpdateUploadBusy(false)
+      onToast('error', message)
+      return
+    }
+    if (upgradeRunRef.current !== runId) return
+    setUpdateUploadFile(null)
+    if (updateUploadInputRef.current) updateUploadInputRef.current.value = ''
+    setUpdateUploadBusy(false)
+    await watchUpgrade(runId, current, initialVersion)
   }
 
   useEffect(() => {
@@ -2887,6 +3034,60 @@ export function SettingsView({
     }
   }
 
+  const logArchiveDirty =
+    logArchiveEnabled !== (settings.log_archive_enabled !== false) ||
+    logArchiveInterval.trim() !== String(settings.log_archive_interval_days || 7)
+
+  const saveLogArchiveSettings = async () => {
+    if (logArchiveSaving) return
+    const days = Number(logArchiveInterval)
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      setLogArchiveError('归档周期请输入 1-365 之间的整数天数')
+      return
+    }
+    setLogArchiveSaving(true)
+    setLogArchiveError('')
+    try {
+      const envelope = await api.updateSettings({
+        log_archive_enabled: logArchiveEnabled,
+        log_archive_interval_days: days,
+      })
+      onSettingsSaved(envelope)
+      onToast(
+        'success',
+        logArchiveEnabled ? `归档设置已保存：每 ${days} 天自动归档一次` : '归档设置已保存：已关闭定时归档',
+      )
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '保存归档设置失败'
+      setLogArchiveError(message)
+      onToast('error', message)
+    } finally {
+      setLogArchiveSaving(false)
+    }
+  }
+
+  const archiveLogsNow = async () => {
+    if (logArchiveBusy) return
+    const confirmed = window.confirm(
+      '确定将当前全部系统日志归档吗？归档完成后当前日志列表会清空，可在归档日志中检索和下载。',
+    )
+    if (!confirmed) return
+    setLogArchiveBusy(true)
+    setLogArchiveError('')
+    try {
+      const result = await api.archiveAuditLogs()
+      onToast('success', `已归档 ${result.archived} 条日志，当前日志列表已清空`)
+      await loadLogArchives()
+      void onSettingsReload()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '归档日志失败'
+      setLogArchiveError(message)
+      onToast('error', message)
+    } finally {
+      setLogArchiveBusy(false)
+    }
+  }
+
   const settingsCategory = category
 
   useEffect(() => {
@@ -2972,6 +3173,11 @@ export function SettingsView({
   const showUpdateProgressBar =
     upgrade?.phase === 'downloading' &&
     (updatePercent > 0 || Boolean(updateDownloadText))
+  const updateDownloadAssets = updateCheckResult
+    ? updateCheckResult.asset
+      ? [updateCheckResult.asset]
+      : updateCheckResult.release?.assets || []
+    : []
 
   if (voiceDetailPlugin) {
     const hasConfigTab = Boolean(
@@ -5464,6 +5670,173 @@ export function SettingsView({
         </label>
       </section>
 
+      <section className="settings-section" hidden={settingsCategory !== 'logs'}>
+        <div className="section-heading">
+          <div>
+            <h2>系统日志归档</h2>
+            <p>配置系统操作日志的定时归档周期，手动归档当前日志，并前往归档日志页面检索、筛选和下载历史记录。</p>
+          </div>
+          <span className={cx('state-pill', logArchiveEnabled ? 'is-ok' : 'is-warn')}>
+            {logArchiveEnabled
+              ? `每 ${settings.log_archive_interval_days || 7} 天自动归档`
+              : '定时归档已关闭'}
+          </span>
+        </div>
+        {logArchiveError ? (
+          <p className="field-error" role="alert">
+            {logArchiveError}
+          </p>
+        ) : null}
+        <div className="logs-archive-settings settings-log-archive-settings">
+          <label className="toggle-field logs-archive-toggle">
+            <input
+              type="checkbox"
+              checked={logArchiveEnabled}
+              onChange={(event) => setLogArchiveEnabled(event.target.checked)}
+            />
+            <span>
+              <strong>启用定时归档</strong>
+              <small>按设定周期自动归档当前日志并清空当前列表。</small>
+            </span>
+          </label>
+          <label className="field logs-archive-interval-field">
+            <span>归档周期（天）</span>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              step={1}
+              value={logArchiveInterval}
+              onChange={(event) => setLogArchiveInterval(event.target.value)}
+              disabled={!logArchiveEnabled || logArchiveSaving}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void saveLogArchiveSettings()}
+            disabled={!logArchiveDirty || logArchiveSaving}
+          >
+            {logArchiveSaving ? '保存中…' : '保存归档设置'}
+          </button>
+          <span className="logs-archive-last">
+            最近归档：
+            {logArchives[0]?.created_at || settings.log_archive_last_run
+              ? formatDateTime(logArchives[0]?.created_at || settings.log_archive_last_run || '')
+              : '暂无'}
+          </span>
+        </div>
+        <div className="security-block-actions settings-log-archive-actions">
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => void archiveLogsNow()}
+            disabled={logArchiveBusy}
+          >
+            {logArchiveBusy ? '归档中…' : '归档当前日志'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onOpenLogs?.('archive')}
+            disabled={!onOpenLogs}
+          >
+            检索归档日志
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => onOpenLogs?.('current')}
+            disabled={!onOpenLogs}
+          >
+            查看当前日志
+          </button>
+          <span className="field-hint">
+            归档会把当前全部日志保存为独立归档文件并清空当前日志列表，支持 JSONL / JSON / CSV 格式。
+          </span>
+        </div>
+        <div className="security-block">
+          <div className="security-block-head">
+            <div>
+              <strong>归档记录</strong>
+              <span>
+                已有 {logArchives.length} 份归档；可在「系统日志 → 归档日志」中按关键字、类型、状态和日期检索。
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => void loadLogArchives(true)}
+              disabled={logArchivesLoading}
+            >
+              <IconRefresh size={15} className={logArchivesLoading ? 'spin' : undefined} />
+              {logArchivesLoading ? '刷新中…' : '刷新归档'}
+            </button>
+          </div>
+          {logArchivesError ? (
+            <p className="field-error" role="alert">
+              {logArchivesError}
+            </p>
+          ) : logArchivesLoading && logArchives.length === 0 ? (
+            <p className="field-hint">正在加载归档记录…</p>
+          ) : logArchives.length === 0 ? (
+            <p className="field-hint">还没有归档日志，点击“归档当前日志”可生成第一份归档。</p>
+          ) : (
+            <>
+              <div className="logs-archive-list">
+                {logArchives.slice(0, 5).map((archive) => (
+                  <article className="logs-archive-item" key={archive.id}>
+                    <div className="logs-archive-item-main">
+                      <strong>{archive.id}</strong>
+                      <span>{formatDateTime(archive.created_at)}</span>
+                    </div>
+                    <div className="logs-archive-item-meta">
+                      <span>{archive.entry_count} 条</span>
+                      <span>{formatBytes(archive.size_bytes)}</span>
+                      <span>
+                        {archive.trigger === 'auto'
+                          ? '定时归档'
+                          : archive.trigger === 'manual'
+                            ? '手动归档'
+                            : '归档'}
+                      </span>
+                    </div>
+                    <div className="logs-archive-item-actions">
+                      <a
+                        className="btn btn-outline"
+                        href={api.auditArchiveDownloadUrl(archive.id, 'jsonl')}
+                        download
+                      >
+                        下载
+                      </a>
+                      <a
+                        className="btn btn-ghost"
+                        href={api.auditArchiveDownloadUrl(archive.id, 'csv')}
+                        download
+                      >
+                        CSV
+                      </a>
+                      <a
+                        className="btn btn-ghost"
+                        href={api.auditArchiveDownloadUrl(archive.id, 'json')}
+                        download
+                      >
+                        JSON
+                      </a>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {logArchives.length > 5 ? (
+                <p className="field-hint">
+                  仅显示最近 5 份归档，完整列表和日志检索请前往「归档日志」页面。
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
+      </section>
+
       <section className="settings-section about-section" hidden={settingsCategory !== 'about'}>
         <div className="section-heading">
           <div>
@@ -5529,48 +5902,102 @@ export function SettingsView({
             </p>
           ) : null}
           {updateCheckResult ? (
-            updateCheckResult.update_available ? (
-              <div className="update-release">
-                <div className="update-release-head">
-                  <div>
-                    <strong>发现新版本 v{updateAvailableVersion}</strong>
-                    {updateCheckResult.release?.published_at ? (
-                      <span>发布于 {formatDateTime(updateCheckResult.release.published_at)}</span>
+            <>
+              {updateCheckResult.update_available ? (
+                <div className="update-release">
+                  <div className="update-release-head">
+                    <div>
+                      <strong>发现新版本 v{updateAvailableVersion}</strong>
+                      {updateCheckResult.release?.published_at ? (
+                        <span>发布于 {formatDateTime(updateCheckResult.release.published_at)}</span>
+                      ) : null}
+                    </div>
+                    {updateCheckResult.release?.page_url ? (
+                      <a
+                        className="update-release-link"
+                        href={updateCheckResult.release.page_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        查看发布页
+                      </a>
                     ) : null}
                   </div>
-                  {updateCheckResult.release?.page_url ? (
-                    <a
-                      className="update-release-link"
-                      href={updateCheckResult.release.page_url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      查看发布页
-                    </a>
+                  {updateCheckResult.release?.notes ? (
+                    <div className="update-notes">{updateCheckResult.release.notes}</div>
                   ) : null}
+                  <div className="update-release-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void startUpgrade()}
+                      disabled={updateChecking || upgradeRunning}
+                    >
+                      {upgradeRunning ? '升级中…' : '立即升级'}
+                    </button>
+                    <span className="update-hint">
+                      升级会替换当前程序并自动重启；运行服务的用户需要对程序所在目录有写入权限，重启后可能需要重新登录。
+                    </span>
+                  </div>
                 </div>
-                {updateCheckResult.release?.notes ? (
-                  <div className="update-notes">{updateCheckResult.release.notes}</div>
-                ) : null}
-                <div className="update-release-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void startUpgrade()}
-                    disabled={updateChecking || upgradeRunning}
-                  >
-                    {upgradeRunning ? '升级中…' : '立即升级'}
-                  </button>
-                  <span className="update-hint">
-                    升级会替换当前程序并自动重启；运行服务的用户需要对程序所在目录有写入权限，重启后可能需要重新登录。
-                  </span>
+              ) : (
+                <p className="update-latest">
+                  当前已是最新版本 v{updateLatestVersion || normalizeVersion(system.version)}
+                </p>
+              )}
+              {updateDownloadAssets.length > 0 ? (
+                <div className="update-downloads">
+                  <div className="update-downloads-head">
+                    <strong>
+                      {updateCheckResult.update_available
+                        ? `新版本 v${updateAvailableVersion}`
+                        : `当前版本 v${updateLatestVersion || normalizeVersion(system.version)}`}
+                      升级包下载地址
+                      {updateCheckResult.platform ? `（${updateCheckResult.platform}）` : ''}
+                    </strong>
+                    <span>
+                      {updateCheckResult.update_available
+                        ? '可手动下载后使用下方“手动上传升级包”功能完成升级。'
+                        : '可手动下载保存；也可在下方“手动上传升级包”中上传该文件重新安装当前版本。'}
+                    </span>
+                  </div>
+                  {updateDownloadAssets.map((asset) => (
+                    <div className="update-download-asset" key={`${asset.name}-${asset.url}`}>
+                      <div className="update-download-info">
+                        <span className="update-download-name">{asset.name}</span>
+                        {typeof asset.size === 'number' && asset.size > 0 ? (
+                          <span className="update-download-size">{formatBytes(asset.size)}</span>
+                        ) : null}
+                      </div>
+                      <code className="update-download-url">{asset.url}</code>
+                      {asset.sha256 ? (
+                        <div className="update-download-hash">
+                          <span>SHA-256</span>
+                          <code>{asset.sha256}</code>
+                        </div>
+                      ) : null}
+                      <div className="update-download-actions">
+                        <a
+                          className="btn btn-outline"
+                          href={asset.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          打开下载地址
+                        </a>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => void copyUpdateUrl(asset.url)}
+                        >
+                          复制地址
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
-            ) : (
-              <p className="update-latest">
-                当前已是最新版本 v{updateLatestVersion || normalizeVersion(system.version)}
-              </p>
-            )
+              ) : null}
+            </>
           ) : null}
           {updateCheckResult && updateCurrentNotes ? (
             <div className="update-current">
@@ -5659,6 +6086,43 @@ export function SettingsView({
               ) : null}
             </div>
           ) : null}
+          <div className="update-upload">
+            <div className="update-panel-head">
+              <div>
+                <strong>手动上传升级包</strong>
+                <span>
+                  可手动下载升级包后在此上传，校验通过会替换程序并自动重启；无需先点击“检查更新”。
+                </span>
+              </div>
+            </div>
+            <div className="update-upload-controls">
+              <input
+                ref={updateUploadInputRef}
+                type="file"
+                onChange={handleUploadFileNameChange}
+                disabled={updateUploadBusy || upgradeRunning}
+                aria-label="选择升级包文件"
+              />
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleUploadUpgrade()}
+                disabled={updateUploadBusy || upgradeRunning || !updateUploadFile}
+              >
+                {updateUploadBusy ? '上传中…' : '上传并升级'}
+              </button>
+            </div>
+            {updateUploadFile ? (
+              <p className="update-upload-file">
+                已选择：{updateUploadFile.name}（{formatBytes(updateUploadFile.size)}）
+              </p>
+            ) : null}
+            {updateUploadError ? (
+              <p className="field-error" role="alert">
+                {updateUploadError}
+              </p>
+            ) : null}
+          </div>
         </div>
         <div className="changelog-panel">
           <div className="update-panel-head">

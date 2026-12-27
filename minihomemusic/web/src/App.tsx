@@ -21,7 +21,7 @@ import { LibraryView } from './components/LibraryView'
 import { SearchView } from './components/SearchView'
 import { QueueView } from './components/QueueView'
 import { HelpView } from './components/HelpView'
-import { LogsView } from './components/LogsView'
+import { LogsView, type LogsTab } from './components/LogsView'
 import { VoiceGuideModal } from './components/VoiceHelp'
 import { SettingsView, type SettingsCategoryId, type ThemeActionRequest } from './components/SettingsView'
 import { PlayerDock } from './components/PlayerDock'
@@ -71,6 +71,7 @@ function App() {
   const [favorites, setFavorites] = useState<Track[]>([])
   const [player, setPlayer] = useState<PlayerState>(emptyPlayer)
   const [view, setView] = useState<View>('library')
+  const [logsTab, setLogsTab] = useState<LogsTab>('current')
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>('account')
   const [themeActionRequest, setThemeActionRequest] = useState<ThemeActionRequest | null>(null)
   const [selectedPlaylist, setSelectedPlaylist] = useState('all')
@@ -690,6 +691,14 @@ function App() {
     })
   }
 
+  const openLogs = (tab: LogsTab = 'current') => {
+    setLogsTab(tab)
+    setView('logs')
+    window.requestAnimationFrame(() => {
+      document.querySelector('.main-scroll')?.scrollTo({ top: 0 })
+    })
+  }
+
   const openSettingsThemeAction = (type: 'create' | 'delete', themeId?: string) => {
     setSettingsCategory('ai')
     setThemeActionRequest({ type, themeId, nonce: Date.now() })
@@ -1197,6 +1206,8 @@ function App() {
           <section hidden={view !== 'logs'}>
             <LogsView
               settings={settings}
+              tab={logsTab}
+              onTabChange={setLogsTab}
               onSettingsSaved={handleSettingsSaved}
               onToast={showToast}
             />
@@ -1220,6 +1231,7 @@ function App() {
               onLogout={() => void handleLogout()}
               onAuthUpdated={setAuthStatus}
               onSettingsReload={reloadSettings}
+              onOpenLogs={openLogs}
               onToast={showToast}
             />
           </section>

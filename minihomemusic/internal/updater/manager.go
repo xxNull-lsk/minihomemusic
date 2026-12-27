@@ -2,13 +2,17 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -82,6 +86,7 @@ type Manager struct {
 	lastProgress   time.Time
 	eventHook      func(event string, status Status)
 	lastLogPercent int
+	lastCheck      *CheckResult
 }
 
 // NewManager creates an upgrade manager.
@@ -238,6 +243,16 @@ func (m *Manager) Status() Status {
 	return status
 }
 
+// Busy reports whether an upgrade job is currently running.
+func (m *Manager) Busy() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.busy
+}
+
 // Check queries sourceURL without starting an upgrade.
 func (m *Manager) Check(ctx context.Context, sourceURL string) (CheckResult, error) {
 	m.mu.Lock()
@@ -258,6 +273,19 @@ func (m *Manager) Check(ctx context.Context, sourceURL string) (CheckResult, err
 		)
 		return result, err
 	}
+	if label, labelErr := PlatformLabel(m.goos, m.goarch); labelErr == nil {
+		result.Platform = label
+		if asset, assetErr := SelectAsset(result.Release.Assets, m.goos, m.goarch); assetErr == nil {
+			selected := asset
+			result.Asset = &selected
+		}
+	}
+	if m != nil {
+		m.mu.Lock()
+		cached := cloneCheckResult(result)
+		m.lastCheck = &cached
+		m.mu.Unlock()
+	}
 	m.logger.Info("检查更新结果",
 		"source", source,
 		"current_version", result.CurrentVersion,
@@ -266,6 +294,23 @@ func (m *Manager) Check(ctx context.Context, sourceURL string) (CheckResult, err
 		"assets", len(result.Release.Assets),
 	)
 	return result, nil
+}
+
+func cloneCheckResult(src CheckResult) CheckResult {
+	dst := src
+	release := src.Release
+	release.Assets = append([]Asset(nil), src.Release.Assets...)
+	dst.Release = release
+	if src.Asset != nil {
+		asset := *src.Asset
+		dst.Asset = &asset
+	}
+	if src.CurrentRelease != nil {
+		current := *src.CurrentRelease
+		current.Assets = append([]Asset(nil), src.CurrentRelease.Assets...)
+		dst.CurrentRelease = &current
+	}
+	return dst
 }
 
 // Start begins an asynchronous upgrade from sourceURL.
@@ -303,6 +348,345 @@ func (m *Manager) Start(sourceURL string) error {
 		m.run(ctx, sourceURL)
 	}()
 	return nil
+}
+
+// UploadInfo describes an upgrade package supplied manually through the web
+// interface. All fields except FileName/AssetName are optional.
+type UploadInfo struct {
+	FileName       string
+	AssetName      string
+	Version        string
+	ExpectedSHA256 string
+	ExpectedSize   int64
+}
+
+type uploadJob struct {
+	FileName       string
+	AssetName      string
+	Version        string
+	ExpectedSHA256 string
+	ExpectedSize   int64
+}
+
+// StartUpload begins an asynchronous upgrade from a package file uploaded by
+// the user. The manager takes ownership of uploadPath by moving or copying it
+// into its own temporary directory; callers may remove the original path once
+// this method returns.
+func (m *Manager) StartUpload(uploadPath string, info UploadInfo) error {
+	uploadPath = strings.TrimSpace(uploadPath)
+	if uploadPath == "" {
+		return errors.New("缺少上传的升级包文件")
+	}
+	expected := normalizeSHA256Field(info.ExpectedSHA256)
+	if expected != "" {
+		if err := ValidateSHA256(expected); err != nil {
+			return fmt.Errorf("升级包 SHA-256 校验值无效: %w", err)
+		}
+	}
+	if info.ExpectedSize < 0 {
+		return errors.New("升级包大小无效")
+	}
+
+	m.mu.Lock()
+	if m.busy {
+		m.mu.Unlock()
+		m.logger.Warn("启动上传升级失败：已有升级任务正在进行")
+		return ErrBusy
+	}
+	fileName := sanitizeUploadFileName(info.FileName)
+	assetName := sanitizeUploadFileName(info.AssetName)
+	version := NormalizeVersion(info.Version)
+	var cached *CheckResult
+	if m.lastCheck != nil {
+		copied := cloneCheckResult(*m.lastCheck)
+		cached = &copied
+	}
+	if cached != nil {
+		if version == "" {
+			version = NormalizeVersion(cached.LatestVersion)
+			if version == "" {
+				version = NormalizeVersion(cached.Release.Version)
+			}
+		}
+		if assetName == "" && cached.Asset != nil {
+			cachedAssetName := sanitizeUploadFileName(cached.Asset.Name)
+			if cachedAssetName != "" {
+				assetName = cachedAssetName
+				if fileName == "" {
+					fileName = cachedAssetName
+				}
+			}
+		}
+		if cached.Asset != nil && strings.EqualFold(sanitizeUploadFileName(cached.Asset.Name), assetName) {
+			if expected == "" {
+				if sha := normalizeSHA256Field(cached.Asset.SHA256); ValidateSHA256(sha) == nil {
+					expected = sha
+				}
+			}
+			if info.ExpectedSize <= 0 {
+				info.ExpectedSize = cached.Asset.Size
+			}
+		}
+	}
+	if fileName == "" {
+		fileName = filepath.Base(uploadPath)
+	}
+	if assetName == "" {
+		assetName = fileName
+	}
+	latest := version
+	updateAvailable := latest != "" && CompareVersions(latest, m.currentVersion) > 0
+	var releaseCopy *Release
+	if cached != nil && (version == "" || CompareVersions(version, cached.Release.Version) == 0) {
+		release := cached.Release
+		release.Assets = append([]Asset(nil), cached.Release.Assets...)
+		releaseCopy = &release
+	}
+	m.busy = true
+	m.status = Status{
+		State:           StateChecking,
+		CurrentVersion:  m.currentVersion,
+		LatestVersion:   latest,
+		UpdateAvailable: updateAvailable,
+		Release:         releaseCopy,
+		Message:         "正在准备上传的升级包…",
+		UpdatedAt:       nowText(),
+	}
+	m.lastProgress = time.Time{}
+	m.lastLogPercent = 0
+	m.mu.Unlock()
+
+	tempDir, err := os.MkdirTemp("", "minihomemusic-upload-*")
+	if err != nil {
+		wrapped := fmt.Errorf("创建上传升级临时目录失败: %w", err)
+		m.abortStart(wrapped)
+		return wrapped
+	}
+	ownedPath := filepath.Join(tempDir, "package")
+	if err := adoptUploadFile(uploadPath, ownedPath); err != nil {
+		_ = os.RemoveAll(tempDir)
+		wrapped := fmt.Errorf("准备上传的升级包失败: %w", err)
+		m.abortStart(wrapped)
+		return wrapped
+	}
+	job := uploadJob{
+		FileName:       fileName,
+		AssetName:      assetName,
+		Version:        version,
+		ExpectedSHA256: expected,
+		ExpectedSize:   info.ExpectedSize,
+	}
+	m.logger.Info("开始上传升级任务",
+		"current_version", m.currentVersion,
+		"latest_version", version,
+		"file", fileName,
+		"asset", assetName,
+		"expected_size", job.ExpectedSize,
+		"expected_sha256", expected,
+		"platform", m.goos+"/"+m.goarch,
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), upgradeRunTimeout)
+	go func() {
+		defer cancel()
+		defer os.RemoveAll(tempDir)
+		m.runUpload(ctx, ownedPath, job)
+	}()
+	return nil
+}
+
+func (m *Manager) abortStart(err error) {
+	m.mu.Lock()
+	m.busy = false
+	m.status.State = StateError
+	m.status.Error = err.Error()
+	m.status.Message = err.Error()
+	m.status.UpdatedAt = nowText()
+	m.mu.Unlock()
+	m.logger.Warn("启动上传升级失败", "err", err.Error())
+}
+
+func adoptUploadFile(srcPath, destPath string) error {
+	if err := os.Rename(srcPath, destPath); err == nil {
+		return nil
+	}
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return fmt.Errorf("打开上传的升级包失败: %w", err)
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("创建上传升级临时文件失败: %w", err)
+	}
+	written, copyErr := io.Copy(dst, io.LimitReader(src, MaxDownloadBytes+1))
+	if copyErr == nil && written > MaxDownloadBytes {
+		copyErr = fmt.Errorf("升级包过大（最大 %d MB）", MaxDownloadBytes>>20)
+	}
+	if copyErr == nil {
+		copyErr = dst.Sync()
+	}
+	closeErr := dst.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return fmt.Errorf("保存上传的升级包失败: %w", closeErr)
+	}
+	return nil
+}
+
+func (m *Manager) runUpload(ctx context.Context, uploadPath string, job uploadJob) {
+	m.setStatus(func(status *Status) {
+		status.State = StateChecking
+		status.Message = "正在校验上传的升级包…"
+		status.Percent = 0
+		status.Error = ""
+	})
+	m.logger.Info("正在校验上传的升级包",
+		"asset", job.AssetName,
+		"expected_size", job.ExpectedSize,
+		"expected_sha256", job.ExpectedSHA256,
+	)
+	digest, size, err := hashFileLimited(uploadPath, MaxDownloadBytes)
+	if err != nil {
+		m.failStage("校验上传的升级包", err)
+		return
+	}
+	if job.ExpectedSize > 0 && size != job.ExpectedSize {
+		m.failStage("校验升级包大小", fmt.Errorf("升级包大小校验失败：期望 %d 字节，实际 %d 字节", job.ExpectedSize, size))
+		return
+	}
+	if job.ExpectedSHA256 != "" && !strings.EqualFold(job.ExpectedSHA256, digest) {
+		m.failStage("校验上传的升级包", fmt.Errorf("升级包校验失败：期望 %s，实际 %s（已上传 %d 字节）", job.ExpectedSHA256, digest, size))
+		return
+	}
+	if job.ExpectedSHA256 == "" && job.ExpectedSize <= 0 {
+		m.logger.Warn("上传的升级包未提供校验值，无法校验内容完整性", "asset", job.AssetName)
+	}
+	m.logger.Info("上传的升级包完整性校验通过",
+		"asset", job.AssetName,
+		"size", size,
+		"sha256", digest,
+	)
+
+	label, err := PlatformLabel(m.goos, m.goarch)
+	if err != nil {
+		m.failStage("校验升级包平台", err)
+		return
+	}
+	name := job.AssetName
+	if name == "" {
+		name = job.FileName
+	}
+	if name == "" {
+		name = filepath.Base(uploadPath)
+	}
+	name = sanitizeUploadFileName(name)
+	if name == "" {
+		m.failStage("校验升级包平台", errors.New("升级包文件名无效"))
+		return
+	}
+	if detected := detectAssetPlatformLabel(name); detected != "" && detected != label {
+		m.failStage("校验升级包平台", fmt.Errorf("上传的升级包与当前平台（%s）不匹配：%s", label, name))
+		return
+	}
+	extractName := sniffArchiveAssetName(uploadPath, name)
+	version := NormalizeVersion(job.Version)
+	if version == "" {
+		if detected := versionFromAssetName(name); detected != "" {
+			version = detected
+			m.setStatus(func(status *Status) {
+				status.LatestVersion = version
+				status.UpdateAvailable = CompareVersions(version, m.currentVersion) > 0
+			})
+		}
+	}
+	m.installPackage(ctx, installRequest{
+		ArchivePath:   uploadPath,
+		AssetName:     extractName,
+		TargetVersion: version,
+	})
+}
+
+func hashFileLimited(filePath string, limit int64) (string, int64, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return "", 0, fmt.Errorf("打开上传的升级包失败: %w", err)
+	}
+	defer file.Close()
+	hasher := sha256.New()
+	written, err := io.Copy(hasher, io.LimitReader(file, limit+1))
+	if err != nil {
+		return "", written, fmt.Errorf("读取上传的升级包失败: %w", err)
+	}
+	if written > limit {
+		return "", written, fmt.Errorf("升级包过大（最大 %d MB）", limit>>20)
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), written, nil
+}
+
+func sanitizeUploadFileName(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	value = strings.ReplaceAll(value, "\\", "/")
+	value = filepath.Base(value)
+	if value == "." || value == "/" || value == "" {
+		return ""
+	}
+	return value
+}
+
+var assetPlatformLabels = []string{
+	"linux-amd64",
+	"linux-arm64",
+	"linux-arm",
+	"darwin-amd64",
+	"darwin-arm64",
+	"windows-amd64",
+	"windows-arm64",
+}
+
+func detectAssetPlatformLabel(name string) string {
+	lower := strings.ToLower(name)
+	for _, label := range assetPlatformLabels {
+		if assetMatchesPlatform(lower, label) {
+			return label
+		}
+	}
+	return ""
+}
+
+func sniffArchiveAssetName(path, original string) string {
+	lower := strings.ToLower(original)
+	if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip") {
+		return original
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return original
+	}
+	defer file.Close()
+	var header [4]byte
+	n, _ := io.ReadFull(file, header[:])
+	if n >= 2 && header[0] == 0x1f && header[1] == 0x8b {
+		return original + ".tar.gz"
+	}
+	if n >= 4 && header[0] == 'P' && header[1] == 'K' && (header[2] == 3 || header[2] == 5) && (header[3] == 4 || header[3] == 6) {
+		return original + ".zip"
+	}
+	return original
+}
+
+var assetVersionPattern = regexp.MustCompile(`(?i)v?([0-9]+\.[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?)`)
+
+func versionFromAssetName(name string) string {
+	matches := assetVersionPattern.FindStringSubmatch(name)
+	if len(matches) < 2 {
+		return ""
+	}
+	return NormalizeVersion(matches[1])
 }
 
 func (m *Manager) setStatus(mutate func(*Status)) {
@@ -414,34 +798,6 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		)
 	}
 
-	rawExePath, err := m.exePath()
-	if err != nil {
-		m.failStage("定位当前程序", fmt.Errorf("无法定位当前程序文件: %w", err))
-		return
-	}
-	exePath, err := resolveExecutablePath(rawExePath)
-	if err != nil {
-		m.failStage("定位当前程序", err)
-		return
-	}
-	exeDir := filepath.Dir(exePath)
-	backupPath := exePath + ".bak"
-	m.logger.Info("已确定升级目标",
-		"path", exePath,
-		"backup", backupPath,
-		"dir", exeDir,
-	)
-	m.setStatus(func(status *Status) {
-		status.State = StateChecking
-		status.Message = "正在备份当前版本…"
-	})
-	m.logger.Info("正在备份当前程序", "path", exePath, "backup", backupPath)
-	if err := backupCurrentExecutable(exePath, backupPath); err != nil {
-		m.failStage("备份当前程序", fmt.Errorf("备份当前版本失败，已取消升级: %w", err))
-		return
-	}
-	m.logger.Info("已备份当前程序", "backup", backupPath, "version", m.currentVersion)
-
 	tempDir, err := os.MkdirTemp("", "minihomemusic-update-*")
 	if err != nil {
 		m.failStage("创建升级临时目录", fmt.Errorf("创建升级临时目录失败: %w", err))
@@ -552,12 +908,58 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		break
 	}
 
+	m.installPackage(ctx, installRequest{
+		ArchivePath:   archivePath,
+		AssetName:     asset.Name,
+		TargetVersion: result.LatestVersion,
+	})
+}
+
+type installRequest struct {
+	ArchivePath   string
+	AssetName     string
+	TargetVersion string
+}
+
+// installPackage extracts and verifies a downloaded or uploaded upgrade
+// package, replaces the running executable and requests a restart. Any failure
+// after replacing the executable rolls back to the previous version.
+func (m *Manager) installPackage(ctx context.Context, req installRequest) {
+	rawExePath, err := m.exePath()
+	if err != nil {
+		m.failStage("定位当前程序", fmt.Errorf("无法定位当前程序文件: %w", err))
+		return
+	}
+	exePath, err := resolveExecutablePath(rawExePath)
+	if err != nil {
+		m.failStage("定位当前程序", err)
+		return
+	}
+	exeDir := filepath.Dir(exePath)
+	backupPath := exePath + ".bak"
+	m.logger.Info("已确定升级目标",
+		"path", exePath,
+		"backup", backupPath,
+		"dir", exeDir,
+	)
+	m.setStatus(func(status *Status) {
+		status.State = StateChecking
+		status.Message = "正在备份当前版本…"
+		status.Percent = 100
+	})
+	m.logger.Info("正在备份当前程序", "path", exePath, "backup", backupPath)
+	if err := backupCurrentExecutable(exePath, backupPath); err != nil {
+		m.failStage("备份当前程序", fmt.Errorf("备份当前版本失败，已取消升级: %w", err))
+		return
+	}
+	m.logger.Info("已备份当前程序", "backup", backupPath, "version", m.currentVersion)
+
 	m.setStatus(func(status *Status) {
 		status.State = StateInstalling
 		status.Percent = 100
 		status.Message = "正在安装新版本…"
 	})
-	m.logger.Info("开始安装升级包", "asset", asset.Name, "target", exePath)
+	m.logger.Info("开始安装升级包", "asset", req.AssetName, "target", exePath)
 
 	exeTempFile, err := os.CreateTemp(exeDir, ".minihomemusic-update-*")
 	if err != nil {
@@ -567,8 +969,8 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 	exeTempPath := exeTempFile.Name()
 	_ = exeTempFile.Close()
 	defer os.Remove(exeTempPath)
-	m.logger.Info("正在解压升级包", "asset", asset.Name, "temp", exeTempPath)
-	if err := ExtractExecutable(archivePath, asset.Name, exeTempPath, m.goos); err != nil {
+	m.logger.Info("正在解压升级包", "asset", req.AssetName, "temp", exeTempPath)
+	if err := ExtractExecutable(req.ArchivePath, req.AssetName, exeTempPath, m.goos); err != nil {
 		m.failStage("解压升级包", err)
 		return
 	}
@@ -596,14 +998,14 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 		configBackupPath = configPath + ".bak"
 		m.logger.Info("配置文件备份完成", "backup", configBackupPath)
 	}
-	m.logger.Info("正在写入升级回退标记", "from", m.currentVersion, "to", result.LatestVersion)
+	m.logger.Info("正在写入升级回退标记", "from", m.currentVersion, "to", req.TargetVersion)
 	if err := WritePendingUpgrade(PendingUpgrade{
 		ExePath:          exePath,
 		BackupPath:       backupPath,
 		ConfigPath:       configPath,
 		ConfigBackupPath: configBackupPath,
 		FromVersion:      m.currentVersion,
-		ToVersion:        result.LatestVersion,
+		ToVersion:        req.TargetVersion,
 	}); err != nil {
 		m.failStage("写入升级回退信息", fmt.Errorf("写入升级回退信息失败，已取消升级: %w", err))
 		return
@@ -625,7 +1027,7 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 	m.logger.Info("程序文件替换完成",
 		"path", exePath,
 		"from", m.currentVersion,
-		"to", result.LatestVersion,
+		"to", req.TargetVersion,
 	)
 
 	m.setStatus(func(status *Status) {
@@ -635,8 +1037,8 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 	})
 	m.logger.Info("升级包已安装，准备重启服务",
 		"from", m.currentVersion,
-		"to", result.LatestVersion,
-		"asset", asset.Name,
+		"to", req.TargetVersion,
+		"asset", req.AssetName,
 		"path", exePath,
 	)
 
@@ -688,8 +1090,8 @@ func (m *Manager) run(ctx context.Context, sourceURL string) {
 	m.emitEvent("completed")
 	m.logger.Info("升级完成，重启请求已发送",
 		"from", m.currentVersion,
-		"to", result.LatestVersion,
-		"asset", asset.Name,
+		"to", req.TargetVersion,
+		"asset", req.AssetName,
 		"path", exePath,
 	)
 }
