@@ -437,6 +437,8 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 
 	// Native voice plugins
 	mux.HandleFunc("GET /api/voice/plugins", s.handleVoicePluginsList)
+	mux.HandleFunc("GET /api/voice/plugins/shared", s.handleVoicePluginSharedGet)
+	mux.HandleFunc("POST /api/voice/plugins/shared/save", s.handleVoicePluginSharedSave)
 	mux.HandleFunc("POST /api/voice/plugins/save", s.handleVoicePluginSave)
 	mux.HandleFunc("POST /api/voice/plugins/upload", s.handleVoicePluginUpload)
 	mux.HandleFunc("POST /api/voice/plugins/toggle", s.handleVoicePluginToggle)

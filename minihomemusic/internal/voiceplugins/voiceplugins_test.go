@@ -423,3 +423,105 @@ func TestRunTimeout(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestRunContinuesToOtherPluginsAfterFailure(t *testing.T) {
+	m := newTestManager(t)
+	failing, err := m.Save("failing-plugin", "failing.js", `module.exports = {
+  name: "失败插件",
+  commands: [
+    { id: "fail", match: "测试回退", handler() { throw new Error("第一个插件失败"); } },
+    { id: "onlyfail", match: "只有失败", handler() { throw new Error("只有这个失败"); } },
+    { id: "empty", match: "空结果回退", handler() { return ""; } },
+    { id: "silent", match: "全部静默", handler() { return ""; } }
+  ]
+};`, nil)
+	if err != nil {
+		t.Fatalf("save failing plugin: %v", err)
+	}
+	dynamicFail, err := m.Save("dynamic-fail-plugin", "dynamic-fail.js", `module.exports = {
+  name: "动态失败插件",
+  matchQuery(ctx, query) {
+    if (query === "动态回退") { throw new Error("动态匹配失败"); }
+    if (query === "未知指令回退") { return { id: "missing-command" }; }
+    return null;
+  },
+  commands: [{ id: "placeholder", match: "占位指令", handler() { return "placeholder"; } }]
+};`, nil)
+	if err != nil {
+		t.Fatalf("save dynamic failing plugin: %v", err)
+	}
+	success, err := m.Save("success-plugin", "success.js", `module.exports = {
+  name: "成功插件",
+  commands: [
+    { id: "fallback", match: "测试回退", handler() { return "第二个插件成功"; } },
+    { id: "dynamic", match: "动态回退", handler() { return "动态回退成功"; } },
+    { id: "unknown", match: "未知指令回退", handler() { return "未知指令成功"; } },
+    { id: "afterempty", match: "空结果回退", handler() { return "空结果后插件成功"; } }
+  ]
+};`, nil)
+	if err != nil {
+		t.Fatalf("save success plugin: %v", err)
+	}
+	device := DeviceInfo{DID: "did-1", Name: "测试音箱"}
+
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"测试回退", "第二个插件成功"},
+		{"动态回退", "动态回退成功"},
+		{"未知指令回退", "未知指令成功"},
+		{"空结果回退", "空结果后插件成功"},
+	} {
+		onMatchedCalls := 0
+		res, err := m.Run(context.Background(), tc.query, device, RunOptions{
+			OnMatched: func() { onMatchedCalls++ },
+		})
+		if err != nil {
+			t.Fatalf("Run(%q): %v", tc.query, err)
+		}
+		if !res.Matched || res.PluginID != success.ID || res.PluginName != "成功插件" ||
+			res.Result != tc.want || res.Error != "" {
+			t.Fatalf("Run(%q) = %+v, want fallback success %q", tc.query, res, tc.want)
+		}
+		if onMatchedCalls != 1 {
+			t.Fatalf("Run(%q) OnMatched calls = %d, want 1", tc.query, onMatchedCalls)
+		}
+	}
+
+	// If every matching plugin stays silent, the first silent match is returned
+	// without an error.
+	res, err := m.Run(context.Background(), "全部静默", device, RunOptions{})
+	if err != nil {
+		t.Fatalf("Run(silent): %v", err)
+	}
+	if !res.Matched || res.PluginID != failing.ID || res.CommandID != "silent" || res.Result != "" || res.Error != "" {
+		t.Fatalf("silent result = %+v", res)
+	}
+
+	// When every matching plugin fails, the first failure is reported.
+	res, err = m.Run(context.Background(), "只有失败", device, RunOptions{})
+	if err != nil {
+		t.Fatalf("Run(only failure): %v", err)
+	}
+	if !res.Matched || res.PluginID != failing.ID || res.CommandID != "onlyfail" ||
+		res.Result != "" || !strings.Contains(res.Error, "只有这个失败") {
+		t.Fatalf("all failures result = %+v", res)
+	}
+
+	// Explicit single-plugin tests still see that plugin's error.
+	res, err = m.Run(context.Background(), "测试回退", device, RunOptions{OnlyPluginID: failing.ID})
+	if err != nil {
+		t.Fatalf("Run(only failing): %v", err)
+	}
+	if !res.Matched || res.PluginID != failing.ID || !strings.Contains(res.Error, "第一个插件失败") {
+		t.Fatalf("only failing plugin result = %+v", res)
+	}
+	res, err = m.Run(context.Background(), "动态回退", device, RunOptions{OnlyPluginID: dynamicFail.ID})
+	if err != nil {
+		t.Fatalf("Run(only dynamic failing): %v", err)
+	}
+	if !res.Matched || res.PluginID != dynamicFail.ID || !strings.Contains(res.Error, "动态匹配失败") {
+		t.Fatalf("only dynamic failing plugin result = %+v", res)
+	}
+}

@@ -35,6 +35,7 @@ import type {
   VoicePluginInfo,
   VoicePluginsResponse,
   VoicePluginSavePayload,
+  VoicePluginSharedConfig,
   VoicePluginTestResponse,
 } from './types'
 
@@ -369,6 +370,9 @@ export const api = {
       '/api/voice/plugins/test',
       jsonBody(id ? { query, id } : { query }),
     ),
+  listVoicePluginShared: () => request<VoicePluginSharedConfig>('/api/voice/plugins/shared'),
+  saveVoicePluginShared: (payload: VoicePluginSharedConfig) =>
+    request<VoicePluginSharedConfig>('/api/voice/plugins/shared/save', jsonBody(payload)),
 
   play: (payload: PlayPayload) => request<PlayerState>('/api/player/play', jsonBody(payload)),
   pause: () => request<PlayerState>('/api/player/pause', { method: 'POST' }),

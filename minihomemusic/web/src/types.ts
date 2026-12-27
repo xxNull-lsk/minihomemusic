@@ -379,6 +379,30 @@ export interface VoicePluginDevice {
   controllable?: boolean
 }
 
+export interface VoicePluginSharedDevice {
+  plugin_id: string
+  plugin_name?: string
+  entity_id: string
+  name?: string
+  target?: string
+  domain?: string
+}
+
+export interface VoicePluginSharedGroup {
+  name: string
+  devices: VoicePluginSharedDevice[]
+}
+
+export interface VoicePluginSharedScene {
+  name: string
+  steps: string[]
+}
+
+export interface VoicePluginSharedConfig {
+  groups: VoicePluginSharedGroup[]
+  scenes: VoicePluginSharedScene[]
+}
+
 export interface DownloadResponse {
   ok: boolean
   directory: string

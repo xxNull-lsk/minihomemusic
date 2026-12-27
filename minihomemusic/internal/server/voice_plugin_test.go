@@ -150,3 +150,37 @@ func TestVoiceAutoDownloadUsesMusicFreePlugin(t *testing.T) {
 		assertSpeakerStreamURL(t, env.srv, call.URL, cfg.Hostname, state.Track.StreamURL)
 	}
 }
+
+func TestVoicePluginFailureFallsBackToNextPlugin(t *testing.T) {
+	env := newTestEnv(t)
+	devices := &fakeDeviceService{configured: true}
+	env.srv.setDeviceService(devices)
+
+	const failingScript = `module.exports = {
+  name: "失败插件",
+  commands: [{ id: "open", match: "打开客厅灯", handler() { throw new Error("第一个插件失败"); } }]
+};`
+	if _, err := env.srv.voicePlugins.Save("", "failing.js", failingScript, nil); err != nil {
+		t.Fatalf("save failing voice plugin: %v", err)
+	}
+	const fallbackScript = `module.exports = {
+  name: "后备插件",
+  commands: [{ id: "open", match: "打开客厅灯", handler() { return "已由后备插件打开"; } }]
+};`
+	if _, err := env.srv.voicePlugins.Save("", "fallback.js", fallbackScript, nil); err != nil {
+		t.Fatalf("save fallback voice plugin: %v", err)
+	}
+
+	device := model.Device{DID: "did-1", DeviceID: "dev-1", Name: "客厅音箱"}
+	ctx := context.WithValue(context.Background(), voiceAuditContextKey{}, voiceAuditInfo{source: "speaker", nativeAnswer: "没有发现可操作的设备"})
+	intent, result, err := env.srv.handleVoiceQuery(ctx, device, "打开客厅灯", env.store.Get())
+	if err != nil || intent != "voice_plugin" || result != "已由后备插件打开" {
+		t.Fatalf("handleVoiceQuery = %q / %q / %v", intent, result, err)
+	}
+	devices.mu.Lock()
+	ttsCalls := append([]string(nil), devices.ttsCalls...)
+	devices.mu.Unlock()
+	if len(ttsCalls) != 1 || ttsCalls[0] != "did-1:已由后备插件打开" {
+		t.Fatalf("tts calls = %+v", ttsCalls)
+	}
+}

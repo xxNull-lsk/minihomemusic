@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -109,6 +110,72 @@ func (s *Server) handleVoicePluginsList(w http.ResponseWriter, _ *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": s.voicePlugins.List()})
+}
+
+func (s *Server) handleVoicePluginSharedGet(w http.ResponseWriter, _ *http.Request) {
+	if s.voicePlugins == nil {
+		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.voicePlugins.SharedConfig())
+}
+
+func (s *Server) handleVoicePluginSharedSave(w http.ResponseWriter, r *http.Request) {
+	if s.voicePlugins == nil {
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypePlugin,
+			Action:  "voice_shared_save",
+			Status:  auditlog.StatusFailure,
+			Message: "保存跨插件语音配置失败：语音插件系统不可用",
+			Meta:    map[string]any{"reason": "plugins_unavailable"},
+		})
+		writeError(w, http.StatusServiceUnavailable, "语音插件系统不可用")
+		return
+	}
+	var body voiceplugins.SharedConfig
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	saved, err := s.voicePlugins.SetSharedConfig(body)
+	if err != nil {
+		redactedErr := redact.Text(err.Error())
+		s.logger.Warn("保存跨插件语音配置失败", "error", redactedErr)
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypePlugin,
+			Action:  "voice_shared_save",
+			Status:  auditlog.StatusFailure,
+			Message: "保存跨插件语音配置失败：" + redactedErr,
+			Meta: map[string]any{
+				"groups": len(body.Groups), "scenes": len(body.Scenes), "error": redactedErr,
+			},
+		})
+		writeError(w, http.StatusBadRequest, redactedErr)
+		return
+	}
+	groupNames := make([]string, 0, len(saved.Groups))
+	for _, group := range saved.Groups {
+		groupNames = append(groupNames, group.Name)
+	}
+	sceneNames := make([]string, 0, len(saved.Scenes))
+	for _, scene := range saved.Scenes {
+		sceneNames = append(sceneNames, scene.Name)
+	}
+	s.logger.Info("跨插件语音配置已保存", "groups", len(saved.Groups), "scenes", len(saved.Scenes))
+	s.recordAudit(r, auditlog.Entry{
+		Type:   auditlog.TypePlugin,
+		Action: "voice_shared_save",
+		Status: auditlog.StatusSuccess,
+		Message: fmt.Sprintf("保存跨插件语音配置：%d 个设备组，%d 个情景模式",
+			len(saved.Groups), len(saved.Scenes)),
+		Meta: map[string]any{
+			"groups":      len(saved.Groups),
+			"scenes":      len(saved.Scenes),
+			"group_names": groupNames,
+			"scene_names": sceneNames,
+		},
+	})
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (s *Server) handleVoicePluginSave(w http.ResponseWriter, r *http.Request) {

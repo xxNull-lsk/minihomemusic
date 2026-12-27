@@ -138,14 +138,18 @@ type indexFile struct {
 
 // Manager owns installed voice plugin scripts, metadata and JS runtimes.
 type Manager struct {
-	dir       string
-	indexPath string
-	logger    *slog.Logger
+	dir        string
+	indexPath  string
+	sharedPath string
+	logger     *slog.Logger
 
 	mu             sync.RWMutex
 	records        []*pluginRecord
 	runtimes       map[string]*pluginRuntime
 	seededBuiltins map[string]struct{}
+
+	sharedMu sync.RWMutex
+	shared   SharedConfig
 
 	clientMu sync.RWMutex
 	client   *http.Client
@@ -172,6 +176,7 @@ func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
 	m := &Manager{
 		dir:            abs,
 		indexPath:      filepath.Join(abs, "voice_plugins.json"),
+		sharedPath:     filepath.Join(abs, "shared.json"),
 		logger:         logger,
 		records:        []*pluginRecord{},
 		runtimes:       make(map[string]*pluginRuntime),
@@ -184,6 +189,7 @@ func New(dir, proxy string, logger *slog.Logger) (*Manager, error) {
 	if err := m.load(); err != nil {
 		return nil, err
 	}
+	m.loadShared()
 	m.seedBuiltins()
 	return m, nil
 }
@@ -732,12 +738,46 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-// Run matches normalized voice query against enabled voice plugins in
-// installation order and executes the first matching command.
+// Run matches normalized voice query against configured cross-plugin scenes
+// and groups first, then enabled voice plugins in installation order. It
+// executes the first matching command that produces a non-empty result. A
+// plugin that fails to match (dynamic matcher error), fails while executing,
+// or returns an empty result does not stop the search: later plugins are still
+// tried. If no plugin produces a non-empty result, the first failure is
+// returned; otherwise the first silent match is returned.
 func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, opts RunOptions) (ExecResult, error) {
+	return m.run(ctx, rawQuery, device, opts, runFlags{
+		allowSharedScenes: true,
+		allowSharedGroups: true,
+	})
+}
+
+func (m *Manager) run(ctx context.Context, rawQuery string, device DeviceInfo, opts RunOptions, flags runFlags) (ExecResult, error) {
 	normalized := NormalizeQuery(rawQuery)
 	if normalized == "" {
 		return ExecResult{}, nil
+	}
+
+	onMatchedFired := false
+	fireOnMatched := func() {
+		if onMatchedFired || opts.OnMatched == nil {
+			return
+		}
+		onMatchedFired = true
+		opts.OnMatched()
+	}
+
+	if strings.TrimSpace(opts.OnlyPluginID) == "" {
+		if flags.allowSharedScenes {
+			if res, ok := m.runSharedScene(ctx, device, normalized, fireOnMatched); ok {
+				return res, nil
+			}
+		}
+		if flags.allowSharedGroups {
+			if res, ok := m.runSharedGroup(ctx, device, normalized, fireOnMatched); ok {
+				return res, nil
+			}
+		}
 	}
 
 	m.mu.RLock()
@@ -773,6 +813,36 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 	}
 	m.mu.RUnlock()
 
+	var firstFailure *ExecResult
+	var firstEmpty *ExecResult
+	recordFailure := func(pluginID, pluginName, commandID, message string) {
+		sanitized := m.sanitizePluginError(pluginID, message)
+		if m.logger != nil {
+			m.logger.Warn("语音插件失败，继续尝试其他插件",
+				"plugin_id", pluginID,
+				"plugin", pluginName,
+				"command_id", commandID,
+				"error", sanitized,
+			)
+		}
+		if firstFailure != nil {
+			return
+		}
+		firstFailure = &ExecResult{
+			Matched:    true,
+			PluginID:   pluginID,
+			PluginName: pluginName,
+			CommandID:  commandID,
+			Error:      sanitized,
+		}
+	}
+	recordEmpty := func(res *ExecResult) {
+		if firstEmpty == nil {
+			copy := *res
+			firstEmpty = &copy
+		}
+	}
+
 	for _, rt := range candidates {
 		if rt == nil || rt.compileErr != nil || len(rt.commands) == 0 {
 			continue
@@ -788,17 +858,11 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 			if matchErr != nil {
 				cancel()
 				rt.mu.Unlock()
-				return ExecResult{
-					Matched:    true,
-					PluginID:   rt.pluginID,
-					PluginName: rt.meta.Name,
-					Error:      m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」匹配失败: %s", rt.meta.Name, matchErr.Error())),
-				}, nil
+				recordFailure(rt.pluginID, rt.meta.Name, "", fmt.Sprintf("语音插件「%s」匹配失败: %s", rt.meta.Name, matchErr.Error()))
+				continue
 			}
 			if matched {
-				if opts.OnMatched != nil {
-					opts.OnMatched()
-				}
+				fireOnMatched()
 				var cmd *compiledCommand
 				for i := range rt.commands {
 					if rt.commands[i].ID == cmdID {
@@ -809,16 +873,16 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 				if cmd == nil {
 					cancel()
 					rt.mu.Unlock()
-					return ExecResult{
-						Matched:    true,
-						PluginID:   rt.pluginID,
-						PluginName: rt.meta.Name,
-						Error:      m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」匹配到未知指令: %s", rt.meta.Name, cmdID)),
-					}, nil
+					recordFailure(rt.pluginID, rt.meta.Name, "", fmt.Sprintf("语音插件「%s」匹配到未知指令: %s", rt.meta.Name, cmdID))
+					continue
 				}
 				result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)
 				cancel()
 				rt.mu.Unlock()
+				if err != nil {
+					recordFailure(rt.pluginID, rt.meta.Name, cmd.ID, fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error()))
+					continue
+				}
 				res := ExecResult{
 					Matched:    true,
 					PluginID:   rt.pluginID,
@@ -826,9 +890,9 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 					CommandID:  cmd.ID,
 					Result:     result,
 				}
-				if err != nil {
-					res.Result = ""
-					res.Error = m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error()))
+				if strings.TrimSpace(result) == "" {
+					recordEmpty(&res)
+					continue
 				}
 				return res, nil
 			}
@@ -837,19 +901,23 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 			// Plugins with a dynamic matcher own their full matching logic.
 			continue
 		}
+		unlocked := false
 		for i := range rt.commands {
 			cmd := &rt.commands[i]
 			matched, arg, matchArgs := matchCommand(cmd, normalized)
 			if !matched {
 				continue
 			}
-			if opts.OnMatched != nil {
-				opts.OnMatched()
-			}
+			fireOnMatched()
 			execCtx, cancel := context.WithTimeout(ctx, timeout)
 			result, err := executeCommand(m, rt, cmd, execCtx, rawQuery, normalized, arg, matchArgs, device)
 			cancel()
 			rt.mu.Unlock()
+			unlocked = true
+			if err != nil {
+				recordFailure(rt.pluginID, rt.meta.Name, cmd.ID, fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error()))
+				break
+			}
 			res := ExecResult{
 				Matched:    true,
 				PluginID:   rt.pluginID,
@@ -857,13 +925,21 @@ func (m *Manager) Run(ctx context.Context, rawQuery string, device DeviceInfo, o
 				CommandID:  cmd.ID,
 				Result:     result,
 			}
-			if err != nil {
-				res.Result = ""
-				res.Error = m.sanitizePluginError(rt.pluginID, fmt.Sprintf("语音插件「%s」执行失败: %s", rt.meta.Name, err.Error()))
+			if strings.TrimSpace(result) == "" {
+				recordEmpty(&res)
+				break
 			}
 			return res, nil
 		}
-		rt.mu.Unlock()
+		if !unlocked {
+			rt.mu.Unlock()
+		}
+	}
+	if firstFailure != nil {
+		return *firstFailure, nil
+	}
+	if firstEmpty != nil {
+		return *firstEmpty, nil
 	}
 	return ExecResult{}, nil
 }
