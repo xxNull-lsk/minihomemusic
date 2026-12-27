@@ -1,8 +1,52 @@
 {
   "name": "MiniHomeMusic",
-  "latest_version": "1.0.35",
-  "updated_at": "2026-12-26T10:11:10.931Z",
+  "latest_version": "1.0.36",
+  "updated_at": "2026-12-27T05:45:13.625Z",
   "versions": [
+    {
+      "version": "1.0.36",
+      "tag_name": "v1.0.36",
+      "name": "v1.0.36",
+      "published_at": "2026-12-27T05:45:13.625Z",
+      "notes": "**新增功能**\n- 新增内置的米家语音控制插件，登录小米账号后可直接发现并控制米家设备（MIoT），无需额外接入 Home Assistant。\n- 新增内置的 NEXHOME 语音控制插件，可通过语音控制或查询 NEXHOME 平台中的设备。\n- 新增跨插件情景模式与跨插件设备组，可将不同语音插件中的设备组合起来，用一条语音指令统一执行。\n- 系统日志新增归档功能，支持手动归档和按 1 至 365 天周期自动归档，并可在日志页面分页查看、查询和下载归档日志，支持 JSONL、JSON、CSV 格式。\n- 系统日志新增临时访问链接：查看或下载原始日志前需先生成链接，链接 15 分钟内有效，过期后需重新生成。\n\n**改进与优化**\n- Home Assistant 语音插件支持一条语音指令同时操作多个设备，并支持设备分组和更复杂的语音指令。\n- 语音指令匹配新增跨插件情景模式和跨插件设备组的优先匹配；某个插件匹配或执行失败、或返回空结果时，会继续尝试后续插件。\n- Home Assistant 插件详情页重新划分为“连接配置”“语音指令关键词”“设备与别名”“测试语音指令”等分组，设备刷新、别名保存和指令测试入口更清晰。\n- 内置的 Home Assistant、NEXHOME、米家语音插件随程序自动预置，首次启动时默认未启用，可在“系统设置 → 语音插件”中按需启用。\n- 跨插件设备组和情景模式支持持久化保存，重启后配置仍会保留。",
+      "assets": [
+        {
+          "name": "minihomemusic-v1.0.36-linux-amd64.tar.gz",
+          "size": 6941029,
+          "sha256": "16c896478af95593b74fc9e427bec4cbbf5256ffc4e423715a22a2d941631291"
+        },
+        {
+          "name": "minihomemusic-v1.0.36-linux-arm64.tar.gz",
+          "size": 6372706,
+          "sha256": "99f2221f12b53f915adbb59c3078ff412377384481ff97d37276c83f1ddc4240"
+        },
+        {
+          "name": "minihomemusic-v1.0.36-linux-arm.tar.gz",
+          "size": 6549888,
+          "sha256": "55de5ac4f2549639246fcf57196c3597a73e235802f3003a7c0fcecb2cfb2bcc"
+        },
+        {
+          "name": "minihomemusic-v1.0.36-darwin-amd64.tar.gz",
+          "size": 7044093,
+          "sha256": "9ac7736d8e33d028b11014fd7ef8692961d51962046ec7113a037e01881010b0"
+        },
+        {
+          "name": "minihomemusic-v1.0.36-darwin-arm64.tar.gz",
+          "size": 6613391,
+          "sha256": "ea439686cce185d472bb29ce433e1942be600fd20692d79c71794039bdf092c9"
+        },
+        {
+          "name": "minihomemusic-v1.0.36-windows-amd64.zip",
+          "size": 7051731,
+          "sha256": "62306e1936ad35ca18925996e66b6d2a5e787ba93381c775e0111b541a27d828"
+        },
+        {
+          "name": "minihomemusic-v1.0.36-windows-arm64.zip",
+          "size": 6406250,
+          "sha256": "f626ed3b9190bd4f20998d928159d337f919759e8c76dba54279970a9d142f92"
+        }
+      ]
+    },
     {
       "version": "1.0.35",
       "tag_name": "v1.0.35",
