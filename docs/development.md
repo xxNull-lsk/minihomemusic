@@ -421,7 +421,7 @@ MiniHomeMusic 支持 MusicFree 格式的 JS 插件（CommonJS 脚本）作为在
 
 ### 语音插件
 
-MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令；完整的脚本接口、匹配规则、`ctx` 辅助方法、配置项/动态匹配与开发示例见 `docs/voice-plugin-development.md` 和 `examples/voice-plugins/simple-example.js`（随发布包附带）。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。列表仅展示名称、版本、状态与简要说明，并直接提供启用、编辑、删除操作；点击“详情 / 配置”进入独立详情页面，详情页面使用“基本信息 / 插件配置 / 语音指令 / 配置帮助”标签页分开显示，避免内容过长。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。
+MiniHomeMusic 支持用 JavaScript（CommonJS）脚本扩展小爱语音口令；完整的脚本接口、匹配规则、`ctx` 辅助方法、配置项/动态匹配与开发示例见 `docs/voice-plugin-development.md` 和 `examples/voice-plugins/simple-example.js`（随发布包附带）。在“系统设置 → 语音插件”中可查看插件列表、新增 / 编辑或粘贴脚本、上传本地 `.js` / `.cjs` 文件、启用 / 禁用、删除，并输入一句话直接测试匹配与执行结果。列表仅展示名称、版本、状态与简要说明，并直接提供启用、编辑、删除操作；点击“详情 / 配置”进入独立详情页面，详情页面使用“基本信息 / 插件配置 / 语音指令 / 配置帮助”标签页分开显示，避免内容过长。脚本与元数据保存在配置目录的 `voice_plugins/` 下：脚本文件为 `<plugin_id>.js`（权限 `0600`），元数据索引为 `voice_plugins.json`，单个脚本大小上限 256KB。用户插件可在脚本 `module.exports` 顶层声明 `update_check_url`（版本清单 JSON 或直接返回 `.js` / `.cjs` 的最新脚本，检查时比较脚本 `version`）手动检查更新与升级；内置插件直接比较程序内嵌版本，可在“自动升级内置语音插件”（默认开启）开启时于启动或重新开启时自动升级，也可手动升级；升级均保留启用状态和配置值，版本检查地址以新版本脚本为准。
 
 脚本使用 CommonJS 格式（`module.exports = {...}` 或 `exports...`），示例如下：
 
@@ -682,13 +682,16 @@ module.exports = {
 | `POST` / `GET` | `/api/xiaomi/qr/start`、`/api/xiaomi/qr/status` | 创建米家扫码登录二维码 / 轮询扫码状态 |
 | `POST` | `/api/voice/command` | 模拟语音口令（与对话轮询共用匹配 / 执行逻辑，便于测试） |
 | `GET` | `/api/voice/plugins` | 列出语音插件（返回 `{plugins: VoicePluginInfo[]}`） |
-| `POST` | `/api/voice/plugins/save` | 新增或更新语音插件，请求体 `{id?, file_name?, script, enabled?}`，返回 `{plugin}`；脚本无效时返回 400 与编译错误 |
+| `POST` | `/api/voice/plugins/save` | 新增或更新语音插件，请求体 `{id?, file_name?, script, enabled?}`，返回 `{plugin}`；版本检查地址写在脚本的 `update_check_url` 字段中；脚本无效时返回 400 与编译错误 |
 | `POST` | `/api/voice/plugins/upload` | 上传本地 `.js` / `.cjs` 文件（multipart 字段 `file`），返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/toggle` | 启用 / 禁用语音插件，请求体 `{id, enabled}`，返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/variables` | 保存语音插件配置项，请求体 `{id, variables}`，返回 `{plugin}` |
 | `POST` | `/api/voice/plugins/action` | 调用插件 `configActions` 配置操作（如 `list_devices`），请求体 `{id, action, params?}`，返回 `{result}` |
 | `POST` | `/api/voice/plugins/remove` | 删除语音插件，请求体 `{id}`，返回 `{ok: true}` |
 | `POST` | `/api/voice/plugins/test` | 测试语音口令匹配与执行，请求体 `{query, id?}`，返回 `{matched, plugin_id?, plugin_name?, command_id?, result?, error?, hint?}`；传入 `id` 时即使插件已禁用也会测试该插件，不传时测试已启用插件；执行错误通过 `error` 返回且 HTTP 状态为 200 |
+| `POST` | `/api/voice/plugins/check-update` | 检查语音插件更新，请求体 `{id}`，返回 `{plugin_id, current_version?, latest_version?, update_available, builtin?, update_check_url?, notes?}`；内置插件比较程序内嵌版本，用户插件请求脚本中声明的 `update_check_url`（未声明返回 400，检查/下载/校验失败返回 502） |
+| `POST` | `/api/voice/plugins/upgrade` | 升级语音插件，请求体 `{id}`，返回 `{plugin}`；内置插件使用程序内嵌脚本，用户插件重新读取版本清单并下载校验新脚本后替换；保留启用状态、配置值与安装时间，版本检查地址以新脚本中的 `update_check_url` 为准（脚本未声明 URL 或已是最新版本返回 400，不存在返回 404，检查/下载/编译失败返回 502） |
+| `POST` | `/api/voice/plugins/restore-builtin` | 恢复被删除的内置语音插件，请求体 `{id?}`；不传 `id` 恢复全部缺失的内置插件并返回 `{plugins}`，传 `id` 返回 `{plugin}` |
 | `GET` | `/api/voice/plugins/shared` | 读取跨插件设备组与情景模式配置，返回 `{groups, scenes}` |
 | `POST` | `/api/voice/plugins/shared/save` | 保存跨插件设备组与情景模式，请求体 `{groups: [{name, devices: [{plugin_id, plugin_name?, entity_id, name?, target?, domain?}]}], scenes: [{name, aliases?: [string], steps: [{command, condition?: {type: "time_range", start: "HH:MM", end: "HH:MM"}}], exit_steps?: [{command, condition?}]}]}`（`steps` / `exit_steps` 也兼容旧的纯字符串数组形式，`exit_steps` 省略或为空表示退出时不执行动作，时间段均为 24 小时制 `HH:MM`，`aliases` 为可选触发别名且不能与其他情景名称或别名重复），返回规范化后的 `{groups, scenes}` |
 | `POST` | `/api/ai/test` | 检测当前 / 已保存的 AI 大模型配置 |

@@ -31,15 +31,16 @@ const (
 )
 
 type pluginMeta struct {
-	Name          string
-	Version       string
-	Author        string
-	Description   string
-	Help          *HelpInfo
-	Timeout       time.Duration
-	Variables     []UserVariable
-	ConfigActions []string
-	Commands      []CommandInfo
+	Name           string
+	Version        string
+	Author         string
+	Description    string
+	UpdateCheckURL string
+	Help           *HelpInfo
+	Timeout        time.Duration
+	Variables      []UserVariable
+	ConfigActions  []string
+	Commands       []CommandInfo
 }
 
 type compiledCommand struct {
@@ -192,6 +193,13 @@ var exports = module.exports;
 		Author:      jsStringProp(defObj, "author"),
 		Description: jsStringProp(defObj, "description"),
 		Timeout:     defaultTimeout,
+	}
+	if rawCheckURL := jsStringProp(defObj, "update_check_url"); rawCheckURL != "" {
+		checkURL, err := normalizeUpdateCheckURL(rawCheckURL)
+		if err != nil {
+			return nil, fmt.Errorf("update_check_url 无效：%w", err)
+		}
+		meta.UpdateCheckURL = checkURL
 	}
 	if timeoutMS, ok := jsIntProp(defObj, "timeout_ms"); ok && timeoutMS > 0 {
 		meta.Timeout = clampDuration(time.Duration(timeoutMS)*time.Millisecond, 100*time.Millisecond, maxTimeout)

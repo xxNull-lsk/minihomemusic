@@ -383,7 +383,6 @@ export interface VoicePluginSavePayload {
   file_name?: string
   script: string
   enabled?: boolean
-  update_check_url?: string
 }
 
 export interface VoicePluginUpdateCheck {

@@ -96,6 +96,7 @@ func TestVoicePluginUpdateSettingsAndAPI(t *testing.T) {
 
 func TestVoicePluginUserUpdateCheckAndUpgradeAPI(t *testing.T) {
 	env := newTestEnv(t)
+	var pluginV2Script string
 	var fixture *httptest.Server
 	fixture = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -103,11 +104,7 @@ func TestVoicePluginUserUpdateCheckAndUpgradeAPI(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, `{"version":"1.2.0","url":"/plugin.js","file_name":"user-plugin-v2.js","notes":"修复问题"}`)
 		case "/plugin.js":
-			_, _ = io.WriteString(w, `module.exports = {
-  name: "用户插件 v2",
-  version: "1.2.0",
-  commands: [{ id: "hello", match: "你好", handler() { return "你好 v2"; } }]
-};`)
+			_, _ = io.WriteString(w, pluginV2Script)
 		default:
 			http.NotFound(w, r)
 		}
@@ -115,10 +112,21 @@ func TestVoicePluginUserUpdateCheckAndUpgradeAPI(t *testing.T) {
 	defer fixture.Close()
 
 	checkURL := fixture.URL + "/latest.json"
+	pluginV2Script = fmt.Sprintf(`module.exports = {
+  name: "用户插件 v2",
+  version: "1.2.0",
+  update_check_url: %q,
+  commands: [{ id: "hello", match: "你好", handler() { return "你好 v2"; } }]
+};`, checkURL)
+	v1Script := fmt.Sprintf(`module.exports = {
+  name: "用户插件",
+  version: "1.0.0",
+  update_check_url: %q,
+  commands: [{ id: "hello", match: "你好", handler() { return "你好"; } }]
+};`, checkURL)
 	saveResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
-		"file_name":        "user-plugin.js",
-		"script":           `module.exports = { name: "用户插件", version: "1.0.0", commands: [{ id: "hello", match: "你好", handler() { return "你好"; } }] };`,
-		"update_check_url": checkURL,
+		"file_name": "user-plugin.js",
+		"script":    v1Script,
 	})
 	env.expectStatus(saveResp, http.StatusOK)
 	saved := decodeBody[struct {
@@ -155,27 +163,32 @@ func TestVoicePluginUserUpdateCheckAndUpgradeAPI(t *testing.T) {
 	noURL := env.request(http.MethodPost, "/api/voice/plugins/check-update", map[string]any{"id": saved.ID + "-missing"})
 	env.expectStatus(noURL, http.StatusNotFound)
 
+	// An external update_check_url in the save payload is ignored; only the
+	// script-declared field controls update checks.
 	plainResp := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
-		"file_name": "plain.js",
-		"script":    `module.exports = { name: "普通插件", version: "1.0.0", commands: [{ id: "x", match: "指令", handler() { return "x"; } }] };`,
+		"file_name":        "plain.js",
+		"script":           `module.exports = { name: "普通插件", version: "1.0.0", commands: [{ id: "x", match: "指令", handler() { return "x"; } }] };`,
+		"update_check_url": checkURL,
 	})
 	env.expectStatus(plainResp, http.StatusOK)
 	plain := decodeBody[struct {
 		Plugin voiceplugins.PluginInfo `json:"plugin"`
 	}](t, plainResp).Plugin
+	if plain.UpdateCheckURL != "" {
+		t.Fatalf("external update_check_url should be ignored: %+v", plain)
+	}
 	missingURLCheck := env.request(http.MethodPost, "/api/voice/plugins/check-update", map[string]any{"id": plain.ID})
 	env.expectStatus(missingURLCheck, http.StatusBadRequest)
-	if !strings.Contains(string(missingURLCheck.Body), "版本检查 URL") {
+	if !strings.Contains(string(missingURLCheck.Body), "update_check_url") {
 		t.Fatalf("missing URL check body = %s", missingURLCheck.Body)
 	}
 	invalidURL := env.request(http.MethodPost, "/api/voice/plugins/save", map[string]any{
-		"id":               plain.ID,
-		"file_name":        "plain.js",
-		"script":           `module.exports = { name: "普通插件", version: "1.0.0", commands: [{ id: "x", match: "指令", handler() { return "x"; } }] };`,
-		"update_check_url": "ftp://example.com/plugin.js",
+		"id":        plain.ID,
+		"file_name": "plain.js",
+		"script":    `module.exports = { name: "普通插件", version: "1.0.0", update_check_url: "ftp://example.com/plugin.js", commands: [{ id: "x", match: "指令", handler() { return "x"; } }] };`,
 	})
 	env.expectStatus(invalidURL, http.StatusBadRequest)
-	if !strings.Contains(string(invalidURL.Body), "版本检查 URL") {
+	if !strings.Contains(string(invalidURL.Body), "update_check_url") {
 		t.Fatalf("invalid URL body = %s", invalidURL.Body)
 	}
 }

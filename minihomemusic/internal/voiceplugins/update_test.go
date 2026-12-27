@@ -106,11 +106,7 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	const v2Script = `module.exports = {
-  name: "测试插件 v2",
-  version: "1.2.0",
-  commands: [{ id: "new", match: "新指令", handler() { return "new result"; } }]
-};`
+	var v2Script, directV2Script string
 	var fixture *httptest.Server
 	fixture = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -120,11 +116,7 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 		case "/scripts/plugin-v2.js":
 			_, _ = io.WriteString(w, v2Script)
 		case "/direct.js":
-			_, _ = io.WriteString(w, `module.exports = {
-  name: "直接脚本插件",
-  version: "2.0.0",
-  commands: [{ id: "direct", match: "直接指令", handler() { return "direct"; } }]
-};`)
+			_, _ = io.WriteString(w, directV2Script)
 		default:
 			http.NotFound(w, r)
 		}
@@ -132,17 +124,35 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 	defer fixture.Close()
 
 	checkURL := fixture.URL + "/manifest.json"
+	directURL := fixture.URL + "/direct.js"
+	v2Script = fmt.Sprintf(`module.exports = {
+  name: "测试插件 v2",
+  version: "1.2.0",
+  update_check_url: %q,
+  commands: [{ id: "new", match: "新指令", handler() { return "new result"; } }]
+};`, checkURL)
+	directV2Script = fmt.Sprintf(`module.exports = {
+  name: "直接脚本插件",
+  version: "2.0.0",
+  update_check_url: %q,
+  commands: [{ id: "direct", match: "直接指令", handler() { return "direct"; } }]
+};`, directURL)
+
 	disabled := false
-	info, err := m.SavePlugin("", "my-plugin.js", `module.exports = {
+	info, err := m.Save("", "my-plugin.js", fmt.Sprintf(`module.exports = {
   name: "测试插件",
   version: "1.0.0",
+  update_check_url: %q,
   commands: [{ id: "old", match: "旧指令", handler() { return "old result"; } }]
-};`, &disabled, &checkURL)
+};`, checkURL), &disabled)
 	if err != nil {
-		t.Fatalf("SavePlugin: %v", err)
+		t.Fatalf("Save: %v", err)
 	}
 	if info.UpdateCheckURL != checkURL || info.Builtin || info.UpdateAvailable {
 		t.Fatalf("saved plugin info = %+v", info)
+	}
+	if rawIndex, err := os.ReadFile(m.indexPath); err != nil || strings.Contains(string(rawIndex), "update_check_url") {
+		t.Fatalf("index should not persist update_check_url: %s, %v", rawIndex, err)
 	}
 	if _, err := m.SetVariables(info.ID, map[string]string{"endpoint": "http://local"}); err != nil {
 		t.Fatalf("SetVariables: %v", err)
@@ -176,32 +186,39 @@ func TestUserPluginUpdateCheckAndUpgrade(t *testing.T) {
 	}
 
 	// Check URL pointing directly at a JS script is also supported.
-	directURL := fixture.URL + "/direct.js"
-	direct, err := m.SavePlugin("", "direct.js", `module.exports = {
+	direct, err := m.Save("", "direct.js", fmt.Sprintf(`module.exports = {
   name: "直接脚本插件",
   version: "1.0.0",
+  update_check_url: %q,
   commands: [{ id: "direct", match: "直接指令", handler() { return "old"; } }]
-};`, nil, &directURL)
+};`, directURL), nil)
 	if err != nil {
-		t.Fatalf("SavePlugin direct: %v", err)
+		t.Fatalf("Save direct: %v", err)
 	}
 	checkDirect, err := m.CheckUpdate(context.Background(), direct.ID)
 	if err != nil || !checkDirect.UpdateAvailable || checkDirect.LatestVersion != "2.0.0" {
 		t.Fatalf("direct CheckUpdate = %+v, %v", checkDirect, err)
 	}
 	upgradedDirect, err := m.Upgrade(context.Background(), direct.ID)
-	if err != nil || upgradedDirect.Version != "2.0.0" {
+	if err != nil || upgradedDirect.Version != "2.0.0" || upgradedDirect.UpdateCheckURL != directURL {
 		t.Fatalf("direct Upgrade = %+v, %v", upgradedDirect, err)
 	}
 
-	// Validation and empty URL clearing.
-	bad := "ftp://example.com/plugin.js"
-	if _, err := m.SavePlugin("", "bad.js", "module.exports = { commands: [{ match: 'x', handler() { return 'x'; } }] };", nil, &bad); err == nil ||
-		!strings.Contains(err.Error(), "版本检查 URL") {
-		t.Fatalf("SavePlugin bad URL err = %v", err)
+	// update_check_url is validated when the script is saved.
+	if _, err := m.Save("", "bad.js", `module.exports = {
+  name: "坏插件",
+  version: "1.0.0",
+  update_check_url: "ftp://example.com/plugin.js",
+  commands: [{ match: "x", handler() { return "x"; } }]
+};`, nil); err == nil || !strings.Contains(err.Error(), "update_check_url") {
+		t.Fatalf("Save bad URL err = %v", err)
 	}
-	empty := ""
-	cleared, err := m.SavePlugin(direct.ID, "", upgradedDirect.Script, nil, &empty)
+	// Removing update_check_url from the script disables update checks.
+	cleared, err := m.Save(direct.ID, "", `module.exports = {
+  name: "直接脚本插件",
+  version: "2.1.0",
+  commands: [{ id: "direct", match: "直接指令", handler() { return "direct"; } }]
+};`, nil)
 	if err != nil || cleared.UpdateCheckURL != "" {
 		t.Fatalf("clear update URL = %+v, %v", cleared, err)
 	}

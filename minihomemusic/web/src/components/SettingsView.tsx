@@ -209,6 +209,7 @@ function formatSessionExpiry(value?: string): string {
 const VOICE_PLUGIN_EXAMPLE = String.raw`module.exports = {
   name: "我的语音插件",
   version: "1.0.0",
+  // update_check_url: "https://example.com/voice-plugins/my-voice-plugin.json",
   author: "allan",
   description: "用 JS 扩展语音指令",
   timeout_ms: 30000,
@@ -1148,7 +1149,6 @@ export function SettingsView({
   const [voiceEditorTarget, setVoiceEditorTarget] = useState<VoicePluginInfo | null>(null)
   const [voiceScript, setVoiceScript] = useState('')
   const [voiceFileName, setVoiceFileName] = useState('')
-  const [voiceCheckUrl, setVoiceCheckUrl] = useState('')
   const [voiceEditorFileLabel, setVoiceEditorFileLabel] = useState('')
   const [voiceEditorError, setVoiceEditorError] = useState('')
   const [voiceEditorBusy, setVoiceEditorBusy] = useState(false)
@@ -2462,7 +2462,6 @@ export function SettingsView({
     setVoiceEditorTarget(null)
     setVoiceScript('')
     setVoiceFileName('')
-    setVoiceCheckUrl('')
     setVoiceEditorFileLabel('')
     setVoiceEditorError('')
   }
@@ -3381,7 +3380,6 @@ export function SettingsView({
     setVoiceEditorTarget(plugin)
     setVoiceScript(plugin.script || '')
     setVoiceFileName(plugin.file_name || '')
-    setVoiceCheckUrl(plugin.update_check_url || '')
     setVoiceEditorFileLabel(plugin.file_name || '')
     setVoiceEditorError('')
   }
@@ -3392,7 +3390,6 @@ export function SettingsView({
     setVoiceEditorTarget(null)
     setVoiceEditorError('')
     setVoiceEditorFileLabel('')
-    setVoiceCheckUrl('')
   }
 
   const handleVoiceEditorFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -3433,7 +3430,6 @@ export function SettingsView({
         ...(wasEdit && target ? { id: target.id } : {}),
         file_name: voiceFileName.trim() || undefined,
         script: voiceScript,
-        ...(wasEdit && target?.builtin ? {} : { update_check_url: voiceCheckUrl.trim() }),
         ...(wasEdit && target ? { enabled: target.enabled } : {}),
       })
       const name = result.plugin?.name || target?.name || '语音插件'
@@ -3441,7 +3437,6 @@ export function SettingsView({
       setVoiceEditorTarget(null)
       setVoiceEditorError('')
       setVoiceEditorFileLabel('')
-      setVoiceCheckUrl('')
       onToast('success', wasEdit ? `语音插件「${name}」已保存` : `语音插件「${name}」已创建`)
       await loadVoicePlugins()
     } catch (err) {
@@ -7479,27 +7474,6 @@ export function SettingsView({
                     : '文件名仅用于列表展示和默认插件名称；留空会自动生成。'}
                 </small>
               </label>
-              {!voiceEditorTarget?.builtin ? (
-                <label className="field">
-                  <span>版本检查 URL（可选）</span>
-                  <input
-                    type="url"
-                    value={voiceCheckUrl}
-                    onChange={(event) => {
-                      setVoiceCheckUrl(event.target.value)
-                      setVoiceEditorError('')
-                    }}
-                    placeholder="https://example.com/my-voice-plugin.json"
-                    spellCheck={false}
-                    disabled={voiceEditorBusy}
-                  />
-                  <small>
-                    用户安装的插件可填写版本检查地址。该地址可以直接返回最新版 .js 插件脚本，也可以返回 JSON 版本信息（例如{' '}
-                    <code>{'{ "version": "1.2.0", "url": "https://example.com/my-voice-plugin.js", "notes": "更新说明" }'}</code>
-                    ）。检测到更高版本后，插件列表会出现“升级”按钮。
-                  </small>
-                </label>
-              ) : null}
               <label className="field">
                 <span>插件内容（JavaScript）</span>
                 <textarea
@@ -7530,7 +7504,8 @@ export function SettingsView({
                   <code>ctx.http.post(url, body?, options?)</code>、<code>ctx.log(...)</code>。
                   脚本顶层可用 <code>userVariables</code> 声明配置项，通过
                   <code>timeout_ms</code> 配置执行超时时间，通过 <code>help</code> 提供插件详情页的
-                  “配置帮助”内容。
+                  “配置帮助”内容；在脚本顶层声明 <code>update_check_url</code>（http/https 地址，可返回 JSON 版本清单或最新脚本）
+                  即可在插件列表检查更新和升级。
                 </div>
               </details>
               {voiceEditorError ? (

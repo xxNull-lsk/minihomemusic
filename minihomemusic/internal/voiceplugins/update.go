@@ -17,9 +17,9 @@ import (
 )
 
 var (
-	// ErrUpdateCheckURLMissing is returned when a user plugin has no version
-	// check URL configured.
-	ErrUpdateCheckURLMissing = errors.New("该语音插件未配置版本检查 URL")
+	// ErrUpdateCheckURLMissing is returned when a plugin script does not
+	// declare update_check_url.
+	ErrUpdateCheckURLMissing = errors.New("插件脚本未声明 update_check_url")
 	// ErrNoUpdateAvailable is returned when a plugin is already up to date.
 	ErrNoUpdateAvailable = errors.New("语音插件已是最新版本")
 )
@@ -226,7 +226,7 @@ func (m *Manager) fetchPluginUpdate(ctx context.Context, info PluginInfo) (plugi
 
 // CheckUpdate reports whether a newer version is available for a plugin.
 // Built-in plugins are compared against the bundled script version; user
-// plugins fetch their configured version check URL.
+// plugins fetch the update_check_url declared in their script.
 func (m *Manager) CheckUpdate(ctx context.Context, id string) (UpdateCheckResult, error) {
 	id = strings.TrimSpace(id)
 	info, ok := m.Get(id)

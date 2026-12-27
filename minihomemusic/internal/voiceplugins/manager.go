@@ -133,7 +133,6 @@ type pluginRecord struct {
 	FileName       string            `json:"file_name,omitempty"`
 	Enabled        bool              `json:"enabled"`
 	VariableValues map[string]string `json:"variable_values,omitempty"`
-	UpdateCheckURL string            `json:"update_check_url,omitempty"`
 	InstalledAt    time.Time         `json:"installed_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
 }
@@ -362,14 +361,13 @@ func generatePluginID() (string, error) {
 
 func (m *Manager) infoLocked(rec *pluginRecord, rt *pluginRuntime) PluginInfo {
 	info := PluginInfo{
-		ID:             rec.ID,
-		Name:           fallbackPluginName(rec.FileName, rec.ID),
-		FileName:       rec.FileName,
-		Enabled:        rec.Enabled,
-		Commands:       []CommandInfo{},
-		InstalledAt:    rec.InstalledAt,
-		UpdatedAt:      rec.UpdatedAt,
-		UpdateCheckURL: rec.UpdateCheckURL,
+		ID:          rec.ID,
+		Name:        fallbackPluginName(rec.FileName, rec.ID),
+		FileName:    rec.FileName,
+		Enabled:     rec.Enabled,
+		Commands:    []CommandInfo{},
+		InstalledAt: rec.InstalledAt,
+		UpdatedAt:   rec.UpdatedAt,
 	}
 	if rt != nil {
 		info.Script = rt.script
@@ -385,6 +383,7 @@ func (m *Manager) infoLocked(rec *pluginRecord, rt *pluginRuntime) PluginInfo {
 			info.Version = rt.meta.Version
 			info.Author = rt.meta.Author
 			info.Description = rt.meta.Description
+			info.UpdateCheckURL = rt.meta.UpdateCheckURL
 			info.Help = rt.meta.Help
 			info.Commands = append(info.Commands, rt.meta.Commands...)
 			if len(rt.meta.Variables) > 0 {
@@ -434,22 +433,9 @@ func (m *Manager) Get(id string) (PluginInfo, bool) {
 }
 
 // Save creates a new voice plugin or updates an existing one. The script is
-// compiled in an isolated VM before anything is persisted.
+// compiled in an isolated VM before anything is persisted. The optional
+// update_check_url field is declared inside the plugin script itself.
 func (m *Manager) Save(id, fileName, script string, enabled *bool) (PluginInfo, error) {
-	return m.SavePlugin(id, fileName, script, enabled, nil)
-}
-
-// SavePlugin is Save with an optional version check URL. A nil updateCheckURL
-// preserves the existing value; an empty string clears it.
-func (m *Manager) SavePlugin(id, fileName, script string, enabled *bool, updateCheckURL *string) (PluginInfo, error) {
-	var cleanCheckURL *string
-	if updateCheckURL != nil {
-		value, err := normalizeUpdateCheckURL(*updateCheckURL)
-		if err != nil {
-			return PluginInfo{}, err
-		}
-		cleanCheckURL = &value
-	}
 	if len(script) > MaxScriptBytes {
 		return PluginInfo{}, fmt.Errorf("语音插件脚本过大（最多 %d KB）", MaxScriptBytes/1024)
 	}
@@ -534,10 +520,6 @@ func (m *Manager) SavePlugin(id, fileName, script string, enabled *bool, updateC
 		record.Enabled = previous.Enabled
 		record.InstalledAt = previous.InstalledAt
 		record.VariableValues = cloneStringMap(previous.VariableValues)
-		record.UpdateCheckURL = previous.UpdateCheckURL
-	}
-	if cleanCheckURL != nil {
-		record.UpdateCheckURL = *cleanCheckURL
 	}
 	if enabled != nil {
 		record.Enabled = *enabled

@@ -207,11 +207,10 @@ func (s *Server) handleVoicePluginSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ID             string  `json:"id"`
-		FileName       string  `json:"file_name"`
-		Script         string  `json:"script"`
-		Enabled        *bool   `json:"enabled"`
-		UpdateCheckURL *string `json:"update_check_url"`
+		ID       string `json:"id"`
+		FileName string `json:"file_name"`
+		Script   string `json:"script"`
+		Enabled  *bool  `json:"enabled"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
@@ -222,7 +221,7 @@ func (s *Server) handleVoicePluginSave(w http.ResponseWriter, r *http.Request) {
 	if id != "" {
 		previous, hasPrevious = s.voicePlugins.Get(id)
 	}
-	info, err := s.voicePlugins.SavePlugin(id, body.FileName, body.Script, body.Enabled, body.UpdateCheckURL)
+	info, err := s.voicePlugins.Save(id, body.FileName, body.Script, body.Enabled)
 	if err != nil {
 		redactedErr := redact.Text(err.Error())
 		s.logger.Warn("保存语音插件失败", "id", id, "file", body.FileName, "error", redactedErr)
