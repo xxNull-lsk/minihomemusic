@@ -2,10 +2,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DIST_DIR="$SCRIPT_DIR/dist"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+VERSION_FILE="$ROOT_DIR/VERSION"
+DIST_ROOT="$ROOT_DIR/dist"
+DIST_DIR=""
 TARGETS=()
 BUILD_MODE="release"
 SKIP_PUB=0
+VERSION_OVERRIDE="${CLIENT_VERSION:-}"
 
 usage() {
   cat <<'EOF'
@@ -20,29 +24,40 @@ usage() {
   all       当前宿主平台 + Android
 
 选项:
-  --debug       生成 debug 构建（默认 release）
-  --skip-pub    跳过 flutter pub get
-  -h, --help    显示帮助
+  --debug            生成 debug 构建（默认 release）
+  --skip-pub         跳过 flutter pub get
+  --version X.Y.Z    指定客户端版本号（默认读取仓库根目录 VERSION）
+  -h, --help         显示帮助
 
 环境变量:
   FLUTTER=...                指定 flutter 可执行文件
+  CLIENT_VERSION=...         指定客户端版本号（等同 --version）
   JAVA_HOME=...              Android 构建使用的 JDK（推荐 JDK 17/21）
   ANDROID_HOME=...           Android SDK 路径
   PUB_HOSTED_URL=...         默认 https://pub.flutter-io.cn
   FLUTTER_STORAGE_BASE_URL=... 默认 https://storage.flutter-io.cn
 
-构建产物会复制到 client/dist/，同时打印原始 Flutter 输出路径。
+构建产物会按版本输出到仓库根目录 dist/v<版本>/，同时打印原始 Flutter 输出路径。
 EOF
 }
 
-for arg in "$@"; do
-  case "$arg" in
-    --debug) BUILD_MODE="debug" ;;
-    --skip-pub) SKIP_PUB=1 ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --debug) BUILD_MODE="debug"; shift ;;
+    --skip-pub) SKIP_PUB=1; shift ;;
+    --version)
+      if [ $# -lt 2 ]; then
+        echo "--version 需要一个版本号（如 1.0.36）" >&2
+        exit 2
+      fi
+      VERSION_OVERRIDE="$2"
+      shift 2
+      ;;
+    --version=*) VERSION_OVERRIDE="${1#*=}"; shift ;;
     -h|--help) usage; exit 0 ;;
-    host|android|linux|windows|macos|all) TARGETS+=("$arg") ;;
+    host|android|linux|windows|macos|all) TARGETS+=("$1"); shift ;;
     *)
-      echo "未知参数: $arg" >&2
+      echo "未知参数: $1" >&2
       usage >&2
       exit 2
       ;;
@@ -62,6 +77,24 @@ HOST="$(detect_host)"
 if [ "${#TARGETS[@]}" -eq 0 ]; then
   TARGETS=("host")
 fi
+
+if [ -z "$VERSION_OVERRIDE" ]; then
+  if [ ! -f "$VERSION_FILE" ]; then
+    echo "未找到版本文件：$VERSION_FILE" >&2
+    exit 1
+  fi
+  VERSION_OVERRIDE="$(tr -d '[:space:]' < "$VERSION_FILE")"
+fi
+VERSION="${VERSION_OVERRIDE#v}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "版本号格式错误: $VERSION_OVERRIDE（应为 x.y.z）" >&2
+  exit 1
+fi
+IFS='.' read -r VERSION_MAJOR VERSION_MINOR VERSION_PATCH <<< "$VERSION"
+# Keep the build number within Windows VERSIONINFO's 16-bit field limit (<= 65535)
+# while staying monotonic for x.y.z (minor/patch < 100).
+BUILD_NUMBER=$((10#$VERSION_MAJOR * 10000 + 10#$VERSION_MINOR * 100 + 10#$VERSION_PATCH))
+DIST_DIR="$DIST_ROOT/v${VERSION}"
 
 EXPANDED=()
 for target in "${TARGETS[@]}"; do
@@ -212,49 +245,99 @@ fi
 mkdir -p "$DIST_DIR"
 build_flag="--$BUILD_MODE"
 
+flutter_build() {
+  local target="$1"
+  "$FLUTTER_BIN" --no-version-check build "$target" "$build_flag" \
+    --build-name="$VERSION" \
+    --build-number="$BUILD_NUMBER" \
+    --dart-define="CLIENT_VERSION=$VERSION"
+}
+
+update_sha256sums() {
+  if ! command -v sha256sum >/dev/null 2>&1 &&
+    ! command -v shasum >/dev/null 2>&1 &&
+    ! command -v openssl >/dev/null 2>&1; then
+    return 0
+  fi
+  local tmp="$DIST_DIR/SHA256SUMS.tmp"
+  : > "$tmp"
+  local path name hash
+  for path in "$DIST_DIR"/*; do
+    [ -f "$path" ] || continue
+    name="${path##*/}"
+    case "$name" in
+      SHA256SUMS|SHA256SUMS.tmp|update.md) continue ;;
+    esac
+    if command -v sha256sum >/dev/null 2>&1; then
+      hash="$(sha256sum "$path" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+      hash="$(shasum -a 256 "$path" | awk '{print $1}')"
+    else
+      hash="$(openssl dgst -sha256 "$path" | awk '{print $NF}')"
+    fi
+    printf '%s  %s\n' "$hash" "$name" >> "$tmp"
+  done
+  mv "$tmp" "$DIST_DIR/SHA256SUMS"
+}
+
+echo "==> 客户端版本：v${VERSION}（build ${BUILD_NUMBER}）"
+
 for target in "${built_targets[@]}"; do
   echo "==> 构建 $target ($BUILD_MODE)"
   case "$target" in
     linux)
       needs_linux_tools
-      "$FLUTTER_BIN" --no-version-check build linux "$build_flag"
+      flutter_build linux
       artifact="build/linux/x64/$BUILD_MODE/bundle"
+      printf '%s\n' "$VERSION" > "$SCRIPT_DIR/$artifact/VERSION"
+      cp "$SCRIPT_DIR/linux/install.sh" "$SCRIPT_DIR/$artifact/install.sh"
+      chmod 0755 "$SCRIPT_DIR/$artifact/install.sh"
+      cp "$SCRIPT_DIR/linux/app_icon.png" "$SCRIPT_DIR/$artifact/app_icon.png"
       if [ "$BUILD_MODE" = "debug" ]; then
-        archive="$DIST_DIR/minihomemusic-client-linux-x64-debug.tar.gz"
+        archive="$DIST_DIR/minihomemusic-client-v${VERSION}-linux-x64-debug.tar.gz"
       else
-        archive="$DIST_DIR/minihomemusic-client-linux-x64.tar.gz"
+        archive="$DIST_DIR/minihomemusic-client-v${VERSION}-linux-x64.tar.gz"
       fi
       tar -czf "$archive" -C "$SCRIPT_DIR/$artifact" .
       echo "    产物: $SCRIPT_DIR/$artifact"
       echo "    打包: $archive"
       ;;
     android)
-      "$FLUTTER_BIN" --no-version-check build apk "$build_flag"
+      flutter_build apk
       apk_dir="build/app/outputs/flutter-apk"
       if [ "$BUILD_MODE" = "debug" ]; then
         source_apk="$apk_dir/app-debug.apk"
-        dest_apk="$DIST_DIR/minihomemusic-client-android-debug.apk"
+        dest_apk="$DIST_DIR/minihomemusic-client-v${VERSION}-android-debug.apk"
       else
         source_apk="$apk_dir/app-release.apk"
-        dest_apk="$DIST_DIR/minihomemusic-client-android.apk"
+        dest_apk="$DIST_DIR/minihomemusic-client-v${VERSION}-android.apk"
       fi
       cp "$SCRIPT_DIR/$source_apk" "$dest_apk"
       echo "    产物: $SCRIPT_DIR/$source_apk"
       echo "    复制: $dest_apk"
       ;;
     windows)
-      "$FLUTTER_BIN" --no-version-check build windows "$build_flag"
+      flutter_build windows
       artifact="build/windows/x64/runner/$([ "$BUILD_MODE" = "release" ] && printf 'Release' || printf 'Debug')"
-      dest="$DIST_DIR/minihomemusic-client-windows-x64"
+      printf '%s\n' "$VERSION" > "$SCRIPT_DIR/$artifact/VERSION"
+      if [ "$BUILD_MODE" = "debug" ]; then
+        dest="$DIST_DIR/minihomemusic-client-v${VERSION}-windows-x64-debug"
+      else
+        dest="$DIST_DIR/minihomemusic-client-v${VERSION}-windows-x64"
+      fi
       rm -rf "$dest"
       cp -R "$SCRIPT_DIR/$artifact" "$dest"
       echo "    产物: $SCRIPT_DIR/$artifact"
       echo "    复制: $dest"
       ;;
     macos)
-      "$FLUTTER_BIN" --no-version-check build macos "$build_flag"
+      flutter_build macos
       artifact="build/macos/Build/Products/$([ "$BUILD_MODE" = "release" ] && printf 'Release' || printf 'Debug')/minihomemusic_client.app"
-      dest="$DIST_DIR/minihomemusic-client-macos.zip"
+      if [ "$BUILD_MODE" = "debug" ]; then
+        dest="$DIST_DIR/minihomemusic-client-v${VERSION}-macos-debug.zip"
+      else
+        dest="$DIST_DIR/minihomemusic-client-v${VERSION}-macos.zip"
+      fi
       ditto -c -k --sequesterRsrc --keepParent "$SCRIPT_DIR/$artifact" "$dest"
       echo "    产物: $SCRIPT_DIR/$artifact"
       echo "    打包: $dest"
@@ -262,4 +345,6 @@ for target in "${built_targets[@]}"; do
   esac
 done
 
+update_sha256sums
 echo "完成。"
+echo "  版本目录: $DIST_DIR"

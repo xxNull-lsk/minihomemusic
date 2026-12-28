@@ -49,13 +49,14 @@ MiniHomeMusic 提供基于 Flutter 的原生客户端，支持 **Android 7.0+、
 
 ## 安装与构建
 
-普通用户可以使用 `build.sh` 生成的安装包 / 压缩包（位于 `client/dist/`）：
+普通用户可以使用 `build.sh` 生成的安装包 / 压缩包（位于仓库根目录 `dist/v<版本>/`，版本号默认取根目录 `VERSION`，产物文件名包含版本号；客户端界面「本地设置 → 关于客户端」与「后台管理 → 访问与维护」会显示该版本号）：
 
 ```bash
 cd client
 ./build.sh                # 当前系统桌面版（release）
 ./build.sh android        # Android APK
 ./build.sh all            # 当前系统桌面版 + Android APK
+./build.sh --version 1.0.36 linux
 ```
 
 也可以直接使用 Flutter 命令运行：
@@ -65,6 +66,17 @@ cd client
 flutter pub get
 flutter run -d linux      # 或 windows / macos / android
 ```
+
+### Linux 客户端安装与卸载
+
+解压 Linux 客户端压缩包后，在解压目录执行：
+
+```bash
+./install.sh          # 普通用户安装到 ~/.local/opt/minihomemusic-client
+sudo ./install.sh     # root 用户安装到 /opt/minihomemusic-client
+```
+
+安装脚本会创建开始菜单项和桌面快捷方式（`.desktop` 文件），并在安装目录生成 `uninstall.sh`。卸载时运行该脚本即可移除程序和桌面/菜单快捷方式；root 安装的 `/opt/minihomemusic-client` 需使用 `sudo /opt/minihomemusic-client/uninstall.sh`。
 
 各平台依赖：
 

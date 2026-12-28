@@ -13,37 +13,44 @@
         {
           "name": "minihomemusic-v1.0.36-linux-amd64.tar.gz",
           "size": 6941029,
-          "sha256": "16c896478af95593b74fc9e427bec4cbbf5256ffc4e423715a22a2d941631291"
+          "sha256": "16c896478af95593b74fc9e427bec4cbbf5256ffc4e423715a22a2d941631291",
+          "url": "v1.0.36/minihomemusic-v1.0.36-linux-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.36-linux-arm64.tar.gz",
           "size": 6372706,
-          "sha256": "99f2221f12b53f915adbb59c3078ff412377384481ff97d37276c83f1ddc4240"
+          "sha256": "99f2221f12b53f915adbb59c3078ff412377384481ff97d37276c83f1ddc4240",
+          "url": "v1.0.36/minihomemusic-v1.0.36-linux-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.36-linux-arm.tar.gz",
           "size": 6549888,
-          "sha256": "55de5ac4f2549639246fcf57196c3597a73e235802f3003a7c0fcecb2cfb2bcc"
+          "sha256": "55de5ac4f2549639246fcf57196c3597a73e235802f3003a7c0fcecb2cfb2bcc",
+          "url": "v1.0.36/minihomemusic-v1.0.36-linux-arm.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.36-darwin-amd64.tar.gz",
           "size": 7044093,
-          "sha256": "9ac7736d8e33d028b11014fd7ef8692961d51962046ec7113a037e01881010b0"
+          "sha256": "9ac7736d8e33d028b11014fd7ef8692961d51962046ec7113a037e01881010b0",
+          "url": "v1.0.36/minihomemusic-v1.0.36-darwin-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.36-darwin-arm64.tar.gz",
           "size": 6613391,
-          "sha256": "ea439686cce185d472bb29ce433e1942be600fd20692d79c71794039bdf092c9"
+          "sha256": "ea439686cce185d472bb29ce433e1942be600fd20692d79c71794039bdf092c9",
+          "url": "v1.0.36/minihomemusic-v1.0.36-darwin-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.36-windows-amd64.zip",
           "size": 7051731,
-          "sha256": "62306e1936ad35ca18925996e66b6d2a5e787ba93381c775e0111b541a27d828"
+          "sha256": "62306e1936ad35ca18925996e66b6d2a5e787ba93381c775e0111b541a27d828",
+          "url": "v1.0.36/minihomemusic-v1.0.36-windows-amd64.zip"
         },
         {
           "name": "minihomemusic-v1.0.36-windows-arm64.zip",
           "size": 6406250,
-          "sha256": "f626ed3b9190bd4f20998d928159d337f919759e8c76dba54279970a9d142f92"
+          "sha256": "f626ed3b9190bd4f20998d928159d337f919759e8c76dba54279970a9d142f92",
+          "url": "v1.0.36/minihomemusic-v1.0.36-windows-arm64.zip"
         }
       ]
     },
@@ -57,37 +64,44 @@
         {
           "name": "minihomemusic-v1.0.35-linux-amd64.tar.gz",
           "size": 6786321,
-          "sha256": "648d41f1844594b00e24243d745cd930ba45335d1a277d7535ad5361cdfc680e"
+          "sha256": "648d41f1844594b00e24243d745cd930ba45335d1a277d7535ad5361cdfc680e",
+          "url": "v1.0.35/minihomemusic-v1.0.35-linux-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.35-linux-arm64.tar.gz",
           "size": 6221265,
-          "sha256": "f128d859ad7cdb95d1e43e383542590ae7473998c09c5b6e66a271dcb1da4546"
+          "sha256": "f128d859ad7cdb95d1e43e383542590ae7473998c09c5b6e66a271dcb1da4546",
+          "url": "v1.0.35/minihomemusic-v1.0.35-linux-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.35-linux-arm.tar.gz",
           "size": 6401720,
-          "sha256": "99b22823191742d835a98fd0d8216c00eccd950ed08e96b06539f00d07b86188"
+          "sha256": "99b22823191742d835a98fd0d8216c00eccd950ed08e96b06539f00d07b86188",
+          "url": "v1.0.35/minihomemusic-v1.0.35-linux-arm.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.35-darwin-amd64.tar.gz",
           "size": 6888439,
-          "sha256": "e416ecfaadd849c0cb57da77c7278d670e2c2f5636cf2df7111abacd06ee4fc6"
+          "sha256": "e416ecfaadd849c0cb57da77c7278d670e2c2f5636cf2df7111abacd06ee4fc6",
+          "url": "v1.0.35/minihomemusic-v1.0.35-darwin-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.35-darwin-arm64.tar.gz",
           "size": 6460104,
-          "sha256": "bbd00aa7398f7383177fa47f99bc0d46a20d60c6059b2abc4260d95f3d8327b6"
+          "sha256": "bbd00aa7398f7383177fa47f99bc0d46a20d60c6059b2abc4260d95f3d8327b6",
+          "url": "v1.0.35/minihomemusic-v1.0.35-darwin-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.35-windows-amd64.zip",
           "size": 6894618,
-          "sha256": "385f132d63d2e376bc2c8ee8080f2b89b7ffd5e95d60e8182d2b38c3328b38d3"
+          "sha256": "385f132d63d2e376bc2c8ee8080f2b89b7ffd5e95d60e8182d2b38c3328b38d3",
+          "url": "v1.0.35/minihomemusic-v1.0.35-windows-amd64.zip"
         },
         {
           "name": "minihomemusic-v1.0.35-windows-arm64.zip",
           "size": 6251914,
-          "sha256": "cffb4ed09c139cc7bf89ecd251b83aac6f460a14977c7cf640ded7f40aa4af94"
+          "sha256": "cffb4ed09c139cc7bf89ecd251b83aac6f460a14977c7cf640ded7f40aa4af94",
+          "url": "v1.0.35/minihomemusic-v1.0.35-windows-arm64.zip"
         }
       ]
     },
@@ -101,37 +115,44 @@
         {
           "name": "minihomemusic-v1.0.34-linux-amd64.tar.gz",
           "size": 6751116,
-          "sha256": "9c52a4f03246b710aaf037b2509a65ec853affb54a44813da881a37c39849624"
+          "sha256": "9c52a4f03246b710aaf037b2509a65ec853affb54a44813da881a37c39849624",
+          "url": "v1.0.34/minihomemusic-v1.0.34-linux-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.34-linux-arm64.tar.gz",
           "size": 6190103,
-          "sha256": "0c598ed7171b60fc8167a4253fe9c32de829277995cbeac0bda982374cf5dc3b"
+          "sha256": "0c598ed7171b60fc8167a4253fe9c32de829277995cbeac0bda982374cf5dc3b",
+          "url": "v1.0.34/minihomemusic-v1.0.34-linux-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.34-linux-arm.tar.gz",
           "size": 6370572,
-          "sha256": "c1d5866835100c8317bf26639279f1f4d8153d0fb4b72c6938fc58eb5ca9bce1"
+          "sha256": "c1d5866835100c8317bf26639279f1f4d8153d0fb4b72c6938fc58eb5ca9bce1",
+          "url": "v1.0.34/minihomemusic-v1.0.34-linux-arm.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.34-darwin-amd64.tar.gz",
           "size": 6850707,
-          "sha256": "8ff37425443972f3be3de56a1a32a6aed399721b89a1deefd20075f7555d68c7"
+          "sha256": "8ff37425443972f3be3de56a1a32a6aed399721b89a1deefd20075f7555d68c7",
+          "url": "v1.0.34/minihomemusic-v1.0.34-darwin-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.34-darwin-arm64.tar.gz",
           "size": 6427693,
-          "sha256": "c901a59df96ee10fcf0112c191f3134a3c1165b0f9cda56c17533b821aad5e17"
+          "sha256": "c901a59df96ee10fcf0112c191f3134a3c1165b0f9cda56c17533b821aad5e17",
+          "url": "v1.0.34/minihomemusic-v1.0.34-darwin-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.34-windows-amd64.zip",
           "size": 6859463,
-          "sha256": "dd651aa26966c89f0765e3e58ff7331a6630766b22c887ca5c952795a8a0a417"
+          "sha256": "dd651aa26966c89f0765e3e58ff7331a6630766b22c887ca5c952795a8a0a417",
+          "url": "v1.0.34/minihomemusic-v1.0.34-windows-amd64.zip"
         },
         {
           "name": "minihomemusic-v1.0.34-windows-arm64.zip",
           "size": 6218143,
-          "sha256": "eb4a7756e2e102963210d58efe0528d65c2da1bd981c6f0e1889c08c385914d8"
+          "sha256": "eb4a7756e2e102963210d58efe0528d65c2da1bd981c6f0e1889c08c385914d8",
+          "url": "v1.0.34/minihomemusic-v1.0.34-windows-arm64.zip"
         }
       ]
     },
@@ -145,37 +166,44 @@
         {
           "name": "minihomemusic-v1.0.33-linux-amd64.tar.gz",
           "size": 7111102,
-          "sha256": "f9202d1b89368198bd3bc735a29b0881350268d9a5fd32edad6a9e984843532a"
+          "sha256": "f9202d1b89368198bd3bc735a29b0881350268d9a5fd32edad6a9e984843532a",
+          "url": "v1.0.33/minihomemusic-v1.0.33-linux-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.33-linux-arm64.tar.gz",
           "size": 6413813,
-          "sha256": "e51997523ef2a27cb6952f50d72768db5ece01fdd8a986a40996e23d7f209215"
+          "sha256": "e51997523ef2a27cb6952f50d72768db5ece01fdd8a986a40996e23d7f209215",
+          "url": "v1.0.33/minihomemusic-v1.0.33-linux-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.33-linux-arm.tar.gz",
           "size": 6771373,
-          "sha256": "613c678db2a1c26b88a7e58debcbc7618a02cf7ad624a0fa17d8a3ac3f5e569f"
+          "sha256": "613c678db2a1c26b88a7e58debcbc7618a02cf7ad624a0fa17d8a3ac3f5e569f",
+          "url": "v1.0.33/minihomemusic-v1.0.33-linux-arm.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.33-darwin-amd64.tar.gz",
           "size": 7207554,
-          "sha256": "5dea23a81911fcbf779ed7a1594834cc88483afd1f6164b77aad2ee79d857396"
+          "sha256": "5dea23a81911fcbf779ed7a1594834cc88483afd1f6164b77aad2ee79d857396",
+          "url": "v1.0.33/minihomemusic-v1.0.33-darwin-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.33-darwin-arm64.tar.gz",
           "size": 6647057,
-          "sha256": "27137d2b50f6e4717608ec79c96995e4eb530231037634c112ecb1a87228fb53"
+          "sha256": "27137d2b50f6e4717608ec79c96995e4eb530231037634c112ecb1a87228fb53",
+          "url": "v1.0.33/minihomemusic-v1.0.33-darwin-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.33-windows-amd64.zip",
           "size": 7232324,
-          "sha256": "7387da7e6507e8a131c9b6b11e02ecc346ed234c04d17c1fbfaa54f274ced883"
+          "sha256": "7387da7e6507e8a131c9b6b11e02ecc346ed234c04d17c1fbfaa54f274ced883",
+          "url": "v1.0.33/minihomemusic-v1.0.33-windows-amd64.zip"
         },
         {
           "name": "minihomemusic-v1.0.33-windows-arm64.zip",
           "size": 6457578,
-          "sha256": "a04baa9a91a7680d14e03a028c08014d0ab260a63f42246d9293b757d78a9c35"
+          "sha256": "a04baa9a91a7680d14e03a028c08014d0ab260a63f42246d9293b757d78a9c35",
+          "url": "v1.0.33/minihomemusic-v1.0.33-windows-arm64.zip"
         }
       ]
     },
@@ -189,37 +217,44 @@
         {
           "name": "minihomemusic-v1.0.32-linux-amd64.tar.gz",
           "size": 6619267,
-          "sha256": "806be927cf2034a81fb55a20d1d1e988e4148f736aac96309c3dcb6566034b0a"
+          "sha256": "806be927cf2034a81fb55a20d1d1e988e4148f736aac96309c3dcb6566034b0a",
+          "url": "v1.0.32/minihomemusic-v1.0.32-linux-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.32-linux-arm64.tar.gz",
           "size": 6072864,
-          "sha256": "96d496e70702b2d911905247dc540db544950c9580b941cd80008fea6da04ce0"
+          "sha256": "96d496e70702b2d911905247dc540db544950c9580b941cd80008fea6da04ce0",
+          "url": "v1.0.32/minihomemusic-v1.0.32-linux-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.32-linux-arm.tar.gz",
           "size": 6243882,
-          "sha256": "8d46fa34310824a175b14fdef047f28e168e6ef3a28a9fc99ee7de38e60681ba"
+          "sha256": "8d46fa34310824a175b14fdef047f28e168e6ef3a28a9fc99ee7de38e60681ba",
+          "url": "v1.0.32/minihomemusic-v1.0.32-linux-arm.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.32-darwin-amd64.tar.gz",
           "size": 6720199,
-          "sha256": "24c52fe679e6ef8e302361d86d21239541bbfe2ed0e2a466d7a36bc62bad4d82"
+          "sha256": "24c52fe679e6ef8e302361d86d21239541bbfe2ed0e2a466d7a36bc62bad4d82",
+          "url": "v1.0.32/minihomemusic-v1.0.32-darwin-amd64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.32-darwin-arm64.tar.gz",
           "size": 6303091,
-          "sha256": "556874f9da3bcc768bf9000c1347fdad5bfdd926f0653b1fc89ec4753f23cc7a"
+          "sha256": "556874f9da3bcc768bf9000c1347fdad5bfdd926f0653b1fc89ec4753f23cc7a",
+          "url": "v1.0.32/minihomemusic-v1.0.32-darwin-arm64.tar.gz"
         },
         {
           "name": "minihomemusic-v1.0.32-windows-amd64.zip",
           "size": 6726764,
-          "sha256": "10760628f8ef3f098722bd97baa41f0f0d1f9c900e8ca2e12bad921f121254e2"
+          "sha256": "10760628f8ef3f098722bd97baa41f0f0d1f9c900e8ca2e12bad921f121254e2",
+          "url": "v1.0.32/minihomemusic-v1.0.32-windows-amd64.zip"
         },
         {
           "name": "minihomemusic-v1.0.32-windows-arm64.zip",
           "size": 6096167,
-          "sha256": "38d4d13d3cc54b5b7c1de3287ffcb13fe039060aa2ca7daae65c868d1888da45"
+          "sha256": "38d4d13d3cc54b5b7c1de3287ffcb13fe039060aa2ca7daae65c868d1888da45",
+          "url": "v1.0.32/minihomemusic-v1.0.32-windows-arm64.zip"
         }
       ]
     }

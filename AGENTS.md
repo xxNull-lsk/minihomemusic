@@ -44,8 +44,10 @@ Flutter client (from `client/`, requires Flutter 3.35+):
 ```bash
 flutter analyze
 flutter test
-./build.sh linux        # or android / all; artifacts go to client/dist/
+./build.sh linux        # or android / all; artifacts go to repo-root dist/v<version>/ with versioned names
 ```
+
+`client/build.sh` reads the repo-root `VERSION` by default (or accepts `--version X.Y.Z` / `CLIENT_VERSION`), injects it via Flutter `--build-name`/`--build-number` and `--dart-define=CLIENT_VERSION`, and also writes `SHA256SUMS` in the version directory. The Linux client tarball includes `client/linux/install.sh` and `app_icon.png`; `install.sh` installs to `~/.local/opt/minihomemusic-client` for normal users or `/opt/minihomemusic-client` for root, creates menu/desktop `.desktop` entries, and writes `uninstall.sh` into the install directory.
 
 Run a built binary:
 
@@ -54,7 +56,7 @@ Run a built binary:
 # flags: -config -listen -port -version (music directory comes from setting.json / settings API); env MINIHOMEMUSIC_* (legacy MIMUSIC_* still read)
 ```
 
-Packaging (from repo root): `./package.sh` (or `make package`) builds the frontend once and cross-compiles all supported platforms by default (Linux amd64/arm64/armv7, macOS amd64/arm64, Windows amd64/arm64) into `dist/minihomemusic-v<ver>-<platform>` raw binaries plus `.tar.gz`/`.zip` release archives, a host symlink when applicable, and `SHA256SUMS`. Pass targets such as `./package.sh linux/arm64 windows/amd64`, `TARGETS=...`, `host`, or `GOOS/GOARCH` to build a subset. It also increments the last number in root `VERSION` on success — be aware of this side effect. Build version is injected via `-X main.version=$(VERSION)`.
+Packaging (from repo root): `./package.sh` (or `make package`) builds the frontend once and cross-compiles all supported platforms by default (Linux amd64/arm64/armv7, macOS amd64/arm64, Windows amd64/arm64) into release archives under `dist/v<version>/`, per-version `SHA256SUMS`/`update.md`, and root-level `dist/updates.json` (asset entries carry relative `url` paths) and `dist/update.md`. The client build outputs into the same `dist/v<version>/` directory. Pass targets such as `./package.sh linux/arm64 windows/amd64`, `TARGETS=...`, `host`, or `GOOS/GOARCH` to build a subset. It also increments the last number in root `VERSION` on success — be aware of this side effect — and syncs `client/pubspec.yaml` and `client/lib/app_info.dart` to the new version. Build version is injected via `-X main.version=$(VERSION)`.
 
 Build tooling expectations: Go 1.24+ and Node.js 20+. There is no frontend test runner or linter configured; `npm run build` performs the TypeScript check (`tsc --noEmit`) and Vite build.
 

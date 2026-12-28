@@ -3,7 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$ROOT_DIR/minihomemusic"
-DIST_DIR="$ROOT_DIR/dist"
+DIST_ROOT="$ROOT_DIR/dist"
+DIST_DIR=""
 VERSION_FILE="$ROOT_DIR/VERSION"
 CHANGELOG_FILE="$ROOT_DIR/update.md"
 ALL_TARGETS="linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
@@ -51,11 +52,12 @@ usage() {
      生成当前版本的更新记录，并打印出来等待确认；
      可在确认提示中直接确认、编辑或重新生成（--yes 可跳过确认）；
   2. 构建前端并交叉编译各平台发布包；
-  3. 打包产物只保留部署压缩包（.tar.gz / .zip）、updates.json、update.md
-     与 SHA256SUMS，不保留独立可执行文件；
-  4. 生成/更新仓库根目录和 dist/ 下的 updates.json（记录每个版本的更新内容），
-     以及仓库根目录和 dist/ 下的 update.md（记录所有历史版本更新内容）；
-  5. 更新 VERSION，提交当前改动（提交信息为更新内容）并创建本地 tag v<版本>。
+  3. 服务端发布产物输出到根目录 dist/v<版本>/，只保留部署压缩包（.tar.gz / .zip）
+     与版本目录内的 SHA256SUMS、update.md，不保留独立可执行文件；
+     客户端通过 client/build.sh 构建时也会输出到同一个 dist/v<版本>/ 目录；
+  4. 生成/更新仓库根目录和 dist/ 下的 updates.json（记录每个版本的更新内容与相对下载地址），
+     以及仓库根目录、dist/ 和各版本目录下的 update.md（记录所有历史版本更新内容）；
+  5. 更新 VERSION 与客户端版本信息，提交当前改动（提交信息为更新内容）并创建本地 tag v<版本>。
 
 环境变量:
   PACKAGE_YES=1          跳过更新记录确认（等同 --yes）
@@ -651,15 +653,17 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const [outPath, versionArg, notesPath, distDir, ...assetNames] = process.argv.slice(2);
+const [outPath, versionArg, notesPath, distRoot, versionDirArg, ...assetNames] = process.argv.slice(2);
 const version = String(versionArg || '').replace(/^v/i, '').trim();
 if (!version) {
   console.error('missing version');
   process.exit(1);
 }
+const versionDir = String(versionDirArg || `v${version}`).replace(/^\/+|\/+$/g, '');
+const versionDistDir = path.join(distRoot, versionDir);
 const notes = fs.readFileSync(notesPath, 'utf8').trim();
 let existing = null;
-for (const candidate of [outPath, path.join(distDir, 'updates.json')]) {
+for (const candidate of [outPath, path.join(distRoot, 'updates.json')]) {
   if (!candidate || !fs.existsSync(candidate)) continue;
   try {
     const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
@@ -694,7 +698,7 @@ function sha256File(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 const sums = new Map();
-const sumsPath = path.join(distDir, 'SHA256SUMS');
+const sumsPath = path.join(versionDistDir, 'SHA256SUMS');
 if (fs.existsSync(sumsPath)) {
   for (const line of fs.readFileSync(sumsPath, 'utf8').split(/\r?\n/)) {
     const match = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
@@ -705,7 +709,7 @@ const assets = [];
 for (const rawName of assetNames) {
   const name = path.basename(String(rawName || '').trim());
   if (!name) continue;
-  const full = path.join(distDir, name);
+  const full = path.join(versionDistDir, name);
   if (!fs.existsSync(full)) {
     console.error(`missing artifact: ${name}`);
     process.exit(1);
@@ -715,6 +719,7 @@ for (const rawName of assetNames) {
     name,
     size: stat.size,
     sha256: sums.get(name) || sha256File(full),
+    url: `${versionDir}/${name}`,
   });
 }
 function isDeployArchive(name) {
@@ -723,9 +728,22 @@ function isDeployArchive(name) {
 }
 const versions = (existing ? existing.versions : [])
   .filter((item) => item && String(item.version || '').replace(/^v/i, '') !== version)
-  .map((item) => (Array.isArray(item.assets)
-    ? { ...item, assets: item.assets.filter((asset) => asset && isDeployArchive(asset.name)) }
-    : item));
+  .map((item) => {
+    if (!item) return item;
+    const itemVersion = String(item.version || '').replace(/^v/i, '').trim();
+    if (!Array.isArray(item.assets)) return item;
+    const itemAssets = item.assets
+      .filter((asset) => asset && isDeployArchive(asset.name))
+      .map((asset) => {
+        if (typeof asset !== 'object' || asset.url || asset.browser_download_url || asset.download_url) {
+          return asset;
+        }
+        const baseName = path.basename(String(asset.name || '').trim());
+        if (!baseName || !itemVersion) return asset;
+        return { ...asset, url: `v${itemVersion}/${baseName}` };
+      });
+    return { ...item, assets: itemAssets };
+  });
 const now = new Date().toISOString();
 versions.push({
   version,
@@ -744,8 +762,8 @@ const output = {
 };
 fs.writeFileSync(outPath, JSON.stringify(output, null, 2) + '\n');
 JS
-  "$NODE_BIN" "$script" "$index_path" "$version" "$notes_file" "$DIST_DIR" "${SHA_FILES[@]}"
-  cp "$index_path" "$DIST_DIR/updates.json"
+  "$NODE_BIN" "$script" "$index_path" "$version" "$notes_file" "$DIST_ROOT" "v${version}" "${SHA_FILES[@]}"
+  cp "$index_path" "$DIST_ROOT/updates.json"
 }
 
 finalize_git_release() {
@@ -775,6 +793,34 @@ finalize_git_release() {
     git -C "$ROOT_DIR" tag -a "$tag" -m "$notes"
   fi
   echo "  本地 tag：${tag}"
+}
+
+sync_client_version_files() {
+  local version="$1"
+  local major minor patch build_number
+  IFS='.' read -r major minor patch <<< "$version"
+  build_number=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))
+  local app_info="$ROOT_DIR/client/lib/app_info.dart"
+  if [ -f "$app_info" ]; then
+    cat > "$app_info" <<EOF
+// 默认值与仓库根目录 VERSION 保持一致；使用 build.sh / package.sh 构建时会通过
+// --dart-define=CLIENT_VERSION 注入当前版本号。
+const String kClientVersion = String.fromEnvironment(
+  'CLIENT_VERSION',
+  defaultValue: '$version',
+);
+EOF
+  fi
+  local pubspec="$ROOT_DIR/client/pubspec.yaml"
+  if [ -f "$pubspec" ]; then
+    local tmp="$pubspec.tmp"
+    awk -v ver="$version+$build_number" '
+      BEGIN { done = 0 }
+      /^version:[[:space:]]/ && !done { print "version: " ver; done = 1; next }
+      { print }
+    ' "$pubspec" > "$tmp"
+    mv "$tmp" "$pubspec"
+  fi
 }
 
 TARGET_INPUTS=()
@@ -848,6 +894,7 @@ if [ -n "$VERSION_OVERRIDE" ]; then
 else
   NEXT_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
 fi
+DIST_DIR="$DIST_ROOT/v${NEXT_VERSION}"
 
 WORK_DIR="$(mktemp -d)"
 cleanup() {
@@ -969,7 +1016,7 @@ echo "==> 示例语音插件：examples/voice-plugins/（开发说明与 simple-
   PATH="$(dirname "$NPM_BIN"):$PATH" "$NPM_BIN" run build
 )
 
-mkdir -p "$DIST_DIR"
+mkdir -p "$DIST_ROOT" "$DIST_DIR"
 BUILD_ROOT="$WORK_DIR/build"
 PKG_ROOT_BASE="$WORK_DIR/pkg"
 mkdir -p "$BUILD_ROOT" "$PKG_ROOT_BASE"
@@ -1079,35 +1126,41 @@ rm -f "$DIST_DIR/minihomemusic"
 if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1; then
   SHA_TMP="$DIST_DIR/SHA256SUMS.tmp"
   : > "$SHA_TMP"
-  (
-    cd "$DIST_DIR"
-    for name in "${SHA_FILES[@]}"; do
-      hash="$(sha256_of "$DIST_DIR/$name")"
-      printf '%s  %s\n' "$hash" "$name" >> "$SHA_TMP"
-    done
-  )
+  for existing in "$DIST_DIR"/*; do
+    [ -f "$existing" ] || continue
+    name="${existing##*/}"
+    case "$name" in
+      SHA256SUMS|SHA256SUMS.tmp|update.md) continue ;;
+    esac
+    hash="$(sha256_of "$existing")"
+    printf '%s  %s\n' "$hash" "$name" >> "$SHA_TMP"
+  done
   mv "$SHA_TMP" "$DIST_DIR/SHA256SUMS"
 fi
 
 cp "$CHANGELOG_STAGE_FILE" "$CHANGELOG_FILE"
+cp "$CHANGELOG_STAGE_FILE" "$DIST_ROOT/update.md"
 cp "$CHANGELOG_STAGE_FILE" "$DIST_DIR/update.md"
 update_release_index "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 
 printf '%s\n' "$NEXT_VERSION" > "$VERSION_FILE.tmp"
 mv "$VERSION_FILE.tmp" "$VERSION_FILE"
+sync_client_version_files "$NEXT_VERSION"
 
 finalize_git_release "$NEXT_VERSION" "$RELEASE_NOTES_FILE"
 
 echo "打包完成："
 echo "  版本：${NEXT_VERSION}（下次打包将递增为最后一组数字 +1）"
+echo "  版本目录：${DIST_DIR}"
 echo "  语音插件示例：发布包附带 examples/voice-plugins/（开发说明与 simple-example.js）"
-echo "  更新记录：$CHANGELOG_FILE（已内置到每个发布包，并复制到 $DIST_DIR/update.md）"
+echo "  更新记录：$CHANGELOG_FILE（已内置到每个发布包，并复制到 $DIST_ROOT/update.md 与 $DIST_DIR/update.md）"
 for ((i = 0; i < ${#BUILT_ARCHIVES[@]}; i++)); do
   echo "  部署包：${BUILT_ARCHIVES[$i]}"
 done
-echo "  （不保留独立可执行文件，仅保留部署压缩包、updates.json、update.md 与 SHA256SUMS）"
+echo "  （不保留独立可执行文件，仅保留部署压缩包、update.md 与 SHA256SUMS）"
 echo "  校验值：${DIST_DIR}/SHA256SUMS"
-echo "  更新索引：${DIST_DIR}/updates.json"
+echo "  更新索引：${DIST_ROOT}/updates.json"
 echo "  版本文件：${VERSION_FILE}"
+echo "  客户端版本文件已同步为：v${NEXT_VERSION}（在 client/ 运行 ./build.sh 可将客户端产物输出到 ${DIST_DIR}）"
 echo "  更新内容："
 sed 's/^/    /' "$RELEASE_NOTES_FILE"

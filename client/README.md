@@ -74,7 +74,7 @@ flutter analyze
 flutter test
 ```
 
-也可以使用 `build.sh` 一键构建并打包到 `client/dist/`：
+也可以使用 `build.sh` 一键构建并打包到仓库根目录 `dist/v<版本>/`（版本号默认读取根目录 `VERSION`，也可通过 `--version X.Y.Z` 或 `CLIENT_VERSION` 指定）：
 
 ```bash
 ./build.sh                # 当前宿主平台（release）
@@ -82,13 +82,27 @@ flutter test
 ./build.sh android        # Android APK
 ./build.sh all            # 当前宿主平台 + Android
 ./build.sh android --debug
+./build.sh --version 1.0.36 linux
 ```
+
+构建时会通过 Flutter 的 `--build-name` / `--build-number` 写入各平台应用版本信息，并用 `--dart-define=CLIENT_VERSION` 注入界面显示的客户端版本号（"本地设置 → 关于客户端" 与 "后台管理 → 访问与维护" 可查看）；产物文件名包含版本号，例如 `dist/v1.0.36/minihomemusic-client-v1.0.36-linux-x64.tar.gz`、`minihomemusic-client-v1.0.36-android.apk`，并在版本目录内生成或更新 `SHA256SUMS`。
 
 `build.sh` 会自动寻找 Flutter、CMake、Android SDK 与 Android Studio 自带的 JDK，并默认使用国内可访问的镜像（`PUB_HOSTED_URL=https://pub.flutter-io.cn`、`FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`）；如需官方源，可覆盖这两个环境变量。首次 Android 构建会下载 Flutter 引擎 jar，如果网络/DNS 临时失败，直接重试或换用可访问的镜像/代理即可。
 
+### Linux 安装与卸载
+
+Linux 客户端压缩包内附带 `install.sh` 和应用图标。解压后在客户端目录运行：
+
+```bash
+./install.sh          # 普通用户：安装到 ~/.local/opt/minihomemusic-client
+sudo ./install.sh     # root 用户：安装到 /opt/minihomemusic-client
+```
+
+安装脚本会自动创建开始菜单项和桌面快捷方式（`.desktop` 文件），并在安装目录生成 `uninstall.sh`。运行安装目录下的 `uninstall.sh` 即可卸载程序并清理桌面快捷方式和开始菜单项；root 安装的系统目录请使用 `sudo /opt/minihomemusic-client/uninstall.sh`。
+
 ### 各平台依赖
 
-- **Linux**：`clang`、`cmake`、`ninja`、`pkg-config`、GTK 3 开发库（`gtk+-3.0`）、GStreamer 1.0 开发库（`gstreamer-1.0`、`gstreamer-app-1.0`、`gstreamer-audio-1.0`）以及播放 MP3 所需的 GStreamer 插件。产物在 `build/linux/x64/release/bundle/`。
+- **Linux**：`clang`、`cmake`、`ninja`、`pkg-config`、GTK 3 开发库（`gtk+-3.0`）、GStreamer 1.0 开发库（`gstreamer-1.0`、`gstreamer-app-1.0`、`gstreamer-audio-1.0`）以及播放 MP3 所需的 GStreamer 插件。产物在 `build/linux/x64/release/bundle/`，打包后包含 `install.sh` 与 `app_icon.png`。
 - **Windows**：Visual Studio 2022（“使用 C++ 的桌面开发”工作负载）与 Windows 10 SDK；Flutter Windows 桌面构建需要在 Windows 上执行。
 - **macOS**：Xcode 与 CocoaPods；Flutter macOS 构建需要在 macOS 上执行。`macos/Runner/*.entitlements` 已加入 `com.apple.security.network.client` 以允许联网。
 - **Android 7.0+（API 24）**：Android SDK（platform 35/36、build-tools、平台工具）与 JDK 17/21；`AndroidManifest.xml` 已声明 `INTERNET` 权限并允许局域网明文 HTTP（`usesCleartextTraffic="true"`）。产物在 `build/app/outputs/flutter-apk/app-release.apk`。
@@ -113,7 +127,7 @@ client/
 ├── lib/
 │   ├── main.dart                  应用入口、启动页、全局 Toast
 │   ├── theme.dart                 松绿 + 琥珀配色的 Material 3 主题
-│   ├── app_info.dart              客户端版本常量
+│   ├── app_info.dart              客户端版本常量（构建时注入 CLIENT_VERSION）
 │   ├── models/models.dart         API DTO 与枚举
 │   ├── models/admin_models.dart   后台管理 DTO（日志、语音插件、更新、会话等）
 │   ├── services/

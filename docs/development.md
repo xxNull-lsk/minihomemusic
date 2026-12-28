@@ -104,7 +104,7 @@ make build                 # 构建前端 + 编译单一二进制到 bin/minihom
 
 ### 打包发布
 
-在仓库根目录执行 `./package.sh`（或在本目录执行 `make package`），会构建前端并交叉编译**全部支持平台**，输出到根目录 `dist/`：
+在仓库根目录执行 `./package.sh`（或在本目录执行 `make package`），会构建前端并交叉编译**全部支持平台**，输出到根目录 `dist/v<版本>/`：
 
 | 目标 | 产物标识 | 说明 |
 | --- | --- | --- |
@@ -129,18 +129,21 @@ GOARM=6 ./package.sh linux/arm                   # 指定 ARM 变体
 
 在 `minihomemusic/` 目录下同样可以使用 `make package`（可带 `TARGETS=...`）、`make package-all` 或 `make package-host`。脚本会按目标平台选择归档格式：Windows 输出 `.zip`，Linux / macOS 输出 `.tar.gz`。产物包括：
 
-- `dist/minihomemusic-v<版本>-<平台>`：Linux / macOS 可直接运行的单一二进制；Windows 为 `dist/minihomemusic-v<版本>-windows-<架构>.exe`
-- `dist/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、历史更新记录 `update.md`、语音插件开发说明 `examples/voice-plugins/README.md` 与简单示例 `examples/voice-plugins/simple-example.js`、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
-- `dist/minihomemusic`：若本次打包包含当前宿主平台，则指向该平台的最新二进制的符号链接
-- `dist/SHA256SUMS`：本次生成的全部二进制与压缩包的校验值
-- 仓库根目录 `updates.json` 与 `dist/updates.json`：在线升级 JSON 索引，记录每个版本的更新内容（`notes`）、发布时间与各平台升级文件（`name` / `size` / `sha256`）；升级文件与 `dist/updates.json` 位于同一目录，索引中的资源可直接填写同级文件名
+- `dist/v<版本>/minihomemusic-v<版本>-<平台>.tar.gz` 或 `.zip`：发布包，顶层目录为 `minihomemusic/`，包含二进制（Windows 为 `minihomemusic.exe`）、示例配置、README、LICENSE、VERSION、历史更新记录 `update.md`、语音插件开发说明 `examples/voice-plugins/README.md` 与简单示例 `examples/voice-plugins/simple-example.js`、安装文档 `install.md` 以及对应平台的部署模板（Linux / macOS 发布包额外包含一键安装脚本 `install.sh`；Linux 为 systemd 单元，macOS 为 launchd plist，Windows 为计划任务 PowerShell 脚本）
+- `dist/v<版本>/SHA256SUMS`：该版本目录内全部发布归档的校验值（服务端与通过 `client/build.sh` 构建的客户端产物共用同一版本目录）
+- `dist/v<版本>/update.md`：该版本生成时的完整历史更新记录
+- `dist/update.md` 与仓库根目录 `update.md`：最新完整历史更新记录
+- 仓库根目录 `updates.json` 与 `dist/updates.json`：在线升级 JSON 索引，记录每个版本的更新内容（`notes`）、发布时间与各平台升级文件（`name` / `size` / `sha256` / `url`）；`url` 为相对于 `dist/updates.json` 的路径，例如 `v1.0.36/minihomemusic-v1.0.36-linux-amd64.tar.gz`
+- 客户端产物也输出到同一个版本目录：在 `client/` 下执行 `./build.sh linux|android|all`（默认读取根目录 `VERSION`，可用 `--version X.Y.Z` 覆盖）会生成 `dist/v<版本>/minihomemusic-client-v<版本>-linux-x64.tar.gz`、`minihomemusic-client-v<版本>-android.apk` 等带版本号的产物，并更新该版本目录的 `SHA256SUMS`；客户端显示和平台元数据中的版本号与根目录 `VERSION` 一致
 
 打包完成后会自动执行发布流程：
 
 1. 调用 `opencode run --auto` 根据上次发布以来的提交和未提交改动归纳当前版本的更新内容；
-2. 将当前版本的更新内容、升级文件和校验值写入 `updates.json`（保留历史版本条目并追加/更新当前版本），同时复制到 `dist/updates.json`；
-3. 版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），写入仓库根目录 `VERSION`；
+2. 将当前版本的更新内容、升级文件和校验值写入 `updates.json`（保留历史版本条目并追加/更新当前版本），同时复制到 `dist/updates.json`；升级文件位于 `dist/v<版本>/`，其 `url` 字段记录相对索引文件的路径；
+3. 版本号最后一位数字自动加 1（例如 `1.0.0` → `1.0.1`），写入仓库根目录 `VERSION`，并同步 `client/pubspec.yaml` 与 `client/lib/app_info.dart` 中的客户端版本号；
 4. 在 Git 仓库中自动 `git add -A` 并提交当前改动，提交信息使用本次更新内容，随后创建本地 annotated tag `v<版本>`（如 `v1.0.33`）。
+
+客户端在 `client/` 下执行 `./build.sh` 时也会通过 Flutter 的 `--build-name` / `--build-number` 写入各平台应用版本信息，并用 `--dart-define=CLIENT_VERSION` 注入界面显示的版本号；Linux 压缩包和 Windows 目录内还会附带 `VERSION` 文件。
 
 交叉编译统一使用 `CGO_ENABLED=0`，Go 产物为静态单文件；构建前端只需要执行一次。Windows 压缩包需要系统提供 `zip` 或 `python3`，Linux / macOS 压缩包使用系统自带的 `tar`。
 
@@ -575,7 +578,7 @@ module.exports = {
 - 在“系统设置 → 关于”可查看当前版本、检查更新（`GET /api/system/update/check`，响应包含当前平台标签 `platform` 与当前平台选中的升级包 `asset`（`name` / `url` / `size` / `sha256`），页面会显示升级包下载地址、文件名、大小与 SHA-256，可复制或打开链接手动下载）、下载并应用更新（`POST /api/system/update/apply`）、手动上传升级包（`POST /api/system/update/upload`）以及查看升级状态（`GET /api/system/update/status`）。
 - 手动上传升级：在升级页面选择手动下载的升级包并点击「上传并升级」，以 `multipart/form-data` 提交 `file`（可选 `asset_name` / `version` / `sha256` / `size`）到 `POST /api/system/update/upload`；后端计算校验值（若升级源提供 SHA-256 / 大小则进行校验），解压并验证可执行文件后，按与在线升级相同的方式备份当前程序与配置、替换并自动重启，失败时同样自动回退。手动上传同样要求运行服务的用户对可执行文件目录有写权限，重启会清空内存中的网页登录会话。
 - 更新源地址由 `upgrade_url` 配置（默认 `https://github.com/xxNull-lsk/minihomemusic/releases`），可在设置中修改，也可写入 `setting.json`。当地址为 `https://github.com/<owner>/<repo>/releases`（以及 `/releases/latest`、`/releases/tag/<tag>`）时，后端调用 GitHub API 获取最新或指定标签的 Release；其他地址按 JSON 版本索引解析。
-- 支持 JSON 索引文件方式升级：索引记录多个版本 `versions`，每个版本包含 `version`、`notes`（该版本的更新内容）、`published_at`、`assets` 等字段；升级文件与 JSON 文件放在同级目录，`assets` 中可以只写文件名（`name`），后端会自动以 JSON 所在目录为基准解析下载地址。打包脚本会生成/维护这种索引并输出到仓库根目录 `updates.json` 与 `dist/updates.json`。
+- 支持 JSON 索引文件方式升级：索引记录多个版本 `versions`，每个版本包含 `version`、`notes`（该版本的更新内容）、`published_at`、`assets` 等字段；`assets` 中可以写 `name`、`size`、`sha256` 和可选的相对 `url`（例如 `v1.0.36/minihomemusic-v1.0.36-linux-amd64.tar.gz`，相对索引文件所在地址解析；不写 `url` 时 `name` 按索引同级文件名解析）。打包脚本会生成/维护这种索引并输出到仓库根目录 `updates.json` 与 `dist/updates.json`。
 - 升级流程：按当前系统与 CPU 架构选择匹配的发布资源，下载后校验 SHA-256（优先使用发布资源自带的 digest / `SHA256SUMS` 清单）。替换前先把当前程序备份为 `minihomemusic.bak`，校验当前 `setting.json` 为有效 JSON 并备份为 `setting.json.bak`，再写入升级回退标记、替换可执行文件并自动重启。下载请求遵循 `proxy` 设置；服务重启会清空内存中的网页登录会话，用户可能需要重新登录。
 - 启动与回退：新版本启动成功后会删除升级回退标记并保留备份；如果新版本在加载配置、初始化服务或监听端口/启动阶段失败，会自动恢复 `minihomemusic.bak` 和 `setting.json.bak` 后重启旧版本。替换文件前的重启失败也会在当前进程内恢复旧版本并重试启动。
 - 配置兼容：升级前若 `setting.json` 不是有效 JSON 会取消升级；配置读写会保留当前版本不认识的顶层字段，并在读取旧版本配置时自动补齐/迁移新字段（迁移前保留 `setting.json.bak`），确保旧版本升级到新版本以及回退时配置可用。
