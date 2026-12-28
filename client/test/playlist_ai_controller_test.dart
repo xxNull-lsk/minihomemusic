@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minihomemusic_client/models/models.dart';
 
@@ -57,6 +59,44 @@ void main() {
       expect(folders.single.name, '测试歌单');
     },
   );
+
+  test('upload local track into a folder playlist or the music root', () async {
+    final harness = await TestHarness.create();
+    addTearDown(harness.dispose);
+    final controller = harness.controller;
+    final server = harness.server;
+
+    final uploaded = await controller.uploadLibraryTrack(
+      filename: '新上传歌曲.mp3',
+      bytes: utf8.encode('fake-mp3-data'),
+      targetPlaylistId: 'folder:test',
+    );
+    expect(server.trackUploadCalls, 1);
+    expect(server.lastTrackUploadFilename, '新上传歌曲.mp3');
+    expect(server.lastTrackUploadFields?['target_playlist_id'], 'folder:test');
+    expect(uploaded.playlistId, 'folder:test');
+    expect(uploaded.playlistName, '测试歌单');
+    expect(controller.tracks.any((track) => track.id == uploaded.id), isTrue);
+
+    final rootTrack = await controller.uploadLibraryTrack(
+      filename: '根目录歌曲.flac',
+      bytes: utf8.encode('fake-flac-data'),
+      targetPlaylistId: 'uncategorized',
+    );
+    expect(server.trackUploadCalls, 2);
+    expect(rootTrack.playlistId, 'uncategorized');
+    expect(rootTrack.playlistName, '未分类');
+
+    server.trackUploadError = '不支持的音频格式';
+    await expectLater(
+      controller.uploadLibraryTrack(
+        filename: 'bad.txt',
+        bytes: utf8.encode('x'),
+        targetPlaylistId: 'folder:test',
+      ),
+      throwsA(isA<ApiError>()),
+    );
+  });
 
   test('AI settings, theme refresh and AI test API', () async {
     const theme = AIRecommendTheme(

@@ -1,7 +1,9 @@
 package library
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -336,5 +338,63 @@ func TestRenameFolderUpdatesTracksAndFavorites(t *testing.T) {
 	}
 	if _, err := os.Stat(newAudio); err != nil {
 		t.Fatalf("failed rename attempts changed files: %v", err)
+	}
+}
+
+func TestImportUploadedTrackValidationAndLimit(t *testing.T) {
+	musicDir := t.TempDir()
+	lib := New(musicDir, filepath.Join(t.TempDir(), "favorites.json"), []string{"tmp"})
+	if err := lib.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.CreateFolder("上传"); err != nil {
+		t.Fatal(err)
+	}
+	writeWAVFixture(t, filepath.Join(musicDir, "上传", "existing.wav"), 8000, 800)
+	source := filepath.Join(t.TempDir(), "fixture.wav")
+	writeWAVFixture(t, source, 8000, 800)
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := lib.ImportUploadedTrack("song.wav", "上传", bytes.NewReader(data), 10); !errors.Is(err, ErrUploadTooLarge) {
+		t.Fatalf("limit error = %v, want ErrUploadTooLarge", err)
+	}
+	if _, err := lib.ImportUploadedTrack("song.wav", "上传", bytes.NewReader(nil), 0); !errors.Is(err, ErrEmptyUpload) {
+		t.Fatalf("empty error = %v, want ErrEmptyUpload", err)
+	}
+	if _, err := lib.ImportUploadedTrack("song.txt", "上传", bytes.NewReader(data), 0); err == nil {
+		t.Fatal("expected unsupported extension error")
+	}
+	if _, err := lib.ImportUploadedTrack(".hidden.wav", "上传", bytes.NewReader(data), 0); err == nil {
+		t.Fatal("expected hidden filename error")
+	}
+	if _, err := lib.ImportUploadedTrack("song.wav", "不存在", bytes.NewReader(data), 0); err == nil {
+		t.Fatal("expected missing target folder error")
+	}
+	if _, err := lib.ImportUploadedTrack("song.wav", "tmp", bytes.NewReader(data), 0); err == nil {
+		t.Fatal("expected excluded target folder error")
+	}
+
+	track, err := lib.ImportUploadedTrack(`..\..\歌手 - 上传.wav`, "上传", bytes.NewReader(data), 0)
+	if err != nil {
+		t.Fatalf("ImportUploadedTrack: %v", err)
+	}
+	if track.Filename != "歌手 - 上传.wav" || track.PlaylistName != "上传" {
+		t.Fatalf("track = %+v", track)
+	}
+	if _, err := os.Stat(filepath.Join(musicDir, "上传", "歌手 - 上传.wav")); err != nil {
+		t.Fatalf("uploaded file missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(musicDir), "歌手 - 上传.wav")); !os.IsNotExist(err) {
+		t.Fatalf("upload escaped music dir: %v", err)
+	}
+	parts, err := filepath.Glob(filepath.Join(musicDir, "上传", ".mhm-upload-*.part"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parts) != 0 {
+		t.Fatalf("temporary upload parts left behind: %v", parts)
 	}
 }

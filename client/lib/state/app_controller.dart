@@ -1015,6 +1015,31 @@ class AppController extends ChangeNotifier {
     await _loadTracks(_selectedPlaylistId, silent: true);
   }
 
+  Future<Track> uploadLibraryTrack({
+    required String filename,
+    required List<int> bytes,
+    required String targetPlaylistId,
+  }) async {
+    final api = _api;
+    if (api == null) throw ApiError('尚未连接服务器', 0);
+    final result = await api.uploadLibraryTrack(
+      filename: filename,
+      bytes: bytes,
+      targetPlaylistId: targetPlaylistId,
+    );
+    if (_disposed) return result.track;
+    _replacePlaylists(result.playlists, notify: false);
+    notifyListeners();
+    final target = targetPlaylistId.trim();
+    if (_selectedPlaylistId == 'all' ||
+        _selectedPlaylistId == target ||
+        (_selectedPlaylistId == 'uncategorized' &&
+            (target.isEmpty || target == 'uncategorized'))) {
+      await _loadTracks(_selectedPlaylistId, silent: true);
+    }
+    return result.track;
+  }
+
   Future<SmartRecommendResult> refreshSmartRecommendations({
     String? themeId,
   }) async {

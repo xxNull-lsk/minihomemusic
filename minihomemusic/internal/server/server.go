@@ -479,6 +479,7 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/library/folders/delete", s.handleFolderDelete)
 	mux.HandleFunc("POST /api/library/tracks/move", s.handleTrackMove)
 	mux.HandleFunc("POST /api/library/tracks/copy", s.handleTrackCopy)
+	mux.HandleFunc("POST /api/library/tracks/upload", s.handleTrackUpload)
 	mux.HandleFunc("POST /api/library/tracks/delete", s.handleTrackDelete)
 	mux.HandleFunc("POST /api/library/refresh", s.handleLibraryRefresh)
 	mux.HandleFunc("GET /api/library/cover", s.handleCover)

@@ -106,6 +106,18 @@ class _LibraryViewState extends State<LibraryView> {
     await showDeleteTrackDialog(context, widget.controller, track: track);
   }
 
+  Future<void> _uploadTracks() async {
+    final selected = widget.controller.selectedPlaylist;
+    final initial = selected != null && selected.kind == 'folder'
+        ? selected.id
+        : 'uncategorized';
+    await showUploadTracksDialog(
+      context,
+      widget.controller,
+      initialPlaylistId: initial,
+    );
+  }
+
   Future<void> _refreshAiThemes() async {
     if (_recommendRefreshing) return;
     final controller = widget.controller;
@@ -288,6 +300,7 @@ class _LibraryViewState extends State<LibraryView> {
                         onDeleteAiTheme: _deleteAiTheme,
                         onManageLibrary: widget.onOpenAdminLibrary,
                         onManageAi: widget.onOpenAdminAi,
+                        onUploadTracks: _uploadTracks,
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -533,6 +546,7 @@ class _LibraryHero extends StatelessWidget {
     required this.onDeleteAiTheme,
     required this.onManageLibrary,
     required this.onManageAi,
+    required this.onUploadTracks,
   });
 
   final AppController controller;
@@ -556,6 +570,7 @@ class _LibraryHero extends StatelessWidget {
   final VoidCallback onDeleteAiTheme;
   final VoidCallback? onManageLibrary;
   final VoidCallback? onManageAi;
+  final VoidCallback onUploadTracks;
 
   @override
   Widget build(BuildContext context) {
@@ -630,6 +645,11 @@ class _LibraryHero extends StatelessWidget {
       children: <Widget>[
         playAllButton,
         shuffleButton,
+        iconAction(
+          tooltip: '上传歌曲',
+          icon: Icons.upload_file_rounded,
+          onPressed: onUploadTracks,
+        ),
         if (isAI) ...<Widget>[
           OutlinedButton.icon(
             onPressed: recommendRefreshing ? null : onRefreshAi,
@@ -689,6 +709,12 @@ class _LibraryHero extends StatelessWidget {
 
     final secondaryItems =
         <({String value, String label, IconData icon, bool danger})>[
+          (
+            value: 'upload-tracks',
+            label: '上传歌曲',
+            icon: Icons.upload_file_rounded,
+            danger: false,
+          ),
           if (isAI) ...<
             ({String value, String label, IconData icon, bool danger})
           >[
@@ -764,6 +790,7 @@ class _LibraryHero extends StatelessWidget {
 
     void handleSecondary(String value) {
       final callback = switch (value) {
+        'upload-tracks' => onUploadTracks,
         'refresh-ai' => onRefreshAi,
         'add-theme' => onAddAiTheme,
         'delete-theme' => onDeleteAiTheme,

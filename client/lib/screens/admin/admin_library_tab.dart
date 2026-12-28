@@ -178,6 +178,11 @@ class _AdminLibraryTabState extends State<AdminLibraryTab> {
     }
   }
 
+  Future<void> _uploadTracks() async {
+    await showUploadTracksDialog(context, widget.app);
+    if (mounted) await _loadFolders();
+  }
+
   Future<void> _renameFolder(LocalFolderInfo folder) async {
     final renamed = await showRenameFolderPlaylistDialog(
       context,
@@ -339,10 +344,21 @@ class _AdminLibraryTabState extends State<AdminLibraryTab> {
                     AdminHintText('音乐目录下的一级子文件夹；可改名、删除或新增'),
                   ],
                 );
-                final button = OutlinedButton.icon(
-                  onPressed: _createFolder,
-                  icon: const Icon(Icons.add_rounded, size: 16),
-                  label: const Text('新增文件夹歌单'),
+                final buttons = Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    OutlinedButton.icon(
+                      onPressed: _uploadTracks,
+                      icon: const Icon(Icons.upload_file_rounded, size: 16),
+                      label: const Text('上传歌曲'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _createFolder,
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('新增文件夹歌单'),
+                    ),
+                  ],
                 );
                 if (constraints.maxWidth < 480) {
                   return Column(
@@ -350,7 +366,7 @@ class _AdminLibraryTabState extends State<AdminLibraryTab> {
                     children: <Widget>[
                       copy,
                       const SizedBox(height: 10),
-                      button,
+                      buttons,
                     ],
                   );
                 }
@@ -359,7 +375,7 @@ class _AdminLibraryTabState extends State<AdminLibraryTab> {
                   children: <Widget>[
                     Expanded(child: copy),
                     const SizedBox(width: 12),
-                    button,
+                    buttons,
                   ],
                 );
               },

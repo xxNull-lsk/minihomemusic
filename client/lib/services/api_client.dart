@@ -492,6 +492,25 @@ class ApiClient {
     );
   }
 
+  Future<({Track track, List<Playlist> playlists})> uploadLibraryTrack({
+    required String filename,
+    required List<int> bytes,
+    required String targetPlaylistId,
+  }) async {
+    final json = await _requestMultipart(
+      '/api/library/tracks/upload',
+      fileField: 'file',
+      filename: filename,
+      bytes: bytes,
+      fields: <String, String>{'target_playlist_id': targetPlaylistId},
+      timeout: const Duration(minutes: 30),
+    );
+    return (
+      track: Track.fromJson(asJsonMap(json['track'])),
+      playlists: _parsePlaylistList(json['playlists']),
+    );
+  }
+
   Future<List<Playlist>> deleteLibraryTrack(String id) async {
     final json = await _requestMap(
       'POST',

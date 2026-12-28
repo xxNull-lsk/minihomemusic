@@ -644,6 +644,7 @@ module.exports = {
   - **复制**：保留原歌曲，在目标文件夹生成副本；若目标目录已有同名文件会自动追加 ` (2)` 等序号避免覆盖（同时处理同名 `.lrc` 歌词文件）。
   - **删除**：删除该歌曲对应的本地音频文件并移出曲库。
 - 上述操作均限制在配置的音乐目录内，不能通过文件夹名称或路径越出音乐目录；所有改动会通过 SSE 实时刷新侧栏歌单和当前列表。
+- **上传歌曲**：可通过 `POST /api/library/tracks/upload` 将本机音频文件上传到指定文件夹歌单或音乐根目录（未分类）。支持 mp3、flac、m4a、mp4、m4b、aac、wav、ogg、oga、opus，单首最大 512 MB；服务端会清理文件名中的路径分隔符与非法字符、阻止越出音乐目录，同名文件自动追加 ` (2)` 等序号，上传完成后立即写入曲库并通过 SSE 通知客户端刷新。
 
 ### 在线搜歌
 
@@ -704,6 +705,7 @@ module.exports = {
 | `POST` | `/api/library/folders`、`/api/library/folders/delete` | 新建 / 删除文件夹歌单（删除会连同其中歌曲文件一并删除） |
 | `POST` | `/api/library/folders/rename` | 重命名文件夹歌单（`id` + `name`） |
 | `POST` | `/api/library/tracks/move`、`copy`、`delete` | 文件夹歌单内移动 / 复制 / 删除歌曲 |
+| `POST` | `/api/library/tracks/upload` | 上传本地音频文件到文件夹歌单或音乐根目录（`multipart/form-data`，字段 `file`，可选 `target_playlist_id`，留空或传 `uncategorized` 保存到音乐根目录；支持 mp3 / flac / m4a / mp4 / m4b / aac / wav / ogg / oga / opus，单首最大 512 MB，同名自动追加序号） |
 | `GET` | `/api/library/cover`、`/api/library/lyrics` | 封面与歌词（本地歌曲） |
 | `GET` / `POST` | `/api/favorites` | 收藏列表 / 添加或取消收藏 |
 | `GET` | `/api/search?q=...` | 在线搜索（支持 `source=all`、`netease`、`plugin:<id>`） |

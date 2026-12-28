@@ -266,6 +266,104 @@ func (s *Server) handleTrackTransfer(w http.ResponseWriter, r *http.Request, mov
 	})
 }
 
+func (s *Server) uploadTargetFolder(lib *library.Library, playlistID string) (string, error) {
+	id := strings.TrimSpace(playlistID)
+	if id == "" || id == "all" || id == "uncategorized" {
+		return "", nil
+	}
+	for _, playlist := range lib.Playlists() {
+		if playlist.ID != id {
+			continue
+		}
+		if playlist.Kind != "folder" {
+			return "", errors.New("只能上传到文件夹歌单")
+		}
+		return playlist.Name, nil
+	}
+	return "", errors.New("目标文件夹歌单不存在")
+}
+
+func (s *Server) handleTrackUpload(w http.ResponseWriter, r *http.Request) {
+	lib := s.libraryForManage(w)
+	if lib == nil {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, library.MaxTrackUploadBytes+(2<<20))
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "歌曲文件过大（最大 512 MB）")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "解析上传文件失败: "+err.Error())
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	playlistID := strings.TrimSpace(r.FormValue("target_playlist_id"))
+	if playlistID == "" {
+		playlistID = strings.TrimSpace(r.FormValue("playlist_id"))
+	}
+	destFolder, err := s.uploadTargetFolder(lib, playlistID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "请选择要上传的歌曲文件")
+		return
+	}
+	defer file.Close()
+	track, err := lib.ImportUploadedTrack(
+		header.Filename,
+		destFolder,
+		file,
+		library.MaxTrackUploadBytes,
+	)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, library.ErrUploadTooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		s.logger.Warn("上传歌曲失败", "filename", header.Filename, "error", err.Error())
+		s.recordAudit(r, auditlog.Entry{
+			Type:    auditlog.TypeSystem,
+			Action:  "track_upload",
+			Status:  auditlog.StatusFailure,
+			Message: "上传歌曲失败：" + err.Error(),
+			Meta: map[string]any{
+				"filename": header.Filename,
+				"folder":   destFolder,
+				"error":    err.Error(),
+			},
+		})
+		writeError(w, status, err.Error())
+		return
+	}
+	s.logger.Info("已上传本地歌曲", "track_id", track.ID, "filename", track.Filename, "playlist", track.PlaylistName, "size", header.Size)
+	s.recordAudit(r, auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "track_upload",
+		Status:  auditlog.StatusSuccess,
+		Message: "上传歌曲到曲库：" + track.Title,
+		Meta: map[string]any{
+			"track_id":    track.ID,
+			"title":       track.Title,
+			"artist":      track.Artist,
+			"filename":    track.Filename,
+			"folder":      destFolder,
+			"playlist_id": track.PlaylistID,
+			"size":        header.Size,
+		},
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"track":     track,
+		"playlists": lib.Playlists(),
+	})
+}
+
 func (s *Server) handleTrackDelete(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID string `json:"id"`

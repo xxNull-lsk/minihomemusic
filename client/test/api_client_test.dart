@@ -386,6 +386,64 @@ void main() {
     );
 
     test(
+      'multipart track upload attaches cookie, CSRF and target playlist',
+      () async {
+        late http.Request captured;
+        final client = ApiClient(
+          baseUrl: 'http://music.test:8090',
+          client: MockClient((request) async {
+            captured = request;
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'track': <String, dynamic>{
+                  'id': 'local:upload-1',
+                  'type': 'local',
+                  'title': '上传歌曲',
+                  'artist': '',
+                  'duration': 0,
+                  'stream_url': '/api/stream/local?id=local%3Aupload-1',
+                  'playlist_id': 'folder:test',
+                  'playlist_name': '测试歌单',
+                  'filename': '上传歌曲.wav',
+                },
+                'playlists': <dynamic>[
+                  <String, dynamic>{
+                    'id': 'folder:test',
+                    'name': '测试歌单',
+                    'kind': 'folder',
+                    'count': 1,
+                  },
+                ],
+              }),
+              200,
+              headers: <String, String>{'content-type': 'application/json'},
+            );
+          }),
+        );
+        client.setSession(cookie: 'sess-track', csrf: 'csrf-track');
+        final result = await client.uploadLibraryTrack(
+          filename: '上传歌曲.wav',
+          bytes: utf8.encode('RIFF-test-audio'),
+          targetPlaylistId: 'folder:test',
+        );
+        expect(result.track.id, 'local:upload-1');
+        expect(result.track.playlistName, '测试歌单');
+        expect(result.playlists.single.id, 'folder:test');
+        expect(captured.method, 'POST');
+        expect(captured.url.path, '/api/library/tracks/upload');
+        expect(captured.headers['cookie'], 'mhm_session=sess-track');
+        expect(captured.headers['x-csrf-token'], 'csrf-track');
+        expect(
+          captured.headers['content-type'],
+          contains('multipart/form-data'),
+        );
+        expect(captured.body, contains('name="target_playlist_id"'));
+        expect(captured.body, contains('folder:test'));
+        expect(captured.body, contains('filename="上传歌曲.wav"'));
+      },
+    );
+
+    test(
       'multipart plugin upload attaches cookie, CSRF and parses JSON',
       () async {
         late http.Request captured;

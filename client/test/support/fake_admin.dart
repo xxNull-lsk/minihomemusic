@@ -418,6 +418,60 @@ Future<http.Response?> handleFakeAdmin(
     s.refreshPlaylistCounts();
     return s._json(<String, dynamic>{'ok': true, 'playlists': playlistsJson()});
   }
+  if (path == '/api/library/tracks/upload' && method == 'POST') {
+    s.trackUploadCalls += 1;
+    final filename = _multipartFilename(bodyText);
+    final fields = _multipartFields(bodyText);
+    s.lastTrackUploadFilename = filename;
+    s.lastTrackUploadFields = fields;
+    if (s.trackUploadError != null) {
+      return s._json(<String, dynamic>{
+        'error': s.trackUploadError!,
+      }, status: 400);
+    }
+    final targetId = fields['target_playlist_id'] ?? '';
+    s.ensurePlaylistState();
+    var playlistId = 'uncategorized';
+    var playlistName = '未分类';
+    if (targetId.isNotEmpty &&
+        targetId != 'uncategorized' &&
+        targetId != 'all') {
+      final matches = s.playlistOverrides!
+          .where(
+            (playlist) => playlist.id == targetId && playlist.kind == 'folder',
+          )
+          .toList(growable: false);
+      if (matches.isEmpty) {
+        return s._json(<String, dynamic>{'error': '目标文件夹歌单不存在'}, status: 400);
+      }
+      playlistId = targetId;
+      playlistName = matches.first.name;
+    }
+    final id = 'local:upload-${s.uploadedFilenames.length + 1}';
+    final title = filename.replaceAll(RegExp(r'\.[^.]+$'), '');
+    final track = Track(
+      id: id,
+      type: 'local',
+      title: title,
+      artist: '',
+      album: '',
+      duration: 0,
+      streamUrl: '/api/stream/local?id=$id',
+      playlistId: playlistId,
+      playlistName: playlistName,
+      filename: filename,
+    );
+    s.tracks = <Track>[...s.tracks, track];
+    if (playlistId != 'uncategorized') {
+      s.trackFolderAssignments[track.id] = playlistId;
+    }
+    s.uploadedFilenames.add(filename);
+    s.refreshPlaylistCounts();
+    return s._json(<String, dynamic>{
+      'track': track.toJson(),
+      'playlists': playlistsJson(),
+    });
+  }
   if (path == '/api/ai/test' && method == 'POST') {
     s.aiTestCalls += 1;
     final data = body();

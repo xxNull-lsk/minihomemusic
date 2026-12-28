@@ -131,12 +131,14 @@ void main() {
       expect(find.byTooltip('重命名'), findsOneWidget);
       expect(find.byTooltip('删除歌单'), findsOneWidget);
       expect(find.byTooltip('管理歌单'), findsOneWidget);
+      expect(find.byTooltip('上传歌曲'), findsOneWidget);
       expect(find.text('新建歌单'), findsNothing);
       expect(find.text('管理歌单'), findsNothing);
       expect(find.text('浏览本地曲库与文件夹歌单'), findsNothing);
       final folderActionY = tester.getCenter(find.text('播放全部')).dy;
       for (final finder in <Finder>[
         find.text('随机播放'),
+        find.byTooltip('上传歌曲'),
         find.byTooltip('新建歌单'),
         find.byTooltip('重命名'),
         find.byTooltip('删除歌单'),
@@ -149,6 +151,28 @@ void main() {
           reason: '$finder should stay on the same action row',
         );
       }
+
+      // Upload dialog targets the current folder playlist by default.
+      await _tapVisible(tester, find.byTooltip('上传歌曲'));
+      await _pumpUntil(
+        tester,
+        () =>
+            find.byType(Dialog).evaluate().isNotEmpty &&
+            find.text('目标歌单').evaluate().isNotEmpty &&
+            find.text('选择歌曲文件').evaluate().isNotEmpty &&
+            find.text('开始上传').evaluate().isNotEmpty &&
+            find.text('测试歌单（1 首）').evaluate().isNotEmpty,
+        description: 'upload tracks dialog opened',
+      );
+      await _tapVisible(
+        tester,
+        find.descendant(of: find.byType(Dialog), matching: find.text('取消')),
+      );
+      await _pumpUntil(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        description: 'upload tracks dialog closed',
+      );
 
       // Copy and move a local track via the track menu.
       await _tapVisible(tester, find.byTooltip('歌单操作').first);
@@ -481,6 +505,7 @@ void main() {
         description: 'admin library tab shown',
       );
       expect(find.textContaining('另有 1 个 AI 推荐主题歌单'), findsOneWidget);
+      expect(find.text('上传歌曲'), findsOneWidget);
       final libraryFields = find.descendant(
         of: find.byType(AdminLibraryTab),
         matching: find.byType(TextField),
@@ -654,6 +679,7 @@ void main() {
       expect(find.text('删除歌单'), findsOneWidget);
       expect(find.text('刷新曲库'), findsOneWidget);
       expect(find.text('管理歌单'), findsOneWidget);
+      expect(find.text('上传歌曲'), findsOneWidget);
       await tester.tapAt(const Offset(4, 4));
       await _pumpUntil(
         tester,

@@ -13,6 +13,139 @@ import (
 	"minihomemusic/internal/model"
 )
 
+const MaxTrackUploadBytes int64 = 512 << 20
+
+var (
+	ErrUploadTooLarge = errors.New("歌曲文件过大（最大 512 MB）")
+	ErrEmptyUpload    = errors.New("歌曲文件为空")
+)
+
+func sanitiseUploadFilename(raw string) (string, error) {
+	name := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))
+	if idx := strings.LastIndex(name, "/"); idx >= 0 {
+		name = strings.TrimSpace(name[idx+1:])
+	}
+	replacer := strings.NewReplacer(
+		"<", "-", ">", "-", ":", "-", `"`, "-", "|", "-", "?", "-", "*", "-",
+		"\r", "", "\n", "", "\t", " ",
+	)
+	name = strings.TrimSpace(replacer.Replace(name))
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return "", errors.New("上传的歌曲文件名无效")
+		}
+	}
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		return "", errors.New("上传的歌曲文件名无效")
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	if _, ok := supportedAudioExt[ext]; !ok {
+		return "", errors.New("仅支持上传 mp3、flac、m4a、mp4、m4b、aac、wav、ogg、oga、opus 音频文件")
+	}
+	if len([]rune(name)) > 180 {
+		return "", errors.New("歌曲文件名过长")
+	}
+	return name, nil
+}
+
+// ImportUploadedTrack streams an uploaded audio file into a folder playlist
+// (or the music root when destFolder is empty), indexes it immediately and
+// returns the new track. Existing files are never overwritten; a numbered
+// filename is generated instead.
+func (l *Library) ImportUploadedTrack(
+	rawFilename, rawDestFolder string,
+	reader io.Reader,
+	maxBytes int64,
+) (model.Track, error) {
+	filename, err := sanitiseUploadFilename(rawFilename)
+	if err != nil {
+		return model.Track{}, err
+	}
+	destFolder := strings.TrimSpace(rawDestFolder)
+	if destFolder != "" {
+		validated, err := validateFolderName(destFolder)
+		if err != nil {
+			return model.Track{}, err
+		}
+		destFolder = validated
+		l.mu.RLock()
+		_, excluded := l.excludes[destFolder]
+		l.mu.RUnlock()
+		if excluded {
+			return model.Track{}, errors.New("目标文件夹被忽略目录规则排除，无法上传")
+		}
+	}
+	if maxBytes <= 0 || maxBytes > MaxTrackUploadBytes {
+		maxBytes = MaxTrackUploadBytes
+	}
+	if reader == nil {
+		return model.Track{}, errors.New("缺少上传文件内容")
+	}
+	if err := os.MkdirAll(l.musicDir, 0o755); err != nil {
+		return model.Track{}, fmt.Errorf("创建音乐目录失败: %w", err)
+	}
+	destDir := l.musicDir
+	if destFolder != "" {
+		destDir = filepath.Join(l.musicDir, destFolder)
+	}
+	destInfo, err := os.Stat(destDir)
+	if err != nil || !destInfo.IsDir() {
+		return model.Track{}, errors.New("目标文件夹歌单不存在")
+	}
+
+	temp, err := os.CreateTemp(destDir, ".mhm-upload-*.part")
+	if err != nil {
+		return model.Track{}, fmt.Errorf("创建上传临时文件失败: %w", err)
+	}
+	tempPath := temp.Name()
+	cleanupTemp := true
+	defer func() {
+		if cleanupTemp {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	written, copyErr := io.Copy(temp, io.LimitReader(reader, maxBytes+1))
+	if copyErr != nil {
+		_ = temp.Close()
+		return model.Track{}, fmt.Errorf("读取上传文件失败: %w", copyErr)
+	}
+	if written == 0 {
+		_ = temp.Close()
+		return model.Track{}, ErrEmptyUpload
+	}
+	if written > maxBytes {
+		_ = temp.Close()
+		return model.Track{}, ErrUploadTooLarge
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return model.Track{}, fmt.Errorf("保存上传文件失败: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return model.Track{}, fmt.Errorf("保存上传文件失败: %w", err)
+	}
+	if err := os.Chmod(tempPath, 0o644); err != nil {
+		return model.Track{}, fmt.Errorf("设置上传文件权限失败: %w", err)
+	}
+
+	l.scanMu.Lock()
+	finalPath, nameErr := uniqueDestinationPath(destDir, filename)
+	if nameErr == nil {
+		nameErr = os.Rename(tempPath, finalPath)
+	}
+	l.scanMu.Unlock()
+	if nameErr != nil {
+		return model.Track{}, fmt.Errorf("保存上传文件失败: %w", nameErr)
+	}
+	cleanupTemp = false
+	track, err := l.RefreshFile(finalPath)
+	if err != nil {
+		_ = os.Remove(finalPath)
+		return model.Track{}, fmt.Errorf("导入上传歌曲失败: %w", err)
+	}
+	return track, nil
+}
+
 func validateFolderName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {

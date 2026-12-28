@@ -261,6 +261,11 @@ class FakeServer {
   int trackMoveCalls = 0;
   int trackCopyCalls = 0;
   int trackDeleteCalls = 0;
+  int trackUploadCalls = 0;
+  String? lastTrackUploadFilename;
+  Map<String, String>? lastTrackUploadFields;
+  List<String> uploadedFilenames = <String>[];
+  String? trackUploadError;
   int smartRecommendCalls = 0;
   String? lastSmartRecommendThemeId;
   Map<String, dynamic>? smartRecommendResult;
