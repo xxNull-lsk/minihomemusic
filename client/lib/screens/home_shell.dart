@@ -1,0 +1,795 @@
+import 'package:flutter/material.dart';
+
+import '../models/models.dart';
+import '../state/app_controller.dart';
+import '../theme.dart';
+import '../utils/ai_themes.dart';
+import '../widgets/brand_mark.dart';
+import '../widgets/common.dart';
+import '../widgets/player_widgets.dart';
+import 'library_view.dart';
+import 'playlist_drawer.dart';
+import 'queue_view.dart';
+import 'search_view.dart';
+import 'admin/system_admin_view.dart';
+import 'settings_view.dart';
+
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  AppSection _section = AppSection.library;
+  final ValueNotifier<AdminSection> _adminSection = ValueNotifier<AdminSection>(
+    AdminSection.binding,
+  );
+
+  @override
+  void dispose() {
+    _adminSection.dispose();
+    super.dispose();
+  }
+
+  void _selectSection(AppSection section) {
+    if (_section == section) return;
+    setState(() => _section = section);
+  }
+
+  void _openAdmin(AdminSection section) {
+    _adminSection.value = section;
+    _selectSection(AppSection.admin);
+  }
+
+  void _selectPlaylist(String playlistId) {
+    setState(() => _section = AppSection.library);
+    widget.controller.selectPlaylist(playlistId);
+  }
+
+  Future<void> _showNowPlaying() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: false,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black54,
+      builder: (sheetContext) => Align(
+        alignment: Alignment.bottomCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: NowPlayingSheet(
+            controller: widget.controller,
+            onOpenQueue: () => _selectSection(AppSection.queue),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final desktop = constraints.maxWidth >= 900;
+            final pages = <Widget>[
+              LibraryView(
+                controller: controller,
+                onOpenAdminLibrary: () => _openAdmin(AdminSection.library),
+                onOpenAdminAi: () => _openAdmin(AdminSection.ai),
+              ),
+              SearchView(controller: controller),
+              QueueView(controller: controller),
+              SettingsView(controller: controller),
+              SystemAdminView(app: controller, sectionNotifier: _adminSection),
+            ];
+            final body = IndexedStack(index: _section.index, children: pages);
+
+            if (desktop) {
+              return Scaffold(
+                body: Column(
+                  children: <Widget>[
+                    Expanded(
+                      child: Row(
+                        children: <Widget>[
+                          SizedBox(
+                            width: 264,
+                            child: _DesktopSidebar(
+                              controller: controller,
+                              section: _section,
+                              onSelectSection: _selectSection,
+                              onSelectPlaylist: _selectPlaylist,
+                              onManagePlaylists: () =>
+                                  _openAdmin(AdminSection.library),
+                              onManageAIThemes: () =>
+                                  _openAdmin(AdminSection.ai),
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              children: <Widget>[
+                                _TopBar(controller: controller, desktop: true),
+                                Expanded(child: body),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    PlayerDock(
+                      controller: controller,
+                      onOpenQueue: () => _selectSection(AppSection.queue),
+                      onOpenNowPlaying: _showNowPlaying,
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return Scaffold(
+              key: _scaffoldKey,
+              endDrawer: PlaylistDrawer(
+                controller: controller,
+                onSelectPlaylist: _selectPlaylist,
+                onManagePlaylists: () => _openAdmin(AdminSection.library),
+                onManageAiThemes: () => _openAdmin(AdminSection.ai),
+              ),
+              body: Column(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      children: <Widget>[
+                        _TopBar(
+                          controller: controller,
+                          desktop: false,
+                          onOpenPlaylists: () =>
+                              _scaffoldKey.currentState?.openEndDrawer(),
+                        ),
+                        Expanded(child: body),
+                      ],
+                    ),
+                  ),
+                  MiniPlayer(controller: controller, onOpen: _showNowPlaying),
+                  NavigationBar(
+                    selectedIndex: _section.index,
+                    onDestinationSelected: (index) =>
+                        _selectSection(AppSection.values[index]),
+                    destinations: const <NavigationDestination>[
+                      NavigationDestination(
+                        icon: Icon(Icons.library_music_outlined),
+                        selectedIcon: Icon(Icons.library_music_rounded),
+                        label: '音乐库',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.travel_explore_outlined),
+                        selectedIcon: Icon(Icons.travel_explore_rounded),
+                        label: '搜歌',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.queue_music_outlined),
+                        selectedIcon: Icon(Icons.queue_music_rounded),
+                        label: '队列',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.tune_rounded),
+                        selectedIcon: Icon(Icons.tune_rounded),
+                        label: '本地设置',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.admin_panel_settings_outlined),
+                        selectedIcon: Icon(Icons.admin_panel_settings_rounded),
+                        label: '后台管理',
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _DesktopSidebar extends StatelessWidget {
+  const _DesktopSidebar({
+    required this.controller,
+    required this.section,
+    required this.onSelectSection,
+    required this.onSelectPlaylist,
+    required this.onManagePlaylists,
+    required this.onManageAIThemes,
+  });
+
+  final AppController controller;
+  final AppSection section;
+  final ValueChanged<AppSection> onSelectSection;
+  final ValueChanged<String> onSelectPlaylist;
+  final VoidCallback onManagePlaylists;
+  final VoidCallback onManageAIThemes;
+
+  @override
+  Widget build(BuildContext context) {
+    final playlists = controller.playlists;
+    final themes = controller.settings.aiRecommendThemes;
+    final status = controller.libraryStatus;
+    final systemPlaylists = playlists
+        .where((playlist) => playlist.kind != 'folder')
+        .toList(growable: false);
+    final folderPlaylists = playlists
+        .where((playlist) => playlist.kind == 'folder')
+        .toList(growable: false);
+    final aiPlaylists = folderPlaylists
+        .where((playlist) => themesForPlaylist(playlist, themes).isNotEmpty)
+        .toList(growable: false);
+    final localFolderPlaylists = folderPlaylists
+        .where((playlist) => themesForPlaylist(playlist, themes).isEmpty)
+        .toList(growable: false);
+    return Container(
+      decoration: const BoxDecoration(gradient: AppColors.pineGradient),
+      child: SafeArea(
+        right: false,
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 22, 18, 16),
+              child: Row(
+                children: <Widget>[
+                  const BrandMark(size: 42),
+                  const SizedBox(width: 11),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'MiniHomeMusic',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        SizedBox(height: 1),
+                        Text(
+                          '小家音乐台',
+                          style: TextStyle(color: Colors.white54, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(
+                children: <Widget>[
+                  _SidebarNavItem(
+                    icon: Icons.library_music_rounded,
+                    label: '音乐库',
+                    selected: section == AppSection.library,
+                    onTap: () => onSelectSection(AppSection.library),
+                  ),
+                  _SidebarNavItem(
+                    icon: Icons.travel_explore_rounded,
+                    label: '在线搜歌',
+                    selected: section == AppSection.search,
+                    onTap: () => onSelectSection(AppSection.search),
+                  ),
+                  _SidebarNavItem(
+                    icon: Icons.queue_music_rounded,
+                    label: '播放队列',
+                    badge: controller.player.queue.isEmpty
+                        ? null
+                        : '${controller.player.queue.length}',
+                    selected: section == AppSection.queue,
+                    onTap: () => onSelectSection(AppSection.queue),
+                  ),
+                  _SidebarNavItem(
+                    icon: Icons.tune_rounded,
+                    label: '本地设置',
+                    selected: section == AppSection.settings,
+                    onTap: () => onSelectSection(AppSection.settings),
+                  ),
+                  _SidebarNavItem(
+                    icon: Icons.admin_panel_settings_rounded,
+                    label: '后台管理',
+                    selected: section == AppSection.admin,
+                    onTap: () => onSelectSection(AppSection.admin),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 12, 6),
+              child: Row(
+                children: <Widget>[
+                  const Text(
+                    '歌单',
+                    style: TextStyle(
+                      color: Colors.white54,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: status.scanning
+                        ? null
+                        : controller.refreshLibrary,
+                    tooltip: status.scanning ? '正在扫描曲库' : '重新扫描曲库',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 30,
+                      height: 30,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: status.scanning
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.amber,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.refresh_rounded,
+                            size: 17,
+                            color: Colors.white54,
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                children: <Widget>[
+                  for (final playlist in systemPlaylists)
+                    _buildPlaylistItem(context, playlist, themes),
+                  if (themes.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 6),
+                    _buildGroupHeader(
+                      'AI 推荐主题',
+                      tooltip: '管理 AI 推荐主题',
+                      onManage: onManageAIThemes,
+                    ),
+                    if (aiPlaylists.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+                        child: Text(
+                          '暂无歌单',
+                          style: TextStyle(
+                            color: Colors.white38,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      )
+                    else
+                      for (final playlist in aiPlaylists)
+                        _buildPlaylistItem(context, playlist, themes),
+                  ],
+                  const SizedBox(height: 6),
+                  _buildGroupHeader(
+                    '本地文件夹歌单',
+                    tooltip: '管理本地文件夹歌单',
+                    onManage: onManagePlaylists,
+                  ),
+                  if (localFolderPlaylists.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+                      child: Text(
+                        '暂无歌单',
+                        style: TextStyle(color: Colors.white38, fontSize: 11.5),
+                      ),
+                    )
+                  else
+                    for (final playlist in localFolderPlaylists)
+                      _buildPlaylistItem(context, playlist, themes),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: status.scanning
+                              ? AppColors.amber
+                              : (controller.realtimeConnected
+                                    ? const Color(0xFF7ED6B2)
+                                    : AppColors.amber),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          status.scanning
+                              ? '正在扫描曲库…'
+                              : '${status.tracks} 首歌曲 · ${controller.realtimeConnected ? '实时同步' : '重连中'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white60,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    controller.version.isEmpty
+                        ? 'MiniHomeMusic'
+                        : '服务端 v${controller.version}',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.32),
+                      fontSize: 10.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGroupHeader(
+    String title, {
+    required String tooltip,
+    required VoidCallback onManage,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 2, 2),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: onManage,
+            tooltip: tooltip,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+            padding: EdgeInsets.zero,
+            icon: const Icon(
+              Icons.settings_rounded,
+              size: 15,
+              color: Colors.white54,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlaylistItem(
+    BuildContext context,
+    Playlist playlist,
+    List<AIRecommendTheme> themes,
+  ) {
+    final selected =
+        section == AppSection.library &&
+        playlist.id == controller.selectedPlaylistId;
+    final badges = playlistThemeBadges(playlist, themes);
+    final icon = badges.ai
+        ? Icons.auto_awesome_rounded
+        : switch (playlist.kind) {
+            'favorites' => Icons.favorite_rounded,
+            'system' when playlist.id == 'recent' => Icons.schedule_rounded,
+            'folder' => Icons.folder_rounded,
+            _ => Icons.queue_music_rounded,
+          };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected
+            ? Colors.white.withValues(alpha: 0.10)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: () => onSelectPlaylist(playlist.id),
+          borderRadius: BorderRadius.circular(10),
+          hoverColor: Colors.white.withValues(alpha: 0.06),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  icon,
+                  size: 16,
+                  color: selected ? AppColors.amber : Colors.white38,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          playlist.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: selected ? Colors.white : Colors.white70,
+                          ),
+                        ),
+                      ),
+                      if (badges.ai) ...<Widget>[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.amber,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Text(
+                            'AI',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.pine950,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (badges.scheduled) ...<Widget>[
+                        const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Text(
+                            '定时',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white70,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${playlist.count}',
+                  style: const TextStyle(fontSize: 11, color: Colors.white38),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarNavItem extends StatelessWidget {
+  const _SidebarNavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.badge,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final String? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Material(
+        color: selected
+            ? Colors.white.withValues(alpha: 0.10)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(11),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(11),
+          hoverColor: Colors.white.withValues(alpha: 0.06),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  icon,
+                  size: 19,
+                  color: selected ? AppColors.amber : Colors.white54,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? Colors.white : Colors.white70,
+                    ),
+                  ),
+                ),
+                if (badge != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? AppColors.amber
+                          : Colors.white.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badge!,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: selected ? AppColors.pine950 : Colors.white70,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.controller,
+    required this.desktop,
+    this.onOpenPlaylists,
+  });
+
+  final AppController controller;
+  final bool desktop;
+  final VoidCallback? onOpenPlaylists;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.fog.withValues(alpha: 0.96),
+        border: Border(
+          bottom: BorderSide(color: AppColors.line.withValues(alpha: 0.8)),
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            desktop ? 24 : 14,
+            desktop ? 7 : 9,
+            desktop ? 20 : 10,
+            desktop ? 7 : 9,
+          ),
+          child: Row(
+            children: <Widget>[
+              if (!desktop) ...<Widget>[
+                const BrandMark(size: 28),
+                const SizedBox(width: 4),
+                IconButton(
+                  onPressed: onOpenPlaylists,
+                  tooltip: '选择歌单',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 36,
+                    height: 36,
+                  ),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(
+                    Icons.queue_music_rounded,
+                    size: 21,
+                    color: AppColors.inkSoft,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              _RealtimePill(controller: controller, compact: !desktop),
+              const SizedBox(width: 8),
+              OutputTargetButton(controller: controller),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RealtimePill extends StatelessWidget {
+  const _RealtimePill({required this.controller, this.compact = false});
+
+  final AppController controller;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final connected = controller.realtimeConnected;
+    if (compact) {
+      return Tooltip(
+        message: connected ? '实时同步已连接' : '实时同步重连中…',
+        child: Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: connected ? AppColors.jadeSoft : AppColors.amberSoft,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
+            size: 15,
+            color: connected ? AppColors.jade : AppColors.amberDeep,
+          ),
+        ),
+      );
+    }
+    return Tooltip(
+      message: connected ? '播放器、曲库与设备状态实时同步中' : '实时连接中断，正在自动重连',
+      child: PillBadge(
+        label: connected ? '实时同步' : '重连中…',
+        icon: connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
+        foreground: connected ? AppColors.jade : AppColors.amberDeep,
+        background: connected ? AppColors.jadeSoft : AppColors.amberSoft,
+        compact: true,
+      ),
+    );
+  }
+}

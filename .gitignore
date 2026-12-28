@@ -184,3 +184,7 @@ minihomemusic/bin/
 minihomemusic/conf/
 minihomemusic/music/
 minihomemusic/web/dist
+
+# Flutter client source directory (do not confuse with Python venv `lib/`)
+!/client/lib/
+!/client/windows/runner/runner.exe.manifest

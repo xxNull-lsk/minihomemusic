@@ -9,6 +9,7 @@ MiniHomeMusic (小家音乐台) is a single-binary personal music server: a Go s
 - `minihomemusic/main.go` — CLI flags/env, logger/ring buffer, HTTP server lifecycle.
 - `minihomemusic/internal/` — backend packages (`config`, `model`, `library`, `online`, `plugins`, `xiaomi`, `player`, `server`, `applog`).
 - `minihomemusic/web/` — frontend (`src/`, `dist/`, `embed.go`).
+- `client/` — Flutter Android/desktop client (`lib/`, `test/`, platform projects, `build.sh`); local LRU audio cache with Range resume under `lib/services/audio_cache.dart`, plus the standalone system-admin sub-feature under `lib/screens/admin/` and `lib/state/admin_*.dart`.
 - `archive/xiaomusic-python/` — ignored reference copy of the original Python xiaomusic; not built.
 
 Runtime data lives next to the config file (default `conf/`): `setting.json` (mode 0600), `.mi.token` (Xiaomi token, compatible with xiaomusic), `favorites.json`, and `plugins/` (MusicFree scripts + metadata).
@@ -36,6 +37,14 @@ Single Go test / package:
 cd minihomemusic
 go test ./internal/player -run TestName -v
 go test -race ./internal/server
+```
+
+Flutter client (from `client/`, requires Flutter 3.35+):
+
+```bash
+flutter analyze
+flutter test
+./build.sh linux        # or android / all; artifacts go to client/dist/
 ```
 
 Run a built binary:

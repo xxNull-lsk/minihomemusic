@@ -19,6 +19,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [详细使用指南](usage.md) | 音乐库、歌单、在线搜歌、AI 歌单、系统日志、手机遥控、升级等 |
+| [Android / 桌面客户端](client.md) | Flutter 客户端：Android / Linux / Windows / macOS 直接连接播放，本机音频缓存节省带宽 |
 | [语音控制与智能家居语音插件](voice-plugins.md) | 语音点歌口令、米家 / Home Assistant / NEXHOME 插件、跨插件设备组与情景模式 |
 | [常见问题](faq.md) | 安装、端口、防火墙、音箱没声音、扫码登录等常见问题 |
 

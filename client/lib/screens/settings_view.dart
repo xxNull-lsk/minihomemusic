@@ -1,0 +1,814 @@
+import 'package:flutter/material.dart';
+
+import '../app_info.dart';
+import '../models/models.dart';
+import '../services/audio_cache.dart';
+import '../state/app_controller.dart';
+import '../theme.dart';
+import '../utils/format.dart';
+import '../widgets/common.dart';
+
+String _cacheLimitLabel(int bytes) {
+  const mib = AppController.mib;
+  if (bytes >= 1024 * mib && bytes % (1024 * mib) == 0) {
+    return '${bytes ~/ (1024 * mib)} GB';
+  }
+  return '${(bytes / mib).round()} MB';
+}
+
+class SettingsView extends StatelessWidget {
+  const SettingsView({super.key, required this.controller});
+
+  final AppController controller;
+
+  Future<void> _confirmClearCache(BuildContext context) async {
+    final entries = controller.cacheEntries;
+    if (entries.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('清理本机音频缓存？'),
+        content: Text(
+          '将删除本机缓存的 ${entries.length} 首音频，共 ${formatBytes(controller.cacheTotalBytes)}。'
+          '正在播放的歌曲不受影响，但下次播放已删除的歌曲时需要重新下载。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.clay,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('清理缓存'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.clearCache();
+    }
+  }
+
+  Future<void> _confirmLogout(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('退出当前账号？'),
+        content: const Text('退出后需要重新登录才能继续使用。本机已缓存的音频会保留，下次登录后仍可直接播放。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('退出登录'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.logout();
+    }
+  }
+
+  Future<void> _confirmChangeServer(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('更换服务器？'),
+        content: const Text('将退出当前登录并返回连接页面，本机音频缓存会保留。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('更换服务器'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.disconnectServer();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 840;
+        final horizontalPadding = wide ? 24.0 : 14.0;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            18,
+            horizontalPadding,
+            28,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _buildCacheCard(context, wide),
+                  const SizedBox(height: 14),
+                  _buildPlaybackCard(context),
+                  const SizedBox(height: 14),
+                  _buildAccountCard(context),
+                  const SizedBox(height: 14),
+                  _buildAboutCard(context),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCacheCard(BuildContext context, bool wide) {
+    final entries = controller.cacheEntries;
+    final total = controller.cacheTotalBytes;
+    final limit = controller.cacheLimitBytes;
+    final ratio = limit > 0 ? (total / limit).clamp(0.0, 1.0) : 0.0;
+    final limits = <int>{
+      ...AppController.cacheLimitChoicesBytes,
+      limit,
+    }.toList()..sort();
+    final visibleEntries = entries.take(24).toList(growable: false);
+
+    return SectionCard(
+      icon: Icons.offline_pin_rounded,
+      title: '本机音频缓存',
+      subtitle: '播放过的歌曲会保存在当前设备，重复播放直接读取本地文件，节省带宽。',
+      trailing: IconButton(
+        onPressed: controller.refreshBootstrap,
+        tooltip: '刷新状态',
+        icon: const Icon(Icons.refresh_rounded, size: 20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (controller.cacheError != null) ...<Widget>[
+            ErrorBanner(message: controller.cacheError!),
+            const SizedBox(height: 12),
+          ],
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.fog,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Text(
+                            '已用缓存',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.muted,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${formatBytes(total)} / ${_cacheLimitLabel(limit)}',
+                            style: pinDisplayStyle(size: wide ? 24 : 21),
+                          ),
+                        ],
+                      ),
+                    ),
+                    PillBadge(
+                      label: '${entries.length} 首已缓存',
+                      icon: Icons.music_note_rounded,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: ratio,
+                    minHeight: 8,
+                    backgroundColor: AppColors.line,
+                    color: ratio >= 1 ? AppColors.clay : AppColors.amber,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  total == 0
+                      ? '还没有缓存歌曲。播放任意在线或本地曲目后，会自动出现在这里。'
+                      : '缓存达到上限后会按最近使用时间自动清理较旧的歌曲；当前正在播放的歌曲不会被立刻删除。',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.muted,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            '缓存空间上限',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.inkSoft,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: limits
+                .map(
+                  (bytes) => ChoiceChip(
+                    label: Text(_cacheLimitLabel(bytes)),
+                    selected: controller.cacheLimitBytes == bytes,
+                    onSelected: (_) => controller.setCacheLimit(bytes),
+                  ),
+                )
+                .toList(growable: false),
+          ),
+          if (controller.cacheDirectoryPath.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Padding(
+                  padding: EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.folder_outlined,
+                    size: 15,
+                    color: AppColors.mutedLight,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: SelectableText(
+                    controller.cacheDirectoryPath,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.mutedLight,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              OutlinedButton.icon(
+                onPressed: entries.isEmpty || controller.cacheClearing
+                    ? null
+                    : () => _confirmClearCache(context),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.clay,
+                  side: BorderSide(
+                    color: AppColors.clay.withValues(
+                      alpha: entries.isEmpty ? 0.15 : 0.35,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: Text(controller.cacheClearing ? '正在清理…' : '清理全部缓存'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          const Divider(),
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              const Text(
+                '已缓存的歌曲',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.inkSoft,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                entries.length > visibleEntries.length
+                    ? '最近使用的 ${visibleEntries.length} 首（共 ${entries.length} 首）'
+                    : '${entries.length} 首',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: AppColors.mutedLight,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (visibleEntries.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+              decoration: BoxDecoration(
+                color: AppColors.fog,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.cloud_download_outlined,
+                    size: 20,
+                    color: AppColors.mutedLight,
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '暂无缓存。播放歌曲时会自动下载并缓存到本机，下次播放不再重复下载。',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.muted,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              decoration: BoxDecoration(
+                color: AppColors.fog,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: <Widget>[
+                  for (var i = 0; i < visibleEntries.length; i++) ...<Widget>[
+                    _CachedEntryRow(
+                      entry: visibleEntries[i],
+                      onRemove: () =>
+                          controller.removeCachedEntry(visibleEntries[i].key),
+                    ),
+                    if (i != visibleEntries.length - 1)
+                      const Divider(height: 1, indent: 52),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlaybackCard(BuildContext context) {
+    final devices = controller.devices.devices;
+    final active = controller.activeTarget;
+    final hostname = controller.settings.hostname.trim();
+    return SectionCard(
+      icon: Icons.speaker_rounded,
+      title: '播放与输出',
+      subtitle: '本机播放会播放并缓存音频；局域网内也可以把播放目标切到小爱音箱。',
+      trailing: controller.isLan
+          ? TextButton.icon(
+              onPressed: controller.refreshDevices,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('刷新设备'),
+            )
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (!controller.isLan)
+            const InfoBanner(
+              message: '当前为公网访问：仅支持本机播放和本地音频缓存，小爱音箱控制只在家庭局域网内可用。',
+            )
+          else if (!controller.bound)
+            const InfoBanner(
+              message: '尚未在服务端绑定小米账号。绑定并刷新设备后，才能切换到小爱音箱；本机播放和缓存不受影响。',
+              icon: Icons.info_outline_rounded,
+            )
+          else if (hostname.isEmpty)
+            const InfoBanner(
+              message: '服务端尚未配置音箱可访问的“主机地址”。请先在服务端系统设置中设置局域网地址，否则小爱音箱无法拉取音频。',
+              icon: Icons.warning_amber_rounded,
+              foreground: AppColors.amberDeep,
+              background: AppColors.amberSoft,
+            ),
+          if (!controller.isLan || !controller.bound)
+            const SizedBox(height: 10),
+          _TargetOption(
+            icon: Icons.headphones_rounded,
+            title: '本机播放',
+            subtitle: '在手机 / 电脑上播放，首次播放后自动缓存，不重复下载',
+            selected: active == OutputTarget.local,
+            onTap: () => controller.setTarget(OutputTarget.local),
+          ),
+          if (controller.canUseSpeaker) ...<Widget>[
+            if (devices.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  controller.devices.error?.isNotEmpty == true
+                      ? '设备刷新失败：${controller.devices.error}'
+                      : '暂未发现小爱音箱，确认设备与小爱音箱在同一局域网、账号已绑定后重试。',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.muted,
+                    height: 1.45,
+                  ),
+                ),
+              )
+            else
+              ...devices.map(
+                (device) => _TargetOption(
+                  icon: Icons.speaker_rounded,
+                  title: device.name,
+                  subtitle: device.online ? '在线 · 局域网音箱' : '离线 · 请检查音箱电源与网络',
+                  selected:
+                      active == OutputTarget.speaker &&
+                      controller.player.deviceDid == device.did,
+                  onTap: () => controller.setTarget(
+                    OutputTarget.speaker,
+                    deviceDid: device.did,
+                  ),
+                  trailing: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: device.online
+                          ? AppColors.jade
+                          : AppColors.lineStrong,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+          if (controller.canUseSpeaker && hostname.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                const Icon(
+                  Icons.link_rounded,
+                  size: 15,
+                  color: AppColors.mutedLight,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '音箱推流地址：$hostname',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.mutedLight,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccountCard(BuildContext context) {
+    final auth = controller.authStatus;
+    final expiresAt = auth?.expiresAt;
+    return SectionCard(
+      icon: Icons.dns_rounded,
+      title: '服务器与账号',
+      subtitle: '登录状态与本地缓存相互独立：退出登录或服务重启后，缓存歌曲仍会保留。',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.fog,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              children: <Widget>[
+                _InfoRow(label: '服务器地址', value: controller.savedServerUrl),
+                const Divider(height: 1, indent: 14, endIndent: 14),
+                _InfoRow(
+                  label: '当前账号',
+                  value: auth?.username.isNotEmpty == true
+                      ? auth!.username
+                      : '—',
+                ),
+                const Divider(height: 1, indent: 14, endIndent: 14),
+                _InfoRow(
+                  label: '访问方式',
+                  value: controller.isLan ? '局域网访问' : '公网 / 远程访问',
+                ),
+                const Divider(height: 1, indent: 14, endIndent: 14),
+                _InfoRow(
+                  label: '实时同步',
+                  value: controller.realtimeConnected ? '已连接（SSE）' : '重连中…',
+                ),
+                if (expiresAt != null) ...<Widget>[
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  _InfoRow(
+                    label: '登录有效期至',
+                    value: formatDateTime(expiresAt.toIso8601String()),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              OutlinedButton.icon(
+                onPressed: controller.refreshBootstrap,
+                icon: const Icon(Icons.sync_rounded, size: 18),
+                label: const Text('刷新服务端状态'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _confirmChangeServer(context),
+                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: const Text('更换服务器'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _confirmLogout(context),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.clay,
+                  side: BorderSide(
+                    color: AppColors.clay.withValues(alpha: 0.35),
+                  ),
+                ),
+                icon: const Icon(Icons.logout_rounded, size: 18),
+                label: const Text('退出登录'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAboutCard(BuildContext context) {
+    final enabledPlugins = controller.plugins
+        .where((plugin) => plugin.enabled)
+        .length;
+    final sources = controller.onlineSources.isEmpty
+        ? 'netease'
+        : controller.onlineSources.join('、');
+    return SectionCard(
+      icon: Icons.info_outline_rounded,
+      title: '关于客户端',
+      subtitle: 'MiniHomeMusic Android / 桌面客户端，直接连接你的个人音乐服务。',
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.fog,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: <Widget>[
+            const _InfoRow(label: '客户端版本', value: kClientVersion),
+            const Divider(height: 1, indent: 14, endIndent: 14),
+            _InfoRow(
+              label: '服务端版本',
+              value: controller.version.isEmpty ? '—' : controller.version,
+            ),
+            const Divider(height: 1, indent: 14, endIndent: 14),
+            _InfoRow(
+              label: '音乐目录',
+              value: controller.settings.musicPath.isEmpty
+                  ? '—'
+                  : controller.settings.musicPath,
+            ),
+            const Divider(height: 1, indent: 14, endIndent: 14),
+            _InfoRow(label: '在线来源', value: sources),
+            const Divider(height: 1, indent: 14, endIndent: 14),
+            _InfoRow(
+              label: 'MusicFree 插件',
+              value: controller.plugins.isEmpty
+                  ? '未安装或未加载'
+                  : '$enabledPlugins / ${controller.plugins.length} 个已启用',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CachedEntryRow extends StatelessWidget {
+  const _CachedEntryRow({required this.entry, required this.onRemove});
+
+  final CacheEntry entry;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = entry.title.isEmpty ? '未知歌曲' : entry.title;
+    final artist = entry.artist;
+    final size = entry.size;
+    final lastAccessed = entry.lastAccessedMs;
+    final accessedText = lastAccessed > 0
+        ? formatDateTime(
+            DateTime.fromMillisecondsSinceEpoch(lastAccessed).toIso8601String(),
+          )
+        : '—';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 34,
+            height: 34,
+            decoration: const BoxDecoration(
+              color: AppColors.amberSoft,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.music_note_rounded,
+              size: 18,
+              color: AppColors.amberDeep,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${artist.trim().isEmpty ? '未知歌手' : artist} · 最近使用 $accessedText',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            formatBytes(size),
+            style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+          ),
+          IconButton(
+            onPressed: onRemove,
+            tooltip: '删除这条缓存',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            padding: EdgeInsets.zero,
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 17,
+              color: AppColors.muted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TargetOption extends StatelessWidget {
+  const _TargetOption({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.onTap,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Material(
+        color: selected ? AppColors.jadeSoft : AppColors.fog,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  icon,
+                  size: 20,
+                  color: selected ? AppColors.pine700 : AppColors.muted,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: selected ? AppColors.pine900 : AppColors.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.muted,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (trailing != null) ...<Widget>[
+                  trailing!,
+                  const SizedBox(width: 8),
+                ],
+                Icon(
+                  selected
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  size: 20,
+                  color: selected ? AppColors.pine700 : AppColors.lineStrong,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: 104,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.inkSoft,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
