@@ -127,6 +127,7 @@ void main() {
 
       expect(find.text('全部歌曲'), findsWidgets);
       expect(find.text('测试歌单'), findsNothing);
+      expect(find.text('队列'), findsNothing);
 
       await tester.tap(find.byTooltip('选择歌单'));
       await tester.pump();
@@ -147,10 +148,6 @@ void main() {
             harness.engine.resumeCalls >= 1,
         description: 'mobile playback started',
       );
-      await tester.pump();
-      expect(find.byType(MiniPlayer), findsOneWidget);
-
-      await tester.tap(find.text('队列').last);
       await tester.pump();
       expect(find.byType(MiniPlayer), findsOneWidget);
 

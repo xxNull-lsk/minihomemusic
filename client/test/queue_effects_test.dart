@@ -32,7 +32,7 @@ void main() {
   ) async {
     final harness = (await tester.runAsync(() => TestHarness.create()))!;
     addTearDown(harness.disposeSync);
-    tester.view.physicalSize = const Size(420, 860);
+    tester.view.physicalSize = const Size(860, 420);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -41,7 +41,9 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('星河').first);
+    await tester.runAsync(
+      () => harness.controller.playTrack(harness.controller.tracks, 1),
+    );
     await _pumpUntil(
       tester,
       () =>
@@ -51,10 +53,11 @@ void main() {
       description: 'playback started',
     );
 
+    expect(find.text('队列'), findsOneWidget);
     await tester.tap(find.text('队列').last);
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('封面'), findsOneWidget);
-    await tester.tap(find.byType(Tab).at(2));
+    await tester.tap(find.text('特效'));
     for (var i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }

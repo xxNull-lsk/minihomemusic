@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -106,6 +107,44 @@ class _NowPlayingContent extends StatefulWidget {
 
 class _NowPlayingContentState extends State<_NowPlayingContent> {
   _NowPlayingVisual _visual = _NowPlayingVisual.cover;
+  double _horizontalDragDx = 0;
+
+  void _stepVisual(int delta) {
+    final values = _NowPlayingVisual.values;
+    final current = values.indexOf(_visual);
+    final next = ((current + delta) % values.length + values.length) %
+        values.length;
+    setState(() => _visual = values[next]);
+  }
+
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final delta = event.scrollDelta.dy != 0
+        ? event.scrollDelta.dy
+        : event.scrollDelta.dx;
+    if (delta == 0) return;
+    _stepVisual(delta > 0 ? 1 : -1);
+  }
+
+  void _handleHorizontalDragStart(DragStartDetails details) {
+    _horizontalDragDx = 0;
+  }
+
+  void _handleHorizontalDragUpdate(DragUpdateDetails details) {
+    _horizontalDragDx += details.delta.dx;
+  }
+
+  void _handleHorizontalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final byVelocity = velocity.abs() >= 120;
+    final byDistance = _horizontalDragDx.abs() >= 40;
+    if (byVelocity) {
+      _stepVisual(velocity < 0 ? 1 : -1);
+    } else if (byDistance) {
+      _stepVisual(_horizontalDragDx < 0 ? 1 : -1);
+    }
+    _horizontalDragDx = 0;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -118,85 +157,95 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
           return _buildEmpty(context);
         }
         final favorite = controller.isFavorite(track);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Center(
-                child: _VisualSwitcher(
-                  visual: _visual,
-                  onChanged: (value) => setState(() => _visual = value),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Expanded(child: _buildVisual(context, track)),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        return Listener(
+          onPointerSignal: _handlePointerSignal,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: _handleHorizontalDragStart,
+            onHorizontalDragUpdate: _handleHorizontalDragUpdate,
+            onHorizontalDragEnd: _handleHorizontalDragEnd,
+            onHorizontalDragCancel: () => _horizontalDragDx = 0,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          track.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: pinDisplayStyle(
-                            size: 22,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          track.artistLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 14,
-                          ),
-                        ),
-                        if (track.album.trim().isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 3),
-                          Text(
-                            track.album,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white38,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ],
+                  Center(
+                    child: _VisualSwitcher(
+                      visual: _visual,
+                      onChanged: (value) => setState(() => _visual = value),
                     ),
                   ),
-                  IconButton(
-                    onPressed: () => controller.toggleFavorite(track),
-                    tooltip: favorite ? '取消收藏' : '加入收藏',
-                    icon: Icon(
-                      favorite
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      color: favorite
-                          ? context.appColors.favorite
-                          : Colors.white70,
+                  const SizedBox(height: 10),
+                  Expanded(child: _buildVisual(context, track)),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              track.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: pinDisplayStyle(
+                                size: 22,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              track.artistLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14,
+                              ),
+                            ),
+                            if (track.album.trim().isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 3),
+                              Text(
+                                track.album,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white38,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => controller.toggleFavorite(track),
+                        tooltip: favorite ? '取消收藏' : '加入收藏',
+                        icon: Icon(
+                          favorite
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          color: favorite
+                              ? context.appColors.favorite
+                              : Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  PlayerProgressBar(controller: controller, dark: true),
+                  const SizedBox(height: 2),
+                  Center(
+                    child: TransportControls(
+                      controller: controller,
+                      playButtonSize: 56,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              PlayerProgressBar(controller: controller, dark: true),
-              const SizedBox(height: 2),
-              Center(
-                child: TransportControls(
-                  controller: controller,
-                  playButtonSize: 56,
-                ),
-              ),
-            ],
+            ),
           ),
         );
       },

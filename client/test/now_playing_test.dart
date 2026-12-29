@@ -1,6 +1,9 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minihomemusic_client/main.dart';
+import 'package:minihomemusic_client/screens/now_playing_page.dart';
+import 'package:minihomemusic_client/widgets/cover_art.dart';
 import 'package:minihomemusic_client/widgets/player_widgets.dart';
 
 import 'support/fakes.dart';
@@ -164,6 +167,55 @@ void main() {
         _hasEffectsChooser,
         description: 'effects view visible',
         maxFrames: 80,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      harness.disposeSync();
+    },
+  );
+
+  testWidgets(
+    'now playing visual switches with mouse wheel and horizontal drag',
+    (WidgetTester tester) async {
+      final server = FakeServer();
+      server.lyricsText =
+          '[00:00.00]鼠标滚动歌词第一行\n[00:05.00]鼠标滚动歌词第二行';
+      final harness = await _pumpApp(tester, server: server);
+      await _playAndOpenNowPlaying(tester, harness);
+
+      final page = find.byType(NowPlayingPage);
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      pointer.hover(tester.getCenter(page));
+
+      // Scroll down: cover -> lyrics.
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, 100)));
+      await tester.pump();
+      await _pumpUntil(
+        tester,
+        () => find.textContaining('鼠标滚动歌词第一行').evaluate().isNotEmpty,
+        description: 'mouse wheel switched to lyrics',
+      );
+
+      // Scroll down again: lyrics -> effects.
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, 100)));
+      await tester.pump();
+      await _pumpUntil(
+        tester,
+        _hasEffectsChooser,
+        description: 'mouse wheel switched to effects',
+        maxFrames: 80,
+      );
+
+      // Drag left: effects -> cover.
+      await tester.drag(page, const Offset(-160, 0));
+      await tester.pump();
+      await _pumpUntil(
+        tester,
+        () => find
+            .descendant(of: page, matching: find.byType(CoverArt))
+            .evaluate()
+            .isNotEmpty,
+        description: 'horizontal drag switched back to cover',
       );
 
       await tester.pumpWidget(const SizedBox.shrink());

@@ -141,6 +141,16 @@ class _HomeShellState extends State<HomeShell> {
             final wideLayout =
                 MediaQuery.orientationOf(context) == Orientation.landscape ||
                 constraints.maxWidth >= 780;
+            final showQueueTab =
+                MediaQuery.orientationOf(context) != Orientation.portrait;
+            final tabSections = <AppSection>[
+              AppSection.library,
+              AppSection.search,
+              if (showQueueTab) AppSection.queue,
+              AppSection.settings,
+              AppSection.admin,
+            ];
+            final selectedTabIndex = tabSections.indexOf(_section);
             final showPlaylistDrawer = _section == AppSection.library;
             final showQueueDrawer =
                 _section == AppSection.queue && !wideLayout;
@@ -180,37 +190,44 @@ class _HomeShellState extends State<HomeShell> {
                   if (_section == AppSection.library ||
                       _section == AppSection.queue)
                     MiniPlayer(controller: controller, onOpen: _showNowPlaying),
-                  NavigationBar(
-                    selectedIndex: _section.index,
-                    onDestinationSelected: (index) =>
-                        _selectSection(AppSection.values[index]),
-                    destinations: const <NavigationDestination>[
-                      NavigationDestination(
-                        icon: Icon(Icons.library_music_outlined),
-                        selectedIcon: Icon(Icons.library_music_rounded),
-                        label: '音乐库',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.travel_explore_outlined),
-                        selectedIcon: Icon(Icons.travel_explore_rounded),
-                        label: '搜歌',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.queue_music_outlined),
-                        selectedIcon: Icon(Icons.queue_music_rounded),
-                        label: '队列',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.tune_rounded),
-                        selectedIcon: Icon(Icons.tune_rounded),
-                        label: '本地设置',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.admin_panel_settings_outlined),
-                        selectedIcon: Icon(Icons.admin_panel_settings_rounded),
-                        label: '后台管理',
-                      ),
-                    ],
+                  MediaQuery.removePadding(
+                    context: context,
+                    removeTop: true,
+                    child: NavigationBar(
+                      selectedIndex: selectedTabIndex < 0
+                          ? 0
+                          : selectedTabIndex,
+                      onDestinationSelected: (index) =>
+                          _selectSection(tabSections[index]),
+                      destinations: <NavigationDestination>[
+                        const NavigationDestination(
+                          icon: Icon(Icons.library_music_outlined),
+                          selectedIcon: Icon(Icons.library_music_rounded),
+                          label: '音乐库',
+                        ),
+                        const NavigationDestination(
+                          icon: Icon(Icons.travel_explore_outlined),
+                          selectedIcon: Icon(Icons.travel_explore_rounded),
+                          label: '搜歌',
+                        ),
+                        if (showQueueTab)
+                          const NavigationDestination(
+                            icon: Icon(Icons.queue_music_outlined),
+                            selectedIcon: Icon(Icons.queue_music_rounded),
+                            label: '队列',
+                          ),
+                        const NavigationDestination(
+                          icon: Icon(Icons.tune_rounded),
+                          selectedIcon: Icon(Icons.tune_rounded),
+                          label: '本地设置',
+                        ),
+                        const NavigationDestination(
+                          icon: Icon(Icons.admin_panel_settings_outlined),
+                          selectedIcon: Icon(Icons.admin_panel_settings_rounded),
+                          label: '后台管理',
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
