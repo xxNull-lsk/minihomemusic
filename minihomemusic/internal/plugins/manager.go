@@ -935,6 +935,68 @@ func (m *Manager) Search(ctx context.Context, pluginID, query string, limit int)
 	return tracks, nil
 }
 
+func extractPluginLyricText(raw any) string {
+	switch value := raw.(type) {
+	case string:
+		return strings.TrimSpace(value)
+	case map[string]any:
+		for _, key := range []string{"rawLrc", "lrc", "lyric", "lyrics", "content", "text", "data"} {
+			if nested, ok := value[key]; ok {
+				if text := extractPluginLyricText(nested); text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// GetLyric calls a MusicFree plugin's getLyric method for a cached music item.
+func (m *Manager) GetLyric(ctx context.Context, pluginID, itemID string) (string, error) {
+	pluginID = strings.TrimSpace(pluginID)
+	itemID = strings.TrimSpace(itemID)
+	if pluginID == "" || itemID == "" {
+		return "", errors.New("缺少插件或歌曲 ID")
+	}
+	rec, ok := m.recordByID(pluginID)
+	if !ok {
+		return "", errors.New("插件不存在或已移除")
+	}
+	if !rec.Enabled {
+		return "", fmt.Errorf("插件「%s」已停用", rec.Name)
+	}
+	item := m.cachedItem(pluginID, itemID)
+	if item == nil {
+		item = map[string]any{"id": itemID, "platform": firstNonEmptyLocal(rec.Platform, rec.Name)}
+		if runner, err := m.runnerFor(pluginID); err == nil {
+			if res, callErr := runner.Call(ctx, "getMusicInfo", item); callErr == nil {
+				if info, ok := res.(map[string]any); ok {
+					for key, value := range info {
+						item[key] = value
+					}
+				}
+			}
+		}
+		item["id"] = itemID
+		m.cacheItem(pluginID, itemID, item)
+	}
+	runner, err := m.runnerFor(pluginID)
+	if err != nil {
+		return "", err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, pluginCallTimeout)
+	defer cancel()
+	raw, err := runner.Call(callCtx, "getLyric", item)
+	if err != nil {
+		return "", fmt.Errorf("插件「%s」获取歌词失败: %w", rec.Name, err)
+	}
+	text := extractPluginLyricText(raw)
+	if text == "" {
+		return "", fmt.Errorf("插件「%s」未返回歌词", rec.Name)
+	}
+	return text, nil
+}
+
 // SearchEnabled searches all enabled plugins in parallel and interleaves their
 // results so every source is represented.
 func (m *Manager) SearchEnabled(ctx context.Context, query string, limit int) ([]model.Track, []PluginSearchError) {

@@ -38,7 +38,7 @@ class AppController extends ChangeNotifier {
        _apiClientFactory = apiClientFactory ?? http.Client.new,
        _sseClientFactory = sseClientFactory ?? http.Client.new,
        _cacheClient = cacheClient,
-       _audioEngineFactory = audioEngineFactory ?? AudioplayersEngine.create,
+       _audioEngineFactory = audioEngineFactory ?? SoLoudAudioEngine.create,
        _cacheDirectoryProvider =
            cacheDirectoryProvider ?? _defaultCacheDirectory;
 
@@ -70,6 +70,7 @@ class AppController extends ChangeNotifier {
   StreamSubscription<Duration>? _enginePositionSub;
   StreamSubscription<Duration>? _engineDurationSub;
   StreamSubscription<void>? _engineCompleteSub;
+  StreamSubscription<AudioSpectrum>? _engineSpectrumSub;
   StreamSubscription<SseEvent>? _eventsSub;
   Timer? _reconnectTimer;
   Timer? _progressTicker;
@@ -79,6 +80,8 @@ class AppController extends ChangeNotifier {
   final StreamController<ToastEvent> _toastController =
       StreamController<ToastEvent>.broadcast();
   final ValueNotifier<double> progressNotifier = ValueNotifier<double>(0);
+  final ValueNotifier<AudioSpectrum> spectrumNotifier =
+      ValueNotifier<AudioSpectrum>(const AudioSpectrum.empty());
 
   AppStage _stage = AppStage.booting;
   String? _bootError;
@@ -106,6 +109,7 @@ class AppController extends ChangeNotifier {
   DevicesPayload _devices = const DevicesPayload();
 
   String _selectedPlaylistId = 'all';
+  int _mediaMetaRevision = 0;
   List<Track> _tracks = const <Track>[];
   int _tracksTotal = 0;
   bool _tracksLoading = false;
@@ -117,9 +121,7 @@ class AppController extends ChangeNotifier {
   String _searchQuery = '';
   String _searchSource = 'all';
   List<Track> _searchResults = const <Track>[];
-  List<String> _searchWarnings = const <String>[];
   bool _searching = false;
-  String? _searchError;
   int _searchRequestSeq = 0;
 
   bool _realtimeConnected = false;
@@ -138,6 +140,7 @@ class AppController extends ChangeNotifier {
   int? _preparingTotal;
   DateTime _lastCacheNotify = DateTime.fromMillisecondsSinceEpoch(0);
   int _prepareGeneration = 0;
+  String? _prefetchingKey;
   String? _failedKey;
   bool _enginePlaying = false;
   double _localPosition = 0;
@@ -180,14 +183,13 @@ class AppController extends ChangeNotifier {
   bool get tracksLoading => _tracksLoading;
   String? get tracksError => _tracksError;
   String get selectedPlaylistId => _selectedPlaylistId;
+  int get mediaMetaRevision => _mediaMetaRevision;
   String get libraryFilter => _libraryFilter;
   List<PluginInfo> get plugins => _plugins;
   String get searchQuery => _searchQuery;
   String get searchSource => _searchSource;
   List<Track> get searchResults => _searchResults;
-  List<String> get searchWarnings => _searchWarnings;
   bool get searching => _searching;
-  String? get searchError => _searchError;
   Stream<ToastEvent> get toasts => _toastController.stream;
   int get cacheLimitBytes => _cacheLimitBytes;
   String? get cacheError => _cacheError;
@@ -231,6 +233,29 @@ class AppController extends ChangeNotifier {
           return tokens.every(haystack.contains);
         })
         .toList(growable: false);
+  }
+
+  void markMediaMetaChanged() {
+    _mediaMetaRevision += 1;
+    notifyListeners();
+  }
+
+  void applyLocalCover(String trackId, String coverUrl) {
+    Track updated(Track track) {
+      if (track.id != trackId) return track;
+      final json = track.toJson();
+      json['cover'] = coverUrl;
+      return Track.fromJson(json);
+    }
+
+    _tracks = _tracks.map(updated).toList(growable: false);
+    _favorites = _favorites.map(updated).toList(growable: false);
+    final player = _player;
+    _player = player.copyWith(
+      track: player.track == null ? null : updated(player.track!),
+      queue: player.queue.map(updated).toList(growable: false),
+    );
+    notifyListeners();
   }
 
   bool isFavorite(Track track) => _favorites.any((item) => item.id == track.id);
@@ -359,6 +384,9 @@ class AppController extends ChangeNotifier {
         _engineCompleteSub = engine.onComplete.listen(
           (_) => _onEngineComplete(),
         );
+        _engineSpectrumSub = engine.onSpectrum.listen((spectrum) {
+          if (!_disposed) spectrumNotifier.value = spectrum;
+        });
       } catch (_) {
         // Browsing remains available even when no audio output exists.
       }
@@ -458,6 +486,17 @@ class AppController extends ChangeNotifier {
     _bootError = null;
 
     _applyPlayerState(boot.player, notify: false);
+    if (boot.player.target == OutputTarget.speaker &&
+        !boot.player.playing &&
+        isLan &&
+        bound) {
+      try {
+        final state = await api.setTarget(OutputTarget.local);
+        _applyPlayerState(state, notify: false);
+      } catch (_) {
+        // Keep the server state when the reset cannot be performed.
+      }
+    }
     notifyListeners();
 
     unawaited(_loadTracks(_selectedPlaylistId));
@@ -635,9 +674,7 @@ class AppController extends ChangeNotifier {
     _searchQuery = '';
     _searchSource = 'all';
     _searchResults = const <Track>[];
-    _searchWarnings = const <String>[];
     _searching = false;
-    _searchError = null;
     _realtimeConnected = false;
     _realtimeEverConnected = false;
     _volumeOverride = null;
@@ -788,6 +825,41 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  void _syncTrackMediaMetadata() {
+    final covers = <String, String>{};
+    for (final track in _favorites) {
+      if (track.cover.isNotEmpty) covers[track.id] = track.cover;
+    }
+    for (final track in _tracks) {
+      if (track.cover.isNotEmpty) covers[track.id] = track.cover;
+    }
+    if (covers.isEmpty) return;
+    var changed = false;
+    Track update(Track track) {
+      final cover = covers[track.id];
+      if (cover == null || cover == track.cover) return track;
+      changed = true;
+      final json = track.toJson();
+      json['cover'] = cover;
+      return Track.fromJson(json);
+    }
+
+    final nextTracks = _tracks.map(update).toList(growable: false);
+    final nextFavorites = _favorites.map(update).toList(growable: false);
+    if (changed) {
+      _tracks = nextTracks;
+      _favorites = nextFavorites;
+    }
+    final player = _player;
+    if (player.track != null) {
+      final nextTrack = update(player.track!);
+      final nextQueue = player.queue.map(update).toList(growable: false);
+      if (changed) {
+        _player = player.copyWith(track: nextTrack, queue: nextQueue);
+      }
+    }
+  }
+
   Future<void> _reloadLibraryData() async {
     final api = _api;
     if (api == null) return;
@@ -797,6 +869,7 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // Keep the previous favorites if the refresh fails.
     }
+    _mediaMetaRevision += 1;
     if (!_tracksLoading) {
       await _loadTracks(_selectedPlaylistId, silent: true);
     } else {
@@ -840,6 +913,7 @@ class AppController extends ChangeNotifier {
           ? response.total
           : response.tracks.length;
       _tracksError = null;
+      _syncTrackMediaMetadata();
     } catch (e) {
       if (seq != _tracksRequestSeq || _disposed) return;
       if (silent) return;
@@ -1112,9 +1186,7 @@ class AppController extends ChangeNotifier {
     if (text.isEmpty) {
       _searchRequestSeq += 1;
       _searching = false;
-      _searchError = null;
       _searchResults = const <Track>[];
-      _searchWarnings = const <String>[];
       notifyListeners();
       return;
     }
@@ -1122,20 +1194,22 @@ class AppController extends ChangeNotifier {
     if (api == null) return;
     final seq = ++_searchRequestSeq;
     _searching = true;
-    _searchError = null;
     notifyListeners();
     try {
       final response = await api.searchOnline(text, source: _searchSource);
       if (seq != _searchRequestSeq) return;
       _searchQuery = response.query.isEmpty ? text : response.query;
       _searchResults = response.results;
-      _searchWarnings = response.warnings;
-      _searchError = null;
+      if (response.warnings.isNotEmpty) {
+        _emitToast(
+          '部分来源搜索失败：${response.warnings.join('；')}',
+          error: true,
+        );
+      }
     } catch (e) {
       if (seq != _searchRequestSeq) return;
       _searchResults = const <Track>[];
-      _searchWarnings = const <String>[];
-      _searchError = _errorMessage(e, '在线搜索失败');
+      _emitToast(_errorMessage(e, '在线搜索失败'), error: true);
     } finally {
       if (seq == _searchRequestSeq) {
         _searching = false;
@@ -1157,9 +1231,7 @@ class AppController extends ChangeNotifier {
     _searchRequestSeq += 1;
     _searchQuery = '';
     _searching = false;
-    _searchError = null;
     _searchResults = const <Track>[];
-    _searchWarnings = const <String>[];
     notifyListeners();
   }
 
@@ -1178,7 +1250,13 @@ class AppController extends ChangeNotifier {
   // --- Playback controls ---------------------------------------------------
 
   void _applyPlayerState(PlayerState next, {bool notify = true}) {
+    final previous = _player;
     _player = next;
+    if (next.track?.id != previous.track?.id ||
+        next.playToken != previous.playToken ||
+        next.track == null) {
+      spectrumNotifier.value = const AudioSpectrum.empty();
+    }
     _playerReceivedAt = DateTime.now();
     if (next.volume > 0) _lastNonZeroVolume = next.volume;
     _updateProgressTicker();
@@ -1226,8 +1304,43 @@ class AppController extends ChangeNotifier {
       }
     }
 
+    if (next.target == OutputTarget.local &&
+        next.track != null &&
+        next.playing) {
+      _prefetchNextTrack(next);
+    }
     _updateProgressNotifier();
     if (notify) notifyListeners();
+  }
+
+  void _prefetchNextTrack(PlayerState state) {
+    final cache = _cache;
+    final api = _api;
+    if (cache == null || api == null || !state.playing) return;
+    final queue = state.queue;
+    if (queue.isEmpty) return;
+    var nextIndex = state.index + 1;
+    if (nextIndex >= queue.length) {
+      if (state.mode == PlayMode.repeatAll) {
+        nextIndex = 0;
+      } else {
+        return;
+      }
+    }
+    final nextTrack = queue[nextIndex];
+    if (nextTrack.id == state.track?.id) return;
+    final key = cache.cacheKeyFor(nextTrack);
+    if (cache.isCached(nextTrack) || _prefetchingKey == key) return;
+    _prefetchingKey = key;
+    unawaited(() async {
+      try {
+        await cache.ensureCached(nextTrack);
+      } catch (_) {
+        // Prefetch failures are intentionally silent.
+      } finally {
+        if (_prefetchingKey == key) _prefetchingKey = null;
+      }
+    }());
   }
 
   String _playbackKey(PlayerState state) {
@@ -1270,6 +1383,83 @@ class AppController extends ChangeNotifier {
       if (cache == null) {
         throw CacheDownloadException(_cacheError ?? '本地缓存不可用，无法播放');
       }
+      final engine = _engine;
+      if (engine == null) {
+        throw CacheDownloadException('当前设备不支持音频播放');
+      }
+      var streamStarted = false;
+
+      Future<bool> startStream(
+        List<int> firstChunk,
+        String contentType,
+      ) async {
+        if (engine is! StreamingAudioEngine) return false;
+        final normalized = contentType.toLowerCase();
+        final streamable =
+            normalized.contains('mpeg') ||
+            normalized.contains('mp3') ||
+            normalized.contains('ogg') ||
+            normalized.contains('opus');
+        if (!streamable) return false;
+        if (_player.target != OutputTarget.local ||
+            _player.track == null ||
+            _playbackKey(_player) != key) {
+          return false;
+        }
+        final current = _player;
+        if (current.position > 0.5) return false;
+        try {
+          await engine.stop();
+          await engine.setVolume(displayVolume / 100);
+          final durationMs = (track.duration * 1000).round();
+          await engine.beginStream(
+            duration: durationMs > 0
+                ? Duration(milliseconds: durationMs)
+                : null,
+          );
+          if (generation != _prepareGeneration ||
+              _preparingKey != key ||
+              _player.target != OutputTarget.local ||
+              _player.track == null ||
+              _playbackKey(_player) != key) {
+            await engine.stop();
+            return false;
+          }
+          engine.addStreamChunk(
+            firstChunk is Uint8List
+                ? firstChunk
+                : Uint8List.fromList(firstChunk),
+          );
+          _loadedKey = key;
+          _loadedPath = null;
+          _loadedMime = contentType;
+          _loadedFromCache = false;
+          _enginePlaying = false;
+          _localPosition = 0;
+          _localDuration = track.duration;
+          _lastSyncAt = DateTime.now();
+          streamStarted = true;
+          final latest = _player;
+          if (latest.target == OutputTarget.local &&
+              _playbackKey(latest) == key &&
+              latest.playing) {
+            _enginePlaying = true;
+            await engine.resume();
+            if (!_player.playing) {
+              _enginePlaying = false;
+              await engine.pause();
+            } else {
+              _lastSyncAt = DateTime.now();
+            }
+          }
+          notifyListeners();
+          return true;
+        } catch (_) {
+          streamStarted = false;
+          return false;
+        }
+      }
+
       final result = await cache.ensureCached(
         track,
         onProgress: (received, total) {
@@ -1295,6 +1485,18 @@ class AppController extends ChangeNotifier {
             notifyListeners();
           }
         },
+        onChunk: (chunk, contentType) async {
+          if (generation != _prepareGeneration || _preparingKey != key) return;
+          if (streamStarted) {
+            if (engine is StreamingAudioEngine) {
+              engine.addStreamChunk(
+                chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
+              );
+            }
+            return;
+          }
+          await startStream(chunk, contentType);
+        },
       );
 
       if (generation != _prepareGeneration || _preparingKey != key) return;
@@ -1304,9 +1506,22 @@ class AppController extends ChangeNotifier {
         return;
       }
 
-      final engine = _engine;
-      if (engine == null) {
-        throw CacheDownloadException('当前设备不支持音频播放');
+      if (streamStarted && engine is StreamingAudioEngine) {
+        await engine.endStream();
+        _loadedPath = result.path;
+        final contentType = result.entry.contentType.isEmpty
+            ? _loadedMime
+            : result.entry.contentType;
+        _loadedMime = contentType;
+        _loadedFromCache = false;
+        _preparingKey = null;
+        _preparingTrack = null;
+        _preparingReceived = 0;
+        _preparingTotal = null;
+        _lastSyncAt = DateTime.now();
+        _updateProgressNotifier();
+        notifyListeners();
+        return;
       }
 
       await engine.stop();
@@ -1907,6 +2122,28 @@ class AppController extends ChangeNotifier {
     return text.isEmpty ? fallback : text;
   }
 
+  void prepareForExit() {
+    if (_disposed) return;
+    _reconnectTimer?.cancel();
+    _progressTicker?.cancel();
+    _progressTicker = null;
+    _libraryReloadTimer?.cancel();
+    _volumeDebounce?.cancel();
+    _eventsSub?.cancel();
+    _enginePositionSub?.cancel();
+    _engineDurationSub?.cancel();
+    _engineCompleteSub?.cancel();
+    _engineSpectrumSub?.cancel();
+    final engine = _engine;
+    _engine = null;
+    if (engine == null) return;
+    if (engine is SoLoudAudioEngine) {
+      engine.shutdownForExitSync();
+    } else {
+      unawaited(engine.dispose());
+    }
+  }
+
   @override
   void dispose() {
     if (_disposed) return;
@@ -1919,10 +2156,12 @@ class AppController extends ChangeNotifier {
     _enginePositionSub?.cancel();
     _engineDurationSub?.cancel();
     _engineCompleteSub?.cancel();
+    _engineSpectrumSub?.cancel();
     _api?.close();
     _cacheClient?.close();
     unawaited(_engine?.dispose());
     progressNotifier.dispose();
+    spectrumNotifier.dispose();
     unawaited(_toastController.close());
     super.dispose();
   }

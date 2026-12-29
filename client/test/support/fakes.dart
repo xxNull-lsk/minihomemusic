@@ -219,6 +219,7 @@ class FakeServer {
   List<Device> devices;
   List<PluginInfo> plugins = <PluginInfo>[];
   String searchWarnings = '';
+  String lyricsText = '';
   String username = 'admin';
   String webPassword = 'password123';
   int loginCalls = 0;
@@ -1079,6 +1080,13 @@ class FakeServer {
             .toList(growable: false),
       });
     }
+    if (path == '/api/library/lyrics' && method == 'GET') {
+      final id = request.url.queryParameters['id'] ?? '';
+      if (id.isEmpty) {
+        return _json(<String, dynamic>{'error': '歌曲不存在'}, status: 404);
+      }
+      return _json(<String, dynamic>{'lyrics': lyricsText});
+    }
     if (path == '/api/library/refresh' && method == 'POST') {
       return _json(<String, dynamic>{'started': true}, status: 202);
     }
@@ -1404,6 +1412,8 @@ class FakeAudioEngine implements AudioEngine {
   final StreamController<Duration> _duration =
       StreamController<Duration>.broadcast();
   final StreamController<void> _complete = StreamController<void>.broadcast();
+  final StreamController<AudioSpectrum> _spectrum =
+      StreamController<AudioSpectrum>.broadcast();
 
   final List<String> sourcePaths = <String>[];
   final List<String?> mimeTypes = <String?>[];
@@ -1422,6 +1432,9 @@ class FakeAudioEngine implements AudioEngine {
 
   @override
   Stream<void> get onComplete => _complete.stream;
+
+  @override
+  Stream<AudioSpectrum> get onSpectrum => _spectrum.stream;
 
   @override
   Future<void> setSource(String path, {String? mimeType}) async {
@@ -1460,6 +1473,11 @@ class FakeAudioEngine implements AudioEngine {
     await _position.close();
     await _duration.close();
     await _complete.close();
+    await _spectrum.close();
+  }
+
+  void emitSpectrum(AudioSpectrum spectrum) {
+    if (!_spectrum.isClosed) _spectrum.add(spectrum);
   }
 
   void emitPosition(double seconds) {

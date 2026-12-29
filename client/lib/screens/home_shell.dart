@@ -116,7 +116,11 @@ class _HomeShellState extends State<HomeShell> {
                           Expanded(
                             child: Column(
                               children: <Widget>[
-                                _TopBar(controller: controller, desktop: true),
+                                _TopBar(
+                                  controller: controller,
+                                  desktop: true,
+                                  section: _section,
+                                ),
                                 Expanded(child: body),
                               ],
                             ),
@@ -124,24 +128,39 @@ class _HomeShellState extends State<HomeShell> {
                         ],
                       ),
                     ),
-                    PlayerDock(
-                      controller: controller,
-                      onOpenQueue: () => _selectSection(AppSection.queue),
-                      onOpenNowPlaying: _showNowPlaying,
-                    ),
+                    if (_section == AppSection.library ||
+                        _section == AppSection.queue)
+                      PlayerDock(
+                        controller: controller,
+                        onOpenQueue: () => _selectSection(AppSection.queue),
+                        onOpenNowPlaying: _showNowPlaying,
+                      ),
                   ],
                 ),
               );
             }
 
+            final wideLayout =
+                MediaQuery.orientationOf(context) == Orientation.landscape ||
+                constraints.maxWidth >= 780;
+            final showPlaylistDrawer = _section == AppSection.library;
+            final showQueueDrawer =
+                _section == AppSection.queue && !wideLayout;
             return Scaffold(
               key: _scaffoldKey,
-              endDrawer: PlaylistDrawer(
-                controller: controller,
-                onSelectPlaylist: _selectPlaylist,
-                onManagePlaylists: () => _openAdmin(AdminSection.library),
-                onManageAiThemes: () => _openAdmin(AdminSection.ai),
-              ),
+              drawerEnableOpenDragGesture:
+                  showPlaylistDrawer || showQueueDrawer,
+              drawer: showPlaylistDrawer
+                  ? PlaylistDrawer(
+                      controller: controller,
+                      onSelectPlaylist: _selectPlaylist,
+                      onManagePlaylists: () =>
+                          _openAdmin(AdminSection.library),
+                      onManageAiThemes: () => _openAdmin(AdminSection.ai),
+                    )
+                  : (showQueueDrawer
+                        ? QueueSongDrawer(controller: controller)
+                        : null),
               body: Column(
                 children: <Widget>[
                   Expanded(
@@ -150,14 +169,19 @@ class _HomeShellState extends State<HomeShell> {
                         _TopBar(
                           controller: controller,
                           desktop: false,
-                          onOpenPlaylists: () =>
-                              _scaffoldKey.currentState?.openEndDrawer(),
+                          section: _section,
+                          onOpenPlaylists:
+                              (showPlaylistDrawer || showQueueDrawer)
+                              ? () => _scaffoldKey.currentState?.openDrawer()
+                              : null,
                         ),
                         Expanded(child: body),
                       ],
                     ),
                   ),
-                  MiniPlayer(controller: controller, onOpen: _showNowPlaying),
+                  if (_section == AppSection.library ||
+                      _section == AppSection.queue)
+                    MiniPlayer(controller: controller, onOpen: _showNowPlaying),
                   NavigationBar(
                     selectedIndex: _section.index,
                     onDestinationSelected: (index) =>
@@ -696,15 +720,33 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.controller,
     required this.desktop,
+    required this.section,
     this.onOpenPlaylists,
   });
 
   final AppController controller;
   final bool desktop;
+  final AppSection section;
   final VoidCallback? onOpenPlaylists;
+
+  String get _title {
+    switch (section) {
+      case AppSection.library:
+        return '音乐库';
+      case AppSection.search:
+        return '在线搜歌';
+      case AppSection.queue:
+        return '播放队列';
+      case AppSection.settings:
+        return '本地设置';
+      case AppSection.admin:
+        return '后台管理';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final showOutput = section == AppSection.library || section == AppSection.queue;
     return Container(
       decoration: BoxDecoration(
         color: AppColors.fog.withValues(alpha: 0.96),
@@ -716,36 +758,48 @@ class _TopBar extends StatelessWidget {
         bottom: false,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            desktop ? 24 : 14,
-            desktop ? 7 : 9,
+            desktop ? 24 : 12,
+            desktop ? 7 : 7,
             desktop ? 20 : 10,
-            desktop ? 7 : 9,
+            desktop ? 7 : 7,
           ),
           child: Row(
             children: <Widget>[
-              if (!desktop) ...<Widget>[
-                const BrandMark(size: 28),
-                const SizedBox(width: 4),
+              if (onOpenPlaylists != null) ...<Widget>[
                 IconButton(
                   onPressed: onOpenPlaylists,
-                  tooltip: '选择歌单',
+                  tooltip: section == AppSection.queue ? '歌曲列表' : '选择歌单',
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints.tightFor(
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                   ),
                   padding: EdgeInsets.zero,
                   icon: const Icon(
-                    Icons.queue_music_rounded,
-                    size: 21,
+                    Icons.menu_rounded,
+                    size: 22,
                     color: AppColors.inkSoft,
                   ),
                 ),
+                const SizedBox(width: 2),
               ],
-              const Spacer(),
-              _RealtimePill(controller: controller, compact: !desktop),
-              const SizedBox(width: 8),
-              OutputTargetButton(controller: controller),
+              Expanded(
+                child: Text(
+                  _title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ),
+              if (showOutput) ...<Widget>[
+                _RealtimePill(controller: controller, compact: !desktop),
+                const SizedBox(width: 8),
+                OutputTargetButton(controller: controller),
+              ],
             ],
           ),
         ),

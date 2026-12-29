@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -654,6 +655,129 @@ func (l *Library) RefreshFile(absPath string) (model.Track, error) {
 	return track, nil
 }
 
+func sidecarCoverCandidates(audioPath string) []string {
+	base := strings.TrimSuffix(audioPath, filepath.Ext(audioPath))
+	return []string{base + ".jpg", base + ".jpeg", base + ".png", base + ".webp"}
+}
+
+func coverMimeForPath(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".webp":
+		return "image/webp"
+	default:
+		return "image/jpeg"
+	}
+}
+
+// SaveCover stores a per-track sidecar cover image and refreshes the track
+// cover URL so clients reload the new image immediately.
+func (l *Library) SaveCover(id string, data []byte, mime string) (model.Track, error) {
+	track, ok := l.Track(id)
+	if !ok {
+		return model.Track{}, ErrNotFound
+	}
+	if track.Type != "local" || strings.TrimSpace(track.Path) == "" {
+		return model.Track{}, errors.New("仅支持本地歌曲修改封面")
+	}
+	if len(data) == 0 {
+		return model.Track{}, errors.New("封面内容为空")
+	}
+	if len(data) > 12<<20 {
+		return model.Track{}, errors.New("封面文件过大（最大 12 MB）")
+	}
+	mime = strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
+	var ext string
+	switch mime {
+	case "image/jpeg", "image/jpg":
+		mime, ext = "image/jpeg", ".jpg"
+	case "image/png":
+		ext = ".png"
+	case "image/webp":
+		ext = ".webp"
+	default:
+		return model.Track{}, errors.New("不支持的封面图片格式")
+	}
+	base := strings.TrimSuffix(track.Path, filepath.Ext(track.Path))
+	target := base + ext
+	tmp, err := os.CreateTemp(filepath.Dir(track.Path), ".mhm-cover-*.part")
+	if err != nil {
+		return model.Track{}, fmt.Errorf("写入封面失败: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return model.Track{}, fmt.Errorf("写入封面失败: %w", err)
+	}
+	_ = tmp.Sync()
+	_ = tmp.Close()
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return model.Track{}, fmt.Errorf("保存封面失败: %w", err)
+	}
+	_ = os.Chmod(target, 0o644)
+	for _, sidecar := range sidecarCoverCandidates(track.Path) {
+		if sidecar != target {
+			_ = os.Remove(sidecar)
+		}
+	}
+	coverURL := "/api/library/cover?id=" + url.QueryEscape(id) + "&v=" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	l.coverMu.Lock()
+	delete(l.covers, id)
+	l.covers[id] = coverEntry{data: append([]byte(nil), data...), mime: mime}
+	l.coverMu.Unlock()
+	track.Cover = coverURL
+	l.mu.Lock()
+	if idx, ok := l.byID[id]; ok {
+		l.tracks[idx].Cover = coverURL
+	}
+	for i := range l.favorites {
+		if l.favorites[i].Type == "local" && l.favorites[i].ID == id {
+			l.favorites[i].Cover = coverURL
+		}
+	}
+	l.mu.Unlock()
+	l.notify()
+	return track, nil
+}
+
+// SaveLyrics writes a sidecar .lrc file for a local track.
+func (l *Library) SaveLyrics(id, content string) error {
+	track, ok := l.Track(id)
+	if !ok {
+		return ErrNotFound
+	}
+	if track.Type != "local" || strings.TrimSpace(track.Path) == "" {
+		return errors.New("仅支持本地歌曲保存歌词")
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return errors.New("歌词内容为空")
+	}
+	sidecar := strings.TrimSuffix(track.Path, filepath.Ext(track.Path)) + ".lrc"
+	tmp, err := os.CreateTemp(filepath.Dir(track.Path), ".mhm-lyrics-*.part")
+	if err != nil {
+		return fmt.Errorf("写入歌词失败: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("写入歌词失败: %w", err)
+	}
+	_ = tmp.Sync()
+	_ = tmp.Close()
+	if err := os.Rename(tmpPath, sidecar); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("保存歌词失败: %w", err)
+	}
+	_ = os.Chmod(sidecar, 0o644)
+	l.notify()
+	return nil
+}
+
 // Cover reads and caches embedded cover art.
 func (l *Library) Cover(id string) ([]byte, string, error) {
 	l.coverMu.Lock()
@@ -666,6 +790,18 @@ func (l *Library) Cover(id string) ([]byte, string, error) {
 	filePath, ok := l.FilePath(id)
 	if !ok {
 		return nil, "", ErrNotFound
+	}
+	for _, sidecar := range sidecarCoverCandidates(filePath) {
+		data, err := os.ReadFile(sidecar)
+		if err != nil || len(data) == 0 || len(data) > 12<<20 {
+			continue
+		}
+		mime := coverMimeForPath(sidecar)
+		copyData := append([]byte(nil), data...)
+		l.coverMu.Lock()
+		l.covers[id] = coverEntry{data: copyData, mime: mime}
+		l.coverMu.Unlock()
+		return copyData, mime, nil
 	}
 	f, err := os.Open(filePath)
 	if err != nil {

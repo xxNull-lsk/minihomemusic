@@ -689,22 +689,59 @@ class MiniPlayer extends StatelessWidget {
                 ),
               ],
               IconButton(
+                onPressed: controller.cycleMode,
+                tooltip: '播放模式：${player.mode.label}',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 36,
+                  height: 36,
+                ),
+                padding: EdgeInsets.zero,
+                color: player.mode == PlayMode.sequence
+                    ? Colors.white70
+                    : AppColors.amber,
+                icon: Icon(playModeIcon(player.mode), size: 21),
+              ),
+              IconButton(
+                onPressed: controller.previous,
+                tooltip: '上一首',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 36,
+                  height: 36,
+                ),
+                padding: EdgeInsets.zero,
+                color: Colors.white70,
+                icon: const Icon(Icons.skip_previous_rounded, size: 26),
+              ),
+              IconButton(
                 onPressed: controller.playPause,
                 tooltip: player.playing ? '暂停' : '播放',
-                color: Colors.white,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                padding: EdgeInsets.zero,
                 icon: Icon(
                   player.playing
                       ? Icons.pause_circle_filled_rounded
                       : Icons.play_circle_filled_rounded,
-                  size: 38,
+                  size: 36,
                   color: AppColors.amber,
                 ),
               ),
               IconButton(
                 onPressed: controller.next,
                 tooltip: '下一首',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 36,
+                  height: 36,
+                ),
+                padding: EdgeInsets.zero,
                 color: Colors.white70,
-                icon: const Icon(Icons.skip_next_rounded, size: 28),
+                icon: const Icon(Icons.skip_next_rounded, size: 26),
               ),
             ],
           ),

@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import '../models/models.dart';
 
 typedef CacheProgressCallback = void Function(int received, int? total);
+typedef CacheChunkCallback =
+    FutureOr<void> Function(List<int> chunk, String contentType);
 typedef CacheUriResolver = Uri? Function(String raw);
 typedef CacheHeadersProvider = Map<String, String> Function();
 
@@ -287,6 +289,7 @@ class AudioCache {
   Future<CacheResult> ensureCached(
     Track track, {
     CacheProgressCallback? onProgress,
+    CacheChunkCallback? onChunk,
   }) {
     final key = cacheKeyFor(track);
     final existing = _entries[key];
@@ -311,7 +314,10 @@ class AudioCache {
       return running.future;
     }
 
-    final task = _DownloadTask(_downloadAndStore(track, key, onProgress), key);
+    final task = _DownloadTask(
+      _downloadAndStore(track, key, onProgress, onChunk),
+      key,
+    );
     _inFlight[key] = task;
     return task.future.whenComplete(() {
       if (identical(_inFlight[key], task)) _inFlight.remove(key);
@@ -322,6 +328,7 @@ class AudioCache {
     Track track,
     String key,
     CacheProgressCallback? onProgress,
+    CacheChunkCallback? onChunk,
   ) async {
     final resolved = _uriResolver(track.streamUrl);
     if (resolved == null) {
@@ -340,6 +347,7 @@ class AudioCache {
         partFile: partFile,
         metaFile: metaFile,
         onProgress: onProgress,
+        onChunk: onChunk,
         epoch: epoch,
       );
     } on CacheDownloadException catch (e) {
@@ -353,6 +361,7 @@ class AudioCache {
           partFile: partFile,
           metaFile: metaFile,
           onProgress: onProgress,
+          onChunk: onChunk,
           epoch: epoch,
         );
       }
@@ -367,6 +376,7 @@ class AudioCache {
     required File partFile,
     required File metaFile,
     required CacheProgressCallback? onProgress,
+    CacheChunkCallback? onChunk,
     required int epoch,
   }) async {
     final meta = await _readPartMeta(metaFile);
@@ -377,6 +387,11 @@ class AudioCache {
     }
 
     var existingBytes = await partFile.exists() ? await partFile.length() : 0;
+    if (existingBytes > 0 && onChunk != null) {
+      await _deleteIfExists(partFile);
+      await _deleteIfExists(metaFile);
+      existingBytes = 0;
+    }
     if (existingBytes <= 0) await _deleteIfExists(partFile);
     final request = http.Request('GET', uri);
     request.headers.addAll(_headersProvider());
@@ -471,6 +486,9 @@ class AudioCache {
           throw CacheDownloadException('缓存已清理，下载已取消', aborted: true);
         }
         sink.add(chunk);
+        if (onChunk != null) {
+          await onChunk(chunk, contentType);
+        }
         received += chunk.length;
         onProgress?.call(received, total);
       }
