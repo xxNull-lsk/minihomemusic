@@ -736,6 +736,8 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       elevation: flat ? 0 : 16,
     ),
     navigationBarTheme: NavigationBarThemeData(
+      height: 60,
+      labelPadding: const EdgeInsets.only(top: 2),
       backgroundColor: p.paperStrong,
       surfaceTintColor: Colors.transparent,
       elevation: flat ? 0 : 3,

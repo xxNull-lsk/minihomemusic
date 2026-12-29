@@ -53,14 +53,10 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                     padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
                     child: Row(
                       children: <Widget>[
-                        IconButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          tooltip: '收起',
-                          color: Colors.white70,
-                          icon: const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 30,
-                          ),
+                        _NowPlayingQueueButton(
+                          controller: controller,
+                          onTap: () =>
+                              _scaffoldKey.currentState?.openDrawer(),
                         ),
                         const Expanded(
                           child: Center(
@@ -74,16 +70,20 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 48),
+                        IconButton(
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          tooltip: '收起',
+                          color: Colors.white70,
+                          icon: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 30,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   Expanded(
-                    child: _NowPlayingContent(
-                      controller: controller,
-                      onOpenQueue: () =>
-                          _scaffoldKey.currentState?.openDrawer(),
-                    ),
+                    child: _NowPlayingContent(controller: controller),
                   ),
                 ],
               ),
@@ -96,13 +96,9 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
 }
 
 class _NowPlayingContent extends StatefulWidget {
-  const _NowPlayingContent({
-    required this.controller,
-    required this.onOpenQueue,
-  });
+  const _NowPlayingContent({required this.controller});
 
   final AppController controller;
-  final VoidCallback onOpenQueue;
 
   @override
   State<_NowPlayingContent> createState() => _NowPlayingContentState();
@@ -122,13 +118,8 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
           return _buildEmpty(context);
         }
         final favorite = controller.isFavorite(track);
-        final screenSize = MediaQuery.sizeOf(context);
-        final visualSize = math
-            .min(screenSize.width - 48, screenSize.height * 0.40)
-            .clamp(220.0, 360.0)
-            .toDouble();
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -138,15 +129,9 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
                   onChanged: (value) => setState(() => _visual = value),
                 ),
               ),
+              const SizedBox(height: 10),
+              Expanded(child: _buildVisual(context, track)),
               const SizedBox(height: 12),
-              Center(
-                child: SizedBox(
-                  width: visualSize,
-                  height: visualSize,
-                  child: _buildVisual(context, track),
-                ),
-              ),
-              const SizedBox(height: 20),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
@@ -156,6 +141,8 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
                       children: <Widget>[
                         Text(
                           track.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: pinDisplayStyle(
                             size: 22,
                             color: Colors.white,
@@ -164,6 +151,8 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
                         const SizedBox(height: 5),
                         Text(
                           track.artistLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Colors.white70,
                             fontSize: 14,
@@ -198,17 +187,13 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               PlayerProgressBar(controller: controller, dark: true),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Center(
                 child: TransportControls(
                   controller: controller,
-                  playButtonSize: 58,
-                  trailing: _NowPlayingQueueButton(
-                    controller: controller,
-                    onTap: widget.onOpenQueue,
-                  ),
+                  playButtonSize: 56,
                 ),
               ),
             ],
@@ -333,7 +318,7 @@ class _VisualSwitcher extends StatelessWidget {
           ),
           _VisualOption(
             icon: Icons.equalizer_rounded,
-            label: '播放特效',
+            label: '特效',
             selected: visual == _NowPlayingVisual.effects,
             onTap: () => onChanged(_NowPlayingVisual.effects),
           ),

@@ -172,17 +172,23 @@ void main() {
   );
 
   testWidgets(
-    'now playing transport bar opens the playlist drawer from its rightmost button',
+    'now playing playlist button sits at top left and opens playlist drawer',
     (WidgetTester tester) async {
       final harness = await _pumpApp(tester);
       await _playAndOpenNowPlaying(tester, harness);
 
       final playlistButton = find.byTooltip('播放列表');
       expect(playlistButton, findsOneWidget);
+      final center = tester.getCenter(playlistButton);
       expect(
-        tester.getCenter(playlistButton).dx,
-        greaterThan(420 / 2),
-        reason: '播放列表按钮应位于播放控制条右侧',
+        center.dx,
+        lessThan(420 / 2),
+        reason: '播放列表按钮应位于页面左上角',
+      );
+      expect(
+        center.dy,
+        lessThan(140),
+        reason: '播放列表按钮应位于顶部栏',
       );
 
       await tester.tap(playlistButton);

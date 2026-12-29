@@ -35,7 +35,7 @@ class QueueView extends StatelessWidget {
           if (wide) const Tab(text: '歌曲列表'),
           const Tab(text: '封面'),
           const Tab(text: '歌词'),
-          const Tab(text: '播放特效'),
+          const Tab(text: '特效'),
         ];
         final tabViews = <Widget>[
           if (wide) _buildSongList(context, horizontalPadding),

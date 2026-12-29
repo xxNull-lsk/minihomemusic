@@ -174,7 +174,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(NowPlayingPage),
-          matching: find.text('播放特效'),
+          matching: find.text('特效'),
         ),
       );
       await tester.pump(const Duration(milliseconds: 100));
