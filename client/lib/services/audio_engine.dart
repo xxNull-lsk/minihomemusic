@@ -36,7 +36,15 @@ abstract class AudioEngine {
   Future<void> dispose();
 }
 
-class SoLoudAudioEngine implements AudioEngine {
+/// Optional extension for engines that can play a growing stream while it is
+/// still being downloaded to the cache.
+abstract class StreamingAudioEngine implements AudioEngine {
+  Future<void> beginStream({Duration? duration});
+  void addStreamChunk(Uint8List chunk);
+  Future<void> endStream();
+}
+
+class SoLoudAudioEngine implements StreamingAudioEngine {
   SoLoudAudioEngine._();
 
   final StreamController<Duration> _position =
@@ -58,6 +66,9 @@ class SoLoudAudioEngine implements AudioEngine {
   double _volume = 1;
   bool _playing = false;
   bool _disposed = false;
+  bool _streaming = false;
+  final Stopwatch _streamClock = Stopwatch();
+  Duration _streamPositionBase = Duration.zero;
   Duration _pendingSeek = Duration.zero;
 
   static Future<SoLoudAudioEngine> create() async {
@@ -98,6 +109,12 @@ class SoLoudAudioEngine implements AudioEngine {
 
   void _pollPosition() {
     if (_disposed) return;
+    if (_streaming) {
+      final position = _streamPositionBase +
+          (_playing ? _streamClock.elapsed : Duration.zero);
+      if (!_position.isClosed) _position.add(position);
+      return;
+    }
     final handle = _handle;
     if (handle == null) return;
     try {
@@ -133,6 +150,10 @@ class SoLoudAudioEngine implements AudioEngine {
     final source = _source;
     _source = null;
     _handle = null;
+    _streaming = false;
+    _streamClock.stop();
+    _streamClock.reset();
+    _streamPositionBase = Duration.zero;
     await _sourceEventsSub?.cancel();
     _sourceEventsSub = null;
     if (source == null) return;
@@ -144,6 +165,10 @@ class SoLoudAudioEngine implements AudioEngine {
   @override
   Future<void> setSource(String path, {String? mimeType}) async {
     _playing = false;
+    _streaming = false;
+    _streamClock.stop();
+    _streamClock.reset();
+    _streamPositionBase = Duration.zero;
     final oldHandle = _handle;
     _handle = null;
     if (oldHandle != null) {
@@ -167,6 +192,11 @@ class SoLoudAudioEngine implements AudioEngine {
         _duration.add(length);
       }
     } catch (_) {}
+    _listenSourceEvents(source);
+  }
+
+  void _listenSourceEvents(AudioSource source) {
+    _sourceEventsSub?.cancel();
     _sourceEventsSub = source.soundEvents.listen((event) {
       if (event.event != SoundEventType.handleIsNoMoreValid) return;
       final current = _handle;
@@ -174,6 +204,12 @@ class SoLoudAudioEngine implements AudioEngine {
       final wasPlaying = _playing;
       _handle = null;
       _playing = false;
+      if (_streaming) {
+        _streaming = false;
+        _streamClock.stop();
+        _streamClock.reset();
+        _streamPositionBase = Duration.zero;
+      }
       if (wasPlaying && !_complete.isClosed) _complete.add(null);
     });
   }
@@ -187,6 +223,7 @@ class SoLoudAudioEngine implements AudioEngine {
         if (SoLoud.instance.getIsValidVoiceHandle(handle)) {
           SoLoud.instance.setPause(handle, false);
           _playing = true;
+          if (_streaming) _streamClock.start();
           return;
         }
       } catch (_) {}
@@ -203,6 +240,7 @@ class SoLoudAudioEngine implements AudioEngine {
     }
     _handle = newHandle;
     _playing = true;
+    if (_streaming) _streamClock.start();
     if (_pendingSeek > Duration.zero) {
       try {
         SoLoud.instance.seek(newHandle, _pendingSeek);
@@ -213,6 +251,11 @@ class SoLoudAudioEngine implements AudioEngine {
 
   @override
   Future<void> pause() async {
+    if (_streaming && _playing) {
+      _streamPositionBase += _streamClock.elapsed;
+      _streamClock.stop();
+      _streamClock.reset();
+    }
     _playing = false;
     final handle = _handle;
     if (handle == null) return;
@@ -227,6 +270,12 @@ class SoLoudAudioEngine implements AudioEngine {
   Future<void> stop() async {
     _playing = false;
     _pendingSeek = Duration.zero;
+    if (_streaming) {
+      _streamClock.stop();
+      _streamClock.reset();
+      _streamPositionBase = Duration.zero;
+      _streaming = false;
+    }
     final handle = _handle;
     _handle = null;
     if (handle == null) return;
@@ -238,6 +287,18 @@ class SoLoudAudioEngine implements AudioEngine {
   @override
   Future<void> seek(Duration position) async {
     final target = position.isNegative ? Duration.zero : position;
+    if (_streaming) {
+      _streamPositionBase = target;
+      _streamClock.reset();
+      if (_playing) _streamClock.start();
+      final streamHandle = _handle;
+      if (streamHandle != null) {
+        try {
+          SoLoud.instance.seek(streamHandle, target);
+        } catch (_) {}
+      }
+      return;
+    }
     final handle = _handle;
     if (handle == null) {
       _pendingSeek = target;
@@ -266,7 +327,63 @@ class SoLoudAudioEngine implements AudioEngine {
     } catch (_) {}
   }
 
-  /// Fast, synchronous shutdown used when the desktop window is closing.
+  @override
+  Future<void> beginStream({Duration? duration}) async {
+    _playing = false;
+    _streaming = false;
+    _streamClock.stop();
+    _streamClock.reset();
+    _streamPositionBase = Duration.zero;
+    final oldHandle = _handle;
+    _handle = null;
+    if (oldHandle != null) {
+      try {
+        await SoLoud.instance.stop(oldHandle);
+      } catch (_) {}
+    }
+    await _disposeSource();
+    _pendingSeek = Duration.zero;
+    final source = SoLoud.instance.setBufferStream(
+      maxBufferSizeBytes: 128 << 20,
+      bufferingType: BufferingType.preserved,
+      bufferingTimeNeeds: 1.5,
+      format: BufferType.auto,
+    );
+    if (_disposed) {
+      try {
+        await SoLoud.instance.disposeSource(source);
+      } catch (_) {}
+      return;
+    }
+    _source = source;
+    _streaming = true;
+    if (duration != null &&
+        duration > Duration.zero &&
+        !_duration.isClosed) {
+      _duration.add(duration);
+    }
+    _listenSourceEvents(source);
+  }
+
+  @override
+  void addStreamChunk(Uint8List chunk) {
+    final source = _source;
+    if (!_streaming || source == null || chunk.isEmpty) return;
+    try {
+      SoLoud.instance.addAudioDataStream(source, chunk);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> endStream() async {
+    final source = _source;
+    if (!_streaming || source == null) return;
+    try {
+      SoLoud.instance.setDataIsEnded(source);
+    } catch (_) {}
+  }
+
+  /// Fast, synchronous shutdown used when the desktop window is closing.  /// Fast, synchronous shutdown used when the desktop window is closing.
   void shutdownForExitSync() {
     if (_disposed) return;
     _disposed = true;
@@ -275,6 +392,8 @@ class SoLoudAudioEngine implements AudioEngine {
     _positionTimer = null;
     _spectrumTimer = null;
     _playing = false;
+    _streaming = false;
+    _streamClock.stop();
     _handle = null;
     _source = null;
     try {

@@ -104,12 +104,35 @@ func (s *Server) handleLibraryLyricsDownload(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "仅支持本地歌曲保存歌词")
 		return
 	}
+	source := strings.TrimSpace(body.Source)
+	if strings.HasPrefix(source, "plugin:") {
+		mgr := s.getPlugins()
+		if mgr == nil {
+			writeError(w, http.StatusServiceUnavailable, "插件系统不可用")
+			return
+		}
+		pluginID := strings.TrimPrefix(source, "plugin:")
+		lyrics, err := mgr.GetLyric(r.Context(), pluginID, remoteID)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if err := lib.SaveLyrics(trackID, lyrics); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.logger.Info("通过插件下载并保存歌曲歌词", "track_id", trackID, "title", track.Title, "plugin_id", pluginID, "remote_id", remoteID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"lyrics": lyrics,
+		})
+		return
+	}
 	enhancer, err := s.mediaEnhancer()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	source := strings.TrimSpace(body.Source)
 	if source == "" {
 		source = online.SourceNetease
 	}

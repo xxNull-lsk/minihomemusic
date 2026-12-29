@@ -159,6 +159,24 @@ func (s *Server) autoFetchTrackMetadata(ctx context.Context, track model.Track, 
 	if !doLyrics {
 		return
 	}
+	if mgr := s.getPlugins(); mgr != nil {
+		pluginTracks, _ := mgr.SearchEnabled(ctx, query, 6)
+		for _, candidate := range rankSongCandidates(pluginTracks, track.Title, track.Artist) {
+			pluginID := strings.TrimSpace(candidate.PluginID)
+			remoteID := strings.TrimSpace(candidate.RemoteID)
+			if pluginID == "" || remoteID == "" {
+				continue
+			}
+			lyrics, err := mgr.GetLyric(ctx, pluginID, remoteID)
+			if err != nil || strings.TrimSpace(lyrics) == "" {
+				continue
+			}
+			if err := lib.SaveLyrics(track.ID, lyrics); err == nil {
+				s.logger.Info("通过插件自动下载歌曲歌词", "track_id", track.ID, "title", track.Title, "plugin_id", pluginID, "from", candidate.Title)
+				return
+			}
+		}
+	}
 	cfg := s.cfg.Get()
 	ordered := ranked
 	if cfg.AISelectEnabled && strings.TrimSpace(cfg.AIAPIURL) != "" && strings.TrimSpace(cfg.AIModel) != "" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -68,8 +69,11 @@ func (s *Service) DownloadImage(ctx context.Context, rawURL string, maxBytes int
 		return nil, "", errors.New("封面地址无效")
 	}
 	host := strings.ToLower(parsed.Hostname())
-	if host != "126.net" && !strings.HasSuffix(host, ".126.net") &&
-		host != "163.com" && !strings.HasSuffix(host, ".163.com") {
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return nil, "", errors.New("不支持的封面来源地址")
+	}
+	if ip := net.ParseIP(host); ip != nil &&
+		(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
 		return nil, "", errors.New("不支持的封面来源地址")
 	}
 	if maxBytes <= 0 || maxBytes > 12<<20 {

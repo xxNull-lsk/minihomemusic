@@ -613,14 +613,21 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
     try {
       final response = await widget.controller.api?.searchOnline(
         query,
-        source: 'netease',
-        limit: 24,
+        source: 'all',
+        limit: 30,
       );
       if (!mounted) return;
+      final candidates = (response?.results ?? const <Track>[])
+          .where((track) => track.cover.trim().isNotEmpty)
+          .toList(growable: false);
+      final builtin = candidates
+          .where((track) => track.source == 'netease')
+          .toList(growable: false);
+      final plugins = candidates
+          .where((track) => track.source != 'netease')
+          .toList(growable: false);
       setState(() {
-        _results = (response?.results ?? const <Track>[])
-            .where((track) => track.cover.trim().isNotEmpty)
-            .toList(growable: false);
+        _results = <Track>[...builtin, ...plugins];
         _loading = false;
       });
     } catch (e) {
@@ -783,7 +790,7 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                       gridDelegate:
                           const SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 210,
-                            mainAxisExtent: 258,
+                            mainAxisExtent: 274,
                             mainAxisSpacing: 10,
                             crossAxisSpacing: 10,
                           ),
@@ -846,6 +853,15 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: AppColors.muted,
+                                ),
+                              ),
+                              Text(
+                                '来源：${candidate.providerLabel}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  color: AppColors.amberDeep,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -942,8 +958,8 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
     try {
       final response = await widget.controller.api?.searchOnline(
         query,
-        source: 'netease',
-        limit: 24,
+        source: 'all',
+        limit: 30,
       );
       if (!mounted) return;
       setState(() {
@@ -1087,11 +1103,7 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
                             ),
                           ),
                           subtitle: Text(
-                            [
-                              candidate.artistLabel,
-                              if (candidate.album.trim().isNotEmpty)
-                                candidate.album.trim(),
-                            ].join(' · '),
+                            '${candidate.artistLabel} · 来源：${candidate.providerLabel}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

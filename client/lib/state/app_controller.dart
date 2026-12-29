@@ -140,6 +140,7 @@ class AppController extends ChangeNotifier {
   int? _preparingTotal;
   DateTime _lastCacheNotify = DateTime.fromMillisecondsSinceEpoch(0);
   int _prepareGeneration = 0;
+  String? _prefetchingKey;
   String? _failedKey;
   bool _enginePlaying = false;
   double _localPosition = 0;
@@ -1303,8 +1304,43 @@ class AppController extends ChangeNotifier {
       }
     }
 
+    if (next.target == OutputTarget.local &&
+        next.track != null &&
+        next.playing) {
+      _prefetchNextTrack(next);
+    }
     _updateProgressNotifier();
     if (notify) notifyListeners();
+  }
+
+  void _prefetchNextTrack(PlayerState state) {
+    final cache = _cache;
+    final api = _api;
+    if (cache == null || api == null || !state.playing) return;
+    final queue = state.queue;
+    if (queue.isEmpty) return;
+    var nextIndex = state.index + 1;
+    if (nextIndex >= queue.length) {
+      if (state.mode == PlayMode.repeatAll) {
+        nextIndex = 0;
+      } else {
+        return;
+      }
+    }
+    final nextTrack = queue[nextIndex];
+    if (nextTrack.id == state.track?.id) return;
+    final key = cache.cacheKeyFor(nextTrack);
+    if (cache.isCached(nextTrack) || _prefetchingKey == key) return;
+    _prefetchingKey = key;
+    unawaited(() async {
+      try {
+        await cache.ensureCached(nextTrack);
+      } catch (_) {
+        // Prefetch failures are intentionally silent.
+      } finally {
+        if (_prefetchingKey == key) _prefetchingKey = null;
+      }
+    }());
   }
 
   String _playbackKey(PlayerState state) {
@@ -1347,6 +1383,83 @@ class AppController extends ChangeNotifier {
       if (cache == null) {
         throw CacheDownloadException(_cacheError ?? '本地缓存不可用，无法播放');
       }
+      final engine = _engine;
+      if (engine == null) {
+        throw CacheDownloadException('当前设备不支持音频播放');
+      }
+      var streamStarted = false;
+
+      Future<bool> startStream(
+        List<int> firstChunk,
+        String contentType,
+      ) async {
+        if (engine is! StreamingAudioEngine) return false;
+        final normalized = contentType.toLowerCase();
+        final streamable =
+            normalized.contains('mpeg') ||
+            normalized.contains('mp3') ||
+            normalized.contains('ogg') ||
+            normalized.contains('opus');
+        if (!streamable) return false;
+        if (_player.target != OutputTarget.local ||
+            _player.track == null ||
+            _playbackKey(_player) != key) {
+          return false;
+        }
+        final current = _player;
+        if (current.position > 0.5) return false;
+        try {
+          await engine.stop();
+          await engine.setVolume(displayVolume / 100);
+          final durationMs = (track.duration * 1000).round();
+          await engine.beginStream(
+            duration: durationMs > 0
+                ? Duration(milliseconds: durationMs)
+                : null,
+          );
+          if (generation != _prepareGeneration ||
+              _preparingKey != key ||
+              _player.target != OutputTarget.local ||
+              _player.track == null ||
+              _playbackKey(_player) != key) {
+            await engine.stop();
+            return false;
+          }
+          engine.addStreamChunk(
+            firstChunk is Uint8List
+                ? firstChunk
+                : Uint8List.fromList(firstChunk),
+          );
+          _loadedKey = key;
+          _loadedPath = null;
+          _loadedMime = contentType;
+          _loadedFromCache = false;
+          _enginePlaying = false;
+          _localPosition = 0;
+          _localDuration = track.duration;
+          _lastSyncAt = DateTime.now();
+          streamStarted = true;
+          final latest = _player;
+          if (latest.target == OutputTarget.local &&
+              _playbackKey(latest) == key &&
+              latest.playing) {
+            _enginePlaying = true;
+            await engine.resume();
+            if (!_player.playing) {
+              _enginePlaying = false;
+              await engine.pause();
+            } else {
+              _lastSyncAt = DateTime.now();
+            }
+          }
+          notifyListeners();
+          return true;
+        } catch (_) {
+          streamStarted = false;
+          return false;
+        }
+      }
+
       final result = await cache.ensureCached(
         track,
         onProgress: (received, total) {
@@ -1372,6 +1485,18 @@ class AppController extends ChangeNotifier {
             notifyListeners();
           }
         },
+        onChunk: (chunk, contentType) async {
+          if (generation != _prepareGeneration || _preparingKey != key) return;
+          if (streamStarted) {
+            if (engine is StreamingAudioEngine) {
+              engine.addStreamChunk(
+                chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
+              );
+            }
+            return;
+          }
+          await startStream(chunk, contentType);
+        },
       );
 
       if (generation != _prepareGeneration || _preparingKey != key) return;
@@ -1381,9 +1506,22 @@ class AppController extends ChangeNotifier {
         return;
       }
 
-      final engine = _engine;
-      if (engine == null) {
-        throw CacheDownloadException('当前设备不支持音频播放');
+      if (streamStarted && engine is StreamingAudioEngine) {
+        await engine.endStream();
+        _loadedPath = result.path;
+        final contentType = result.entry.contentType.isEmpty
+            ? _loadedMime
+            : result.entry.contentType;
+        _loadedMime = contentType;
+        _loadedFromCache = false;
+        _preparingKey = null;
+        _preparingTrack = null;
+        _preparingReceived = 0;
+        _preparingTotal = null;
+        _lastSyncAt = DateTime.now();
+        _updateProgressNotifier();
+        notifyListeners();
+        return;
       }
 
       await engine.stop();
