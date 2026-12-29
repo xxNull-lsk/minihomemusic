@@ -109,6 +109,7 @@ class AppController extends ChangeNotifier {
   DevicesPayload _devices = const DevicesPayload();
 
   String _selectedPlaylistId = 'all';
+  int _mediaMetaRevision = 0;
   List<Track> _tracks = const <Track>[];
   int _tracksTotal = 0;
   bool _tracksLoading = false;
@@ -181,6 +182,7 @@ class AppController extends ChangeNotifier {
   bool get tracksLoading => _tracksLoading;
   String? get tracksError => _tracksError;
   String get selectedPlaylistId => _selectedPlaylistId;
+  int get mediaMetaRevision => _mediaMetaRevision;
   String get libraryFilter => _libraryFilter;
   List<PluginInfo> get plugins => _plugins;
   String get searchQuery => _searchQuery;
@@ -230,6 +232,29 @@ class AppController extends ChangeNotifier {
           return tokens.every(haystack.contains);
         })
         .toList(growable: false);
+  }
+
+  void markMediaMetaChanged() {
+    _mediaMetaRevision += 1;
+    notifyListeners();
+  }
+
+  void applyLocalCover(String trackId, String coverUrl) {
+    Track updated(Track track) {
+      if (track.id != trackId) return track;
+      final json = track.toJson();
+      json['cover'] = coverUrl;
+      return Track.fromJson(json);
+    }
+
+    _tracks = _tracks.map(updated).toList(growable: false);
+    _favorites = _favorites.map(updated).toList(growable: false);
+    final player = _player;
+    _player = player.copyWith(
+      track: player.track == null ? null : updated(player.track!),
+      queue: player.queue.map(updated).toList(growable: false),
+    );
+    notifyListeners();
   }
 
   bool isFavorite(Track track) => _favorites.any((item) => item.id == track.id);
@@ -799,6 +824,41 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  void _syncTrackMediaMetadata() {
+    final covers = <String, String>{};
+    for (final track in _favorites) {
+      if (track.cover.isNotEmpty) covers[track.id] = track.cover;
+    }
+    for (final track in _tracks) {
+      if (track.cover.isNotEmpty) covers[track.id] = track.cover;
+    }
+    if (covers.isEmpty) return;
+    var changed = false;
+    Track update(Track track) {
+      final cover = covers[track.id];
+      if (cover == null || cover == track.cover) return track;
+      changed = true;
+      final json = track.toJson();
+      json['cover'] = cover;
+      return Track.fromJson(json);
+    }
+
+    final nextTracks = _tracks.map(update).toList(growable: false);
+    final nextFavorites = _favorites.map(update).toList(growable: false);
+    if (changed) {
+      _tracks = nextTracks;
+      _favorites = nextFavorites;
+    }
+    final player = _player;
+    if (player.track != null) {
+      final nextTrack = update(player.track!);
+      final nextQueue = player.queue.map(update).toList(growable: false);
+      if (changed) {
+        _player = player.copyWith(track: nextTrack, queue: nextQueue);
+      }
+    }
+  }
+
   Future<void> _reloadLibraryData() async {
     final api = _api;
     if (api == null) return;
@@ -808,6 +868,7 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // Keep the previous favorites if the refresh fails.
     }
+    _mediaMetaRevision += 1;
     if (!_tracksLoading) {
       await _loadTracks(_selectedPlaylistId, silent: true);
     } else {
@@ -851,6 +912,7 @@ class AppController extends ChangeNotifier {
           ? response.total
           : response.tracks.length;
       _tracksError = null;
+      _syncTrackMediaMetadata();
     } catch (e) {
       if (seq != _tracksRequestSeq || _disposed) return;
       if (silent) return;

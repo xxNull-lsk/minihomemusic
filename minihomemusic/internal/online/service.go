@@ -41,6 +41,7 @@ type cachedURL struct {
 type Service struct {
 	client    *http.Client
 	searchURL string
+	detailURL string
 	outerURL  string
 
 	mu    sync.RWMutex
@@ -68,7 +69,8 @@ func New(proxy string) (*Service, error) {
 	}
 	return &Service{
 		client:    &http.Client{Transport: transport},
-		searchURL: "https://music.163.com/api/search/get",
+		searchURL: defaultNeteaseSearchURL,
+		detailURL: defaultNeteaseDetailURL,
 		outerURL:  "https://music.163.com/song/media/outer/url",
 		cache:     make(map[string]cachedURL),
 		now:       time.Now,
@@ -180,6 +182,7 @@ func (s *Service) Search(ctx context.Context, query string, limit int) ([]model.
 			break
 		}
 	}
+	s.enrichSongDetails(ctx, out)
 	return out, nil
 }
 

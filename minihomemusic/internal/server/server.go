@@ -67,6 +67,9 @@ type Server struct {
 	auditArchives *auditlog.ArchiveManager
 	logArchiveMu  sync.Mutex
 
+	autoMetaMu        sync.Mutex
+	autoMetaAttempted map[string]bool
+
 	playbackAuditMu        sync.Mutex
 	lastPlaybackToken      int64
 	playbackTriggerMu      sync.Mutex
@@ -195,6 +198,9 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 	p.SetOnUpdate(func(state player.State) {
 		s.broker.Publish("player", state)
 		s.auditPlaybackState(state)
+		if state.Playing && state.Track != nil && state.Track.Type == "local" {
+			s.triggerAutoMetadata(state.Track.ID)
+		}
 	})
 	p.SetStreamURLDecorator(s.decorateSpeakerStreamURL)
 	s.fileServer = http.FileServer(http.FS(s.staticFS))
@@ -483,7 +489,10 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/library/tracks/delete", s.handleTrackDelete)
 	mux.HandleFunc("POST /api/library/refresh", s.handleLibraryRefresh)
 	mux.HandleFunc("GET /api/library/cover", s.handleCover)
+	mux.HandleFunc("GET /api/library/cover/preview", s.handleLibraryCoverPreview)
+	mux.HandleFunc("POST /api/library/cover", s.handleLibraryCoverUpdate)
 	mux.HandleFunc("GET /api/library/lyrics", s.handleLyrics)
+	mux.HandleFunc("POST /api/library/lyrics", s.handleLibraryLyricsDownload)
 	mux.HandleFunc("GET /api/favorites", s.handleFavoritesGet)
 	mux.HandleFunc("POST /api/favorites", s.handleFavoriteToggle)
 
