@@ -2,9 +2,31 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minihomemusic_client/models/models.dart';
+import 'package:minihomemusic_client/services/background_playback.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
 
 import 'support/fakes.dart';
+
+class _FakeBackgroundPlayback implements BackgroundPlaybackService {
+  final List<BackgroundPlaybackState> updates = <BackgroundPlaybackState>[];
+  int stopCalls = 0;
+  BackgroundPlaybackActionHandler? handler;
+
+  @override
+  void setActionHandler(BackgroundPlaybackActionHandler? handler) {
+    this.handler = handler;
+  }
+
+  @override
+  Future<void> update(BackgroundPlaybackState state) async {
+    updates.add(state);
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls += 1;
+  }
+}
 
 void main() {
   test(
@@ -117,6 +139,69 @@ void main() {
       expect(server.streamHits[trackB.id], 1);
       expect(controller.cacheEntries.length, 2);
       expect(controller.cacheTotalBytes, server.defaultAudio.length * 2);
+    },
+  );
+
+  test(
+    'background playback bridge updates state and handles media actions',
+    () async {
+      final background = _FakeBackgroundPlayback();
+      final harness = await TestHarness.create(
+        backgroundPlayback: background,
+      );
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final trackA = controller.tracks[0];
+      final trackB = controller.tracks[1];
+
+      await controller.playTrack(controller.tracks, 0);
+      await waitFor(
+        () =>
+            controller.player.playing &&
+            controller.isTrackCached(trackA) &&
+            !controller.isPreparingCurrent,
+        description: 'playback prepared',
+      );
+      await waitFor(
+        () =>
+            background.updates.isNotEmpty &&
+            background.updates.last.title == trackA.title &&
+            background.updates.last.playing &&
+            !background.updates.last.preparing &&
+            background.updates.last.active,
+        description: 'background playback updated',
+      );
+      expect(background.updates.last.album, trackA.album);
+
+      await background.handler!('pause', null);
+      await waitFor(
+        () =>
+            !controller.player.playing &&
+            background.updates.last.playing == false,
+        description: 'paused from media notification',
+      );
+
+      await background.handler!('play', null);
+      await waitFor(
+        () =>
+            controller.player.playing &&
+            background.updates.last.playing == true,
+        description: 'resumed from media notification',
+      );
+
+      await background.handler!('next', null);
+      await waitFor(
+        () =>
+            controller.player.track?.id == trackB.id &&
+            background.updates.last.title == trackB.title,
+        description: 'next from media notification',
+      );
+
+      await background.handler!('stop', null);
+      await waitFor(
+        () => !controller.player.playing && background.stopCalls >= 1,
+        description: 'stopped from media notification',
+      );
     },
   );
 

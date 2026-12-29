@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/audio_cache.dart';
 import '../services/audio_engine.dart';
+import '../services/background_playback.dart';
 import '../theme.dart';
 
 enum AppStage { booting, needServer, needAuth, ready }
@@ -35,13 +36,18 @@ class AppController extends ChangeNotifier {
     http.Client? cacheClient,
     AudioEngineFactory? audioEngineFactory,
     CacheDirectoryProvider? cacheDirectoryProvider,
+    BackgroundPlaybackService? backgroundPlayback,
   }) : _preferencesLoader = preferencesLoader ?? SharedPreferences.getInstance,
        _apiClientFactory = apiClientFactory ?? http.Client.new,
        _sseClientFactory = sseClientFactory ?? http.Client.new,
        _cacheClient = cacheClient,
        _audioEngineFactory = audioEngineFactory ?? SoLoudAudioEngine.create,
        _cacheDirectoryProvider =
-           cacheDirectoryProvider ?? _defaultCacheDirectory;
+           cacheDirectoryProvider ?? _defaultCacheDirectory,
+       _backgroundPlayback =
+           backgroundPlayback ?? createBackgroundPlaybackService() {
+    _backgroundPlayback.setActionHandler(_handleBackgroundPlaybackAction);
+  }
 
   static const _kServerUrl = 'mhm_server_url';
   static const _kCookie = 'mhm_session_cookie';
@@ -64,6 +70,7 @@ class AppController extends ChangeNotifier {
   http.Client? _cacheClient;
   final AudioEngineFactory _audioEngineFactory;
   final CacheDirectoryProvider _cacheDirectoryProvider;
+  final BackgroundPlaybackService _backgroundPlayback;
 
   SharedPreferences? _prefs;
   ApiClient? _api;
@@ -156,6 +163,8 @@ class AppController extends ChangeNotifier {
   bool _handlingUnauthorized = false;
   bool _cacheClearing = false;
   bool _disposed = false;
+  bool _backgroundPlaybackActive = false;
+  DateTime? _lastBackgroundPlaybackUpdate;
 
   // --- Read-only state exposed to the UI -----------------------------------
 
@@ -1319,6 +1328,7 @@ class AppController extends ChangeNotifier {
       _prefetchNextTrack(next);
     }
     _updateProgressNotifier();
+    _syncBackgroundPlayback(force: true);
     if (notify) notifyListeners();
   }
 
@@ -1383,6 +1393,7 @@ class AppController extends ChangeNotifier {
     _preparingReceived = 0;
     _preparingTotal = null;
     _lastCacheNotify = DateTime.fromMillisecondsSinceEpoch(0);
+    _syncBackgroundPlayback(force: true);
     unawaited(_prepareTrack(track, key, generation));
   }
 
@@ -1604,6 +1615,8 @@ class AppController extends ChangeNotifier {
         return;
       }
       _handlePlaybackFailure(key, _errorMessage(e, '无法播放《${track.title}》'));
+    } finally {
+      _syncBackgroundPlayback(force: true);
     }
   }
 
@@ -1627,6 +1640,7 @@ class AppController extends ChangeNotifier {
     _enginePlaying = false;
     _failedKey = key;
     _emitToast(message, error: true);
+    _syncBackgroundPlayback(force: true);
     notifyListeners();
     if (_player.target == OutputTarget.local &&
         _player.track != null &&
@@ -1666,6 +1680,7 @@ class AppController extends ChangeNotifier {
       _updateProgressTicker();
       progressNotifier.value = 0;
     }
+    _syncBackgroundPlayback(force: true);
   }
 
   Future<void> _resumeLoaded(String key) async {
@@ -2075,6 +2090,83 @@ class AppController extends ChangeNotifier {
   void _updateProgressNotifier() {
     if (_disposed) return;
     progressNotifier.value = _computeDisplayPosition();
+    _syncBackgroundPlayback();
+  }
+
+  void _syncBackgroundPlayback({bool force = false}) {
+    if (_disposed) return;
+    final track = _player.track;
+    final active =
+        _stage == AppStage.ready &&
+        _player.target == OutputTarget.local &&
+        track != null;
+    if (!active) {
+      if (_backgroundPlaybackActive) {
+        _backgroundPlaybackActive = false;
+        _lastBackgroundPlaybackUpdate = null;
+        unawaited(_backgroundPlayback.stop());
+      }
+      return;
+    }
+    final now = DateTime.now();
+    final last = _lastBackgroundPlaybackUpdate;
+    if (!force &&
+        last != null &&
+        now.difference(last) < const Duration(milliseconds: 900)) {
+      return;
+    }
+    _backgroundPlaybackActive = true;
+    _lastBackgroundPlaybackUpdate = now;
+    final queue = _player.queue;
+    unawaited(
+      _backgroundPlayback.update(
+        BackgroundPlaybackState(
+          active: true,
+          title: track.title,
+          artist: track.artistLabel,
+          album: track.album,
+          playing: _player.playing,
+          preparing: isPreparingCurrent,
+          positionSeconds: _computeDisplayPosition(),
+          durationSeconds: displayDuration,
+          canPrevious: queue.isNotEmpty,
+          canNext: queue.isNotEmpty,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleBackgroundPlaybackAction(
+    String action,
+    double? positionSeconds,
+  ) async {
+    if (_disposed) return;
+    switch (action) {
+      case 'play':
+        if (!_player.playing) await playPause();
+        break;
+      case 'pause':
+        if (_player.playing) await playPause();
+        break;
+      case 'toggle':
+        await playPause();
+        break;
+      case 'next':
+        await next();
+        break;
+      case 'previous':
+        await previous();
+        break;
+      case 'seek':
+        if (positionSeconds != null) await seek(positionSeconds);
+        break;
+      case 'stop':
+        await stop();
+        await _backgroundPlayback.stop();
+        _backgroundPlaybackActive = false;
+        _lastBackgroundPlaybackUpdate = null;
+        break;
+    }
   }
 
   Future<void> clearCache() async {
@@ -2140,6 +2232,8 @@ class AppController extends ChangeNotifier {
 
   void prepareForExit() {
     if (_disposed) return;
+    _backgroundPlayback.setActionHandler(null);
+    unawaited(_backgroundPlayback.stop());
     _reconnectTimer?.cancel();
     _progressTicker?.cancel();
     _progressTicker = null;
@@ -2164,6 +2258,8 @@ class AppController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _backgroundPlayback.setActionHandler(null);
+    unawaited(_backgroundPlayback.stop());
     _reconnectTimer?.cancel();
     _progressTicker?.cancel();
     _libraryReloadTimer?.cancel();

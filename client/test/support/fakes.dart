@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:minihomemusic_client/models/admin_models.dart';
 import 'package:minihomemusic_client/models/models.dart';
 import 'package:minihomemusic_client/services/audio_engine.dart';
+import 'package:minihomemusic_client/services/background_playback.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1527,6 +1528,7 @@ class TestHarness {
 
   static Future<TestHarness> create({
     FakeServer? server,
+    BackgroundPlaybackService? backgroundPlayback,
     Duration waitAfterReady = const Duration(milliseconds: 20),
     Map<String, Object> extraPreferences = const <String, Object>{},
   }) async {
@@ -1547,6 +1549,7 @@ class TestHarness {
       cacheClient: fake.client(),
       audioEngineFactory: () async => engine,
       cacheDirectoryProvider: () async => cacheDir,
+      backgroundPlayback: backgroundPlayback,
     );
     await controller.initialize();
     await waitFor(
