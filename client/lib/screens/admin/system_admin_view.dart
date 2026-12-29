@@ -293,16 +293,18 @@ class _AdminNavCard extends StatelessWidget {
     final card = Container(
       padding: EdgeInsets.all(horizontal ? 6 : 8),
       decoration: BoxDecoration(
-        color: AppColors.paper.withValues(alpha: 0.9),
+        color: context.appColors.paper.withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(horizontal ? 14 : 16),
-        border: Border.all(color: AppColors.line),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: AppColors.pine900.withValues(alpha: 0.04),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        border: Border.all(color: context.appColors.line),
+        boxShadow: context.appColors.isFlat
+            ? const <BoxShadow>[]
+            : <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.18),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
       ),
       child: horizontal
           ? SingleChildScrollView(
@@ -344,14 +346,15 @@ class _AdminNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Material(
-      color: selected ? AppColors.pine800 : Colors.transparent,
+      color: selected ? colors.selectedTile : Colors.transparent,
       borderRadius: BorderRadius.circular(10),
-      elevation: selected ? 1.5 : 0,
-      shadowColor: AppColors.pine900.withValues(alpha: 0.16),
+      elevation: selected && !colors.isFlat ? 1.5 : 0,
+      shadowColor: colors.pine950.withValues(alpha: 0.22),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        hoverColor: AppColors.pine900.withValues(alpha: 0.06),
+        hoverColor: colors.pine700.withValues(alpha: 0.06),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -362,8 +365,8 @@ class _AdminNavItem extends StatelessWidget {
                 section.icon,
                 size: 17,
                 color: selected
-                    ? Colors.white.withValues(alpha: 0.9)
-                    : AppColors.inkSoft.withValues(alpha: 0.8),
+                    ? colors.onSelectedTile
+                    : colors.inkSoft.withValues(alpha: 0.8),
               ),
               const SizedBox(width: 9),
               Text(
@@ -371,7 +374,7 @@ class _AdminNavItem extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: selected ? Colors.white : AppColors.inkSoft,
+                  color: selected ? colors.onSelectedTile : colors.inkSoft,
                 ),
               ),
             ],

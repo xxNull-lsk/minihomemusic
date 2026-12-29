@@ -25,8 +25,8 @@ Future<bool> showAdminConfirmDialog(
         FilledButton(
           style: destructive
               ? FilledButton.styleFrom(
-                  backgroundColor: AppColors.clay,
-                  foregroundColor: Colors.white,
+                  backgroundColor: context.appColors.clay,
+                  foregroundColor: readableOnColor(context.appColors.clay),
                 )
               : null,
           onPressed: () => Navigator.of(context).pop(true),
@@ -58,9 +58,9 @@ Future<void> showAdminTextDialog(
               if (subtitle != null && subtitle.isNotEmpty) ...<Widget>[
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     height: 1.4,
                   ),
                 ),
@@ -70,18 +70,18 @@ Future<void> showAdminTextDialog(
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.fog,
+                    color: context.appColors.fog,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.line),
+                    border: Border.all(color: context.appColors.line),
                   ),
                   child: SingleChildScrollView(
                     child: SelectableText(
                       text,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 11.5,
                         height: 1.45,
-                        color: AppColors.inkSoft,
+                        color: context.appColors.inkSoft,
                       ),
                     ),
                   ),
@@ -90,9 +90,9 @@ Future<void> showAdminTextDialog(
               const SizedBox(height: 8),
               Text(
                 '共 ${text.length} 个字符 · ${formatBytes(text.length)}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
-                  color: AppColors.mutedLight,
+                  color: context.appColors.mutedLight,
                 ),
               ),
             ],
@@ -156,19 +156,19 @@ class AdminSubHeader extends StatelessWidget {
             children: <Widget>[
               Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 2),
                 Text(
                   subtitle!,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     height: 1.4,
                   ),
                 ),
@@ -193,7 +193,7 @@ class AdminEmptyHint extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       decoration: BoxDecoration(
-        color: AppColors.fog,
+        color: context.appColors.fog,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -201,15 +201,15 @@ class AdminEmptyHint extends StatelessWidget {
           Icon(
             icon ?? Icons.info_outline_rounded,
             size: 19,
-            color: AppColors.mutedLight,
+            color: context.appColors.mutedLight,
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: AppColors.muted,
+                color: context.appColors.muted,
                 height: 1.45,
               ),
             ),
@@ -233,10 +233,10 @@ class AdminStatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (Color fg, Color bg) = switch (tone) {
-      AdminTone.success => (AppColors.jade, AppColors.jadeSoft),
-      AdminTone.warning => (AppColors.amberDeep, AppColors.amberSoft),
-      AdminTone.error => (AppColors.clay, AppColors.claySoft),
-      AdminTone.neutral => (AppColors.muted, AppColors.fogDeep),
+      AdminTone.success => (context.appColors.jade, context.appColors.jadeSoft),
+      AdminTone.warning => (context.appColors.amberDeep, context.appColors.amberSoft),
+      AdminTone.error => (context.appColors.clay, context.appColors.claySoft),
+      AdminTone.neutral => (context.appColors.muted, context.appColors.fogDeep),
     };
     return PillBadge(
       label: label,
@@ -265,16 +265,16 @@ class AdminInfoNote extends StatelessWidget {
           child: Icon(
             icon ?? Icons.info_outline_rounded,
             size: 15,
-            color: AppColors.mutedLight,
+            color: context.appColors.mutedLight,
           ),
         ),
         const SizedBox(width: 7),
         Expanded(
           child: Text(
             message,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11.5,
-              color: AppColors.muted,
+              color: context.appColors.muted,
               height: 1.45,
             ),
           ),
@@ -310,10 +310,10 @@ class AdminField extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                   height: 1.35,
                 ),
               ),
@@ -347,7 +347,7 @@ class AdminHintText extends StatelessWidget {
       text,
       style:
           style ??
-          const TextStyle(fontSize: 11.5, color: AppColors.muted, height: 1.55),
+          TextStyle(fontSize: 11.5, color: context.appColors.muted, height: 1.55),
     );
   }
 }
@@ -433,17 +433,17 @@ class AdminPillTabs<T> extends StatelessWidget {
       return Container(
         padding: padding ?? const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: AppColors.fog,
+          color: context.appColors.fog,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.line),
+          border: Border.all(color: context.appColors.line),
         ),
         child: pills,
       );
     }
     return Container(
       padding: padding ?? const EdgeInsets.only(bottom: 12),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.line)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: context.appColors.line)),
       ),
       child: pills,
     );
@@ -467,14 +467,14 @@ class _AdminPillTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = subtab ? 8.0 : 999.0;
     return Material(
-      color: selected ? AppColors.jadeSoft : Colors.transparent,
+      color: selected ? context.appColors.jadeSoft : Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
-        side: BorderSide(color: selected ? AppColors.line : Colors.transparent),
+        side: BorderSide(color: selected ? context.appColors.line : Colors.transparent),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(radius),
-        hoverColor: AppColors.fog,
+        hoverColor: context.appColors.fog,
         onTap: onTap,
         child: Padding(
           padding: EdgeInsets.symmetric(
@@ -486,7 +486,7 @@ class _AdminPillTab extends StatelessWidget {
             style: TextStyle(
               fontSize: subtab ? 11.5 : 12,
               fontWeight: FontWeight.w600,
-              color: selected ? AppColors.pine700 : AppColors.muted,
+              color: selected ? context.appColors.pine700 : context.appColors.muted,
               height: 1.4,
             ),
           ),
@@ -515,10 +515,10 @@ class AdminToggleField extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = onChanged != null;
     return Material(
-      color: AppColors.paper.withValues(alpha: 0.78),
+      color: context.appColors.paper.withValues(alpha: 0.78),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: context.appColors.line),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -540,9 +540,9 @@ class AdminToggleField extends StatelessWidget {
                         : (checked) => onChanged!(checked ?? false),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    activeColor: AppColors.pine700,
+                    activeColor: context.appColors.pine700,
                     side: BorderSide(
-                      color: enabled ? AppColors.lineStrong : AppColors.line,
+                      color: enabled ? context.appColors.lineStrong : context.appColors.line,
                       width: 1.5,
                     ),
                   ),
@@ -556,18 +556,18 @@ class AdminToggleField extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.ink,
+                        color: context.appColors.ink,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       subtitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         height: 1.6,
                       ),
                     ),
@@ -593,9 +593,9 @@ class AdminInlineError extends StatelessWidget {
       padding: const EdgeInsets.only(top: 10),
       child: Text(
         message,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12,
-          color: AppColors.clay,
+          color: context.appColors.clay,
           height: 1.5,
         ),
       ),
@@ -613,15 +613,15 @@ class AdminSavedNotice extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.jadeSoft,
+        color: context.appColors.jadeSoft,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         message,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 11.5,
           fontWeight: FontWeight.w600,
-          color: AppColors.pine700,
+          color: context.appColors.pine700,
           height: 1.4,
         ),
       ),
@@ -638,10 +638,10 @@ class AdminSubSectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       title,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w700,
-        color: AppColors.ink,
+        color: context.appColors.ink,
         height: 1.4,
       ),
     );
@@ -670,11 +670,11 @@ class AdminNestedPanel extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: dashed
-            ? AppColors.paper.withValues(alpha: 0.78)
-            : AppColors.paperStrong,
+            ? context.appColors.paper.withValues(alpha: 0.78)
+            : context.appColors.paperStrong,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: dashed ? AppColors.lineStrong : AppColors.line,
+          color: dashed ? context.appColors.lineStrong : context.appColors.line,
         ),
       ),
       child: child,
@@ -695,9 +695,9 @@ class AdminFieldErrorText extends StatelessWidget {
       padding: padding ?? const EdgeInsets.only(top: 10),
       child: Text(
         message,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12,
-          color: AppColors.clay,
+          color: context.appColors.clay,
           height: 1.55,
         ),
       ),

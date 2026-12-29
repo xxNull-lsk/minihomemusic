@@ -439,8 +439,8 @@ class _AdminAiTabState extends State<AdminAiTab> {
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: _testResult!.ok
-                          ? AppColors.pine700
-                          : AppColors.clay,
+                          ? context.appColors.pine700
+                          : context.appColors.clay,
                       height: 1.45,
                     ),
                   )
@@ -473,12 +473,12 @@ class _AdminAiTabState extends State<AdminAiTab> {
                 FilledButton.icon(
                   onPressed: _saving ? null : _saveConfig,
                   icon: _saving
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 15,
                           height: 15,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: AppColors.ink,
+                            color: context.appColors.ink,
                           ),
                         )
                       : const Icon(Icons.save_outlined, size: 17),
@@ -615,10 +615,10 @@ class _ThemeCard extends StatelessWidget {
           children: <Widget>[
             Text(
               '#${index + 1} $name',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w700,
-                color: AppColors.ink,
+                color: context.appColors.ink,
               ),
             ),
             AdminStatusPill(
@@ -637,9 +637,9 @@ class _ThemeCard extends StatelessWidget {
             for (final item in meta)
               Text(
                 item,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11.5,
-                  color: AppColors.muted,
+                  color: context.appColors.muted,
                   height: 1.45,
                 ),
               ),
@@ -676,7 +676,7 @@ class _ThemeCard extends StatelessWidget {
         ),
         TextButton(
           onPressed: busy ? null : onDelete,
-          style: TextButton.styleFrom(foregroundColor: AppColors.clay),
+          style: TextButton.styleFrom(foregroundColor: context.appColors.clay),
           child: const Text('删除'),
         ),
       ],

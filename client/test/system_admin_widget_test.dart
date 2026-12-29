@@ -644,7 +644,12 @@ void main() {
       );
       await _tapVisible(tester, find.text('归档当前日志'));
       await tester.pump(const Duration(milliseconds: 250));
-      await tester.tap(find.widgetWithText(FilledButton, '归档当前日志'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, '归档当前日志'),
+        ),
+      );
       await _pumpUntil(
         tester,
         () =>

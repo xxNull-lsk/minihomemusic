@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -6,8 +8,10 @@ import '../theme.dart';
 import '../utils/ai_themes.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/common.dart';
+import '../widgets/hero_backdrop.dart';
 import '../widgets/player_widgets.dart';
 import 'library_view.dart';
+import 'now_playing_page.dart';
 import 'playlist_drawer.dart';
 import 'queue_view.dart';
 import 'search_view.dart';
@@ -52,21 +56,15 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _showNowPlaying() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: false,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black54,
-      builder: (sheetContext) => Align(
-        alignment: Alignment.bottomCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: NowPlayingSheet(
-            controller: widget.controller,
-            onOpenQueue: () => _selectSection(AppSection.queue),
-          ),
-        ),
+    final size = MediaQuery.sizeOf(context);
+    final isPortraitPhone = size.width < 900 && size.height >= size.width;
+    if (!isPortraitPhone) {
+      _selectSection(AppSection.queue);
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => NowPlayingPage(controller: widget.controller),
       ),
     );
   }
@@ -258,8 +256,7 @@ class _DesktopSidebar extends StatelessWidget {
     final localFolderPlaylists = folderPlaylists
         .where((playlist) => themesForPlaylist(playlist, themes).isEmpty)
         .toList(growable: false);
-    return Container(
-      decoration: const BoxDecoration(gradient: AppColors.pineGradient),
+    return HeroBackdrop(
       child: SafeArea(
         right: false,
         bottom: false,
@@ -363,12 +360,12 @@ class _DesktopSidebar extends StatelessWidget {
                     ),
                     padding: EdgeInsets.zero,
                     icon: status.scanning
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 14,
                             height: 14,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: AppColors.amber,
+                              color: context.appColors.amber,
                             ),
                           )
                         : const Icon(
@@ -445,10 +442,10 @@ class _DesktopSidebar extends StatelessWidget {
                         height: 7,
                         decoration: BoxDecoration(
                           color: status.scanning
-                              ? AppColors.amber
+                              ? context.appColors.amber
                               : (controller.realtimeConnected
-                                    ? const Color(0xFF7ED6B2)
-                                    : AppColors.amber),
+                                    ? context.appColors.jade
+                                    : context.appColors.amber),
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -559,7 +556,7 @@ class _DesktopSidebar extends StatelessWidget {
                 Icon(
                   icon,
                   size: 16,
-                  color: selected ? AppColors.amber : Colors.white38,
+                  color: selected ? context.appColors.amber : Colors.white38,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -587,15 +584,15 @@ class _DesktopSidebar extends StatelessWidget {
                             vertical: 1,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.amber,
+                            color: context.appColors.amber,
                             borderRadius: BorderRadius.circular(999),
                           ),
-                          child: const Text(
+                          child: Text(
                             'AI',
                             style: TextStyle(
                               fontSize: 9,
                               fontWeight: FontWeight.w800,
-                              color: AppColors.pine950,
+                              color: context.appColors.pine950,
                             ),
                           ),
                         ),
@@ -673,7 +670,7 @@ class _SidebarNavItem extends StatelessWidget {
                 Icon(
                   icon,
                   size: 19,
-                  color: selected ? AppColors.amber : Colors.white54,
+                  color: selected ? context.appColors.amber : Colors.white54,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -694,7 +691,7 @@ class _SidebarNavItem extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: selected
-                          ? AppColors.amber
+                          ? context.appColors.amber
                           : Colors.white.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
                     ),
@@ -703,7 +700,7 @@ class _SidebarNavItem extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
-                        color: selected ? AppColors.pine950 : Colors.white70,
+                        color: selected ? context.appColors.pine950 : Colors.white70,
                       ),
                     ),
                   ),
@@ -746,12 +743,21 @@ class _TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showOutput = section == AppSection.library || section == AppSection.queue;
-    return Container(
+    final colors = context.appColors;
+    final glass = colors.id == AppThemeId.liquidGlass;
+    final showOutput =
+        section == AppSection.library || section == AppSection.queue;
+    final bar = Container(
       decoration: BoxDecoration(
-        color: AppColors.fog.withValues(alpha: 0.96),
+        color: glass
+            ? colors.paperStrong.withValues(alpha: 0.68)
+            : colors.fog.withValues(alpha: 0.96),
         border: Border(
-          bottom: BorderSide(color: AppColors.line.withValues(alpha: 0.8)),
+          bottom: BorderSide(
+            color: glass
+                ? Colors.white.withValues(alpha: 0.82)
+                : colors.line.withValues(alpha: 0.8),
+          ),
         ),
       ),
       child: SafeArea(
@@ -775,10 +781,10 @@ class _TopBar extends StatelessWidget {
                     height: 34,
                   ),
                   padding: EdgeInsets.zero,
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.menu_rounded,
                     size: 22,
-                    color: AppColors.inkSoft,
+                    color: context.appColors.inkSoft,
                   ),
                 ),
                 const SizedBox(width: 2),
@@ -788,21 +794,31 @@ class _TopBar extends StatelessWidget {
                   _title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.ink,
+                    color: context.appColors.ink,
                   ),
                 ),
               ),
               if (showOutput) ...<Widget>[
                 _RealtimePill(controller: controller, compact: !desktop),
-                const SizedBox(width: 8),
-                OutputTargetButton(controller: controller),
+                if (controller.isLan) ...<Widget>[
+                  const SizedBox(width: 8),
+                  OutputTargetButton(controller: controller),
+                  const SizedBox(width: 2),
+                ],
               ],
             ],
           ),
         ),
+      ),
+    );
+    if (!glass) return bar;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+        child: bar,
       ),
     );
   }
@@ -824,13 +840,13 @@ class _RealtimePill extends StatelessWidget {
           width: 28,
           height: 28,
           decoration: BoxDecoration(
-            color: connected ? AppColors.jadeSoft : AppColors.amberSoft,
+            color: connected ? context.appColors.jadeSoft : context.appColors.amberSoft,
             shape: BoxShape.circle,
           ),
           child: Icon(
             connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
             size: 15,
-            color: connected ? AppColors.jade : AppColors.amberDeep,
+            color: connected ? context.appColors.jade : context.appColors.amberDeep,
           ),
         ),
       );
@@ -840,8 +856,8 @@ class _RealtimePill extends StatelessWidget {
       child: PillBadge(
         label: connected ? '实时同步' : '重连中…',
         icon: connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
-        foreground: connected ? AppColors.jade : AppColors.amberDeep,
-        background: connected ? AppColors.jadeSoft : AppColors.amberSoft,
+        foreground: connected ? context.appColors.jade : context.appColors.amberDeep,
+        background: connected ? context.appColors.jadeSoft : context.appColors.amberSoft,
         compact: true,
       ),
     );

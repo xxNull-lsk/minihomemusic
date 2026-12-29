@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
@@ -6,40 +8,43 @@ class PillBadge extends StatelessWidget {
   const PillBadge({
     super.key,
     required this.label,
-    this.foreground = AppColors.pine800,
-    this.background = AppColors.jadeSoft,
+    this.foreground,
+    this.background,
     this.icon,
     this.compact = false,
   });
 
   final String label;
-  final Color foreground;
-  final Color background;
+  final Color? foreground;
+  final Color? background;
   final IconData? icon;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final fg = foreground ?? colors.pine700;
+    final bg = background ?? colors.jadeSoft;
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 6 : 8,
         vertical: compact ? 1.5 : 3,
       ),
       decoration: BoxDecoration(
-        color: background,
+        color: bg,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           if (icon != null) ...<Widget>[
-            Icon(icon, size: compact ? 11 : 12, color: foreground),
+            Icon(icon, size: compact ? 11 : 12, color: fg),
             const SizedBox(width: 3),
           ],
           Text(
             label,
             style: TextStyle(
-              color: foreground,
+              color: fg,
               fontSize: compact ? 10.5 : 11.5,
               fontWeight: FontWeight.w700,
               height: 1.1,
@@ -82,17 +87,54 @@ class SectionCard extends StatelessWidget {
             (compact
                 ? const EdgeInsets.fromLTRB(16, 20, 16, 18)
                 : const EdgeInsets.fromLTRB(28, 26, 28, 24));
-        return Container(
+        final colors = context.appColors;
+        final dark = colors.brightness == Brightness.dark;
+        final glass = colors.isLiquidGlass;
+        final flat = colors.isFlat;
+        final radius = BorderRadius.circular(
+          glass
+              ? (compact ? 24 : 28)
+              : (flat ? (compact ? 14 : 21) : (compact ? 18 : 22)),
+        );
+        final card = Container(
           decoration: BoxDecoration(
-            color: AppColors.paper,
-            borderRadius: BorderRadius.circular(compact ? 18 : 22),
-            border: Border.all(color: AppColors.line),
+            gradient: glass
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      Colors.white.withValues(alpha: 0.76),
+                      Colors.white.withValues(alpha: 0.42),
+                    ],
+                  )
+                : null,
+            color: glass ? null : colors.paper,
+            borderRadius: radius,
+            border: Border.all(
+              color: glass
+                  ? Colors.white.withValues(alpha: 0.9)
+                  : colors.line,
+            ),
             boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: AppColors.pine900.withValues(alpha: 0.035),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
+              if (glass) ...<BoxShadow>[
+                BoxShadow(
+                  color: colors.glowA.withValues(alpha: 0.16),
+                  blurRadius: 34,
+                  offset: const Offset(0, 14),
+                ),
+                BoxShadow(
+                  color: Colors.white.withValues(alpha: 0.6),
+                  blurRadius: 1,
+                  offset: const Offset(0, -1),
+                ),
+              ] else if (!flat)
+                BoxShadow(
+                  color: dark
+                      ? Colors.black.withValues(alpha: 0.24)
+                      : colors.pine900.withValues(alpha: 0.04),
+                  blurRadius: dark ? 28 : 24,
+                  offset: const Offset(0, 10),
+                ),
             ],
           ),
           padding: resolvedPadding,
@@ -111,10 +153,10 @@ class SectionCard extends StatelessWidget {
                             title!,
                             style: TextStyle(
                               fontSize: compact ? 20 : 22,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.ink,
-                              height: 1.25,
-                              letterSpacing: -0.2,
+                              fontWeight: FontWeight.w800,
+                              color: colors.ink,
+                              height: 1.2,
+                              letterSpacing: -0.35,
                             ),
                           ),
                           if (subtitle != null &&
@@ -124,9 +166,9 @@ class SectionCard extends StatelessWidget {
                               constraints: const BoxConstraints(maxWidth: 640),
                               child: Text(
                                 subtitle!,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12.5,
-                                  color: AppColors.muted,
+                                  color: colors.muted,
                                   height: 1.6,
                                 ),
                               ),
@@ -145,6 +187,14 @@ class SectionCard extends StatelessWidget {
               ],
               child,
             ],
+          ),
+        );
+        if (!glass) return card;
+        return ClipRRect(
+          borderRadius: radius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+            child: card,
           ),
         );
       },
@@ -182,24 +232,24 @@ class EmptyState extends StatelessWidget {
             Container(
               width: compact ? 50 : 64,
               height: compact ? 50 : 64,
-              decoration: const BoxDecoration(
-                color: AppColors.jadeSoft,
+              decoration: BoxDecoration(
+                color: context.appColors.jadeSoft,
                 shape: BoxShape.circle,
               ),
               child: Icon(
                 icon,
                 size: compact ? 24 : 30,
-                color: AppColors.pine700,
+                color: context.appColors.pine700,
               ),
             ),
             const SizedBox(height: 14),
             Text(
               title,
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
-                color: AppColors.ink,
+                color: context.appColors.ink,
               ),
             ),
             if (message != null) ...<Widget>[
@@ -209,9 +259,9 @@ class EmptyState extends StatelessWidget {
                 child: Text(
                   message!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     height: 1.5,
                   ),
                 ),
@@ -245,23 +295,23 @@ class ErrorBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
-        color: AppColors.claySoft,
+        color: context.appColors.claySoft,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.clay.withValues(alpha: 0.22)),
+        border: Border.all(color: context.appColors.clay.withValues(alpha: 0.22)),
       ),
       child: Row(
         children: <Widget>[
-          const Icon(
+          Icon(
             Icons.error_outline_rounded,
             size: 18,
-            color: AppColors.clay,
+            color: context.appColors.clay,
           ),
           const SizedBox(width: 9),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(
-                color: AppColors.clay,
+              style: TextStyle(
+                color: context.appColors.clay,
                 fontSize: 13,
                 height: 1.35,
               ),
@@ -272,7 +322,7 @@ class ErrorBanner extends StatelessWidget {
             TextButton(
               onPressed: onRetry,
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.clay,
+                foregroundColor: context.appColors.clay,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 4,
@@ -294,21 +344,24 @@ class InfoBanner extends StatelessWidget {
     super.key,
     required this.message,
     this.icon = Icons.info_outline_rounded,
-    this.foreground = AppColors.pine700,
-    this.background = AppColors.jadeSoft,
+    this.foreground,
+    this.background,
   });
 
   final String message;
   final IconData icon;
-  final Color foreground;
-  final Color background;
+  final Color? foreground;
+  final Color? background;
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final fg = foreground ?? colors.pine700;
+    final bg = background ?? colors.jadeSoft;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: background,
+        color: bg,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -316,13 +369,13 @@ class InfoBanner extends StatelessWidget {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: Icon(icon, size: 17, color: foreground),
+            child: Icon(icon, size: 17, color: fg),
           ),
           const SizedBox(width: 9),
           Expanded(
             child: Text(
               message,
-              style: TextStyle(color: foreground, fontSize: 12.5, height: 1.45),
+              style: TextStyle(color: fg, fontSize: 12.5, height: 1.45),
             ),
           ),
         ],

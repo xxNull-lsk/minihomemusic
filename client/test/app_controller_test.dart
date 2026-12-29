@@ -85,7 +85,8 @@ void main() {
       );
       expect(server.streamHits[trackB.id], 1);
       expect(engine.sourcePaths.length, 2);
-      expect(controller.loadedFromCache, isFalse);
+      // Track B may already have been prefetched while track A was playing.
+      expect(controller.isTrackCached(trackB), isTrue);
 
       await controller.previous();
       await waitFor(

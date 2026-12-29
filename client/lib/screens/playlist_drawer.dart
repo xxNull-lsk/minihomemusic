@@ -49,7 +49,7 @@ class PlaylistDrawer extends StatelessWidget {
 
     return Drawer(
       width: screenWidth < 328 ? screenWidth : 328,
-      backgroundColor: AppColors.paper,
+      backgroundColor: context.appColors.paper,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.horizontal(right: Radius.circular(20)),
@@ -62,10 +62,10 @@ class PlaylistDrawer extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(18, 14, 8, 10),
               child: Row(
                 children: <Widget>[
-                  const Icon(
+                  Icon(
                     Icons.queue_music_rounded,
                     size: 20,
-                    color: AppColors.pine700,
+                    color: context.appColors.pine700,
                   ),
                   const SizedBox(width: 9),
                   Text('选择歌单', style: pinDisplayStyle(size: 19)),
@@ -155,11 +155,11 @@ class _DrawerGroupHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.4,
-                color: AppColors.muted,
+                color: context.appColors.muted,
               ),
             ),
           ),
@@ -169,10 +169,10 @@ class _DrawerGroupHeader extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints.tightFor(width: 32, height: 32),
             padding: EdgeInsets.zero,
-            icon: const Icon(
+            icon: Icon(
               Icons.settings_outlined,
               size: 18,
-              color: AppColors.muted,
+              color: context.appColors.muted,
             ),
           ),
         ],
@@ -192,7 +192,7 @@ class _DrawerEmptyHint extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Text(
         text,
-        style: const TextStyle(fontSize: 12, color: AppColors.mutedLight),
+        style: TextStyle(fontSize: 12, color: context.appColors.mutedLight),
       ),
     );
   }
@@ -222,11 +222,12 @@ class _DrawerPlaylistTile extends StatelessWidget {
             'folder' => Icons.folder_rounded,
             _ => Icons.library_music_rounded,
           };
-    final foreground = selected ? Colors.white : AppColors.inkSoft;
+    final colors = context.appColors;
+    final foreground = selected ? colors.onSelectedTile : colors.inkSoft;
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
-        color: selected ? AppColors.pine700 : Colors.transparent,
+        color: selected ? colors.selectedTile : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,
@@ -238,7 +239,7 @@ class _DrawerPlaylistTile extends StatelessWidget {
                 Icon(
                   icon,
                   size: 17,
-                  color: selected ? AppColors.amber : AppColors.muted,
+                  color: selected ? colors.amber : colors.muted,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -267,8 +268,8 @@ class _DrawerPlaylistTile extends StatelessWidget {
                           ),
                           decoration: BoxDecoration(
                             color: selected
-                                ? Colors.white.withValues(alpha: 0.16)
-                                : AppColors.jadeSoft,
+                                ? colors.onSelectedTile.withValues(alpha: 0.16)
+                                : colors.jadeSoft,
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
@@ -277,8 +278,8 @@ class _DrawerPlaylistTile extends StatelessWidget {
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,
                               color: selected
-                                  ? Colors.white70
-                                  : AppColors.pine700,
+                                  ? colors.onSelectedTile
+                                  : colors.pine700,
                             ),
                           ),
                         ),
@@ -291,7 +292,9 @@ class _DrawerPlaylistTile extends StatelessWidget {
                   '${playlist.count}',
                   style: TextStyle(
                     fontSize: 11.5,
-                    color: selected ? Colors.white60 : AppColors.mutedLight,
+                    color: selected
+                        ? colors.onSelectedTile.withValues(alpha: 0.72)
+                        : colors.mutedLight,
                   ),
                 ),
               ],

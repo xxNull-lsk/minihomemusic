@@ -258,7 +258,7 @@ class _LibraryViewState extends State<LibraryView> {
         final scanning = controller.libraryStatus.scanning;
 
         return RefreshIndicator(
-          color: AppColors.pine700,
+          color: context.appColors.pine700,
           onRefresh: controller.refreshLibrary,
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -436,15 +436,15 @@ class _LibraryViewState extends State<LibraryView> {
                   ),
                   sliver: SliverToBoxAdapter(
                     child: Container(
-                      decoration: const BoxDecoration(
-                        color: AppColors.paper,
+                      decoration: BoxDecoration(
+                        color: context.appColors.paper,
                         borderRadius: BorderRadius.vertical(
                           top: Radius.circular(16),
                         ),
                         border: Border(
-                          top: BorderSide(color: AppColors.line),
-                          left: BorderSide(color: AppColors.line),
-                          right: BorderSide(color: AppColors.line),
+                          top: BorderSide(color: context.appColors.line),
+                          left: BorderSide(color: context.appColors.line),
+                          right: BorderSide(color: context.appColors.line),
                         ),
                       ),
                       child: ClipRRect(
@@ -474,14 +474,14 @@ class _LibraryViewState extends State<LibraryView> {
                       final preparing = controller.isPreparingCurrent && active;
                       return Container(
                         decoration: BoxDecoration(
-                          color: AppColors.paper,
+                          color: context.appColors.paper,
                           border: Border(
-                            left: const BorderSide(color: AppColors.line),
-                            right: const BorderSide(color: AppColors.line),
+                            left: BorderSide(color: context.appColors.line),
+                            right: BorderSide(color: context.appColors.line),
                             bottom: BorderSide(
                               color: index == tracks.length - 1
-                                  ? AppColors.line
-                                  : AppColors.line.withValues(alpha: 0.55),
+                                  ? context.appColors.line
+                                  : context.appColors.line.withValues(alpha: 0.55),
                             ),
                           ),
                           borderRadius: index == tracks.length - 1
@@ -620,7 +620,7 @@ class _LibraryHero extends StatelessWidget {
       required VoidCallback? onPressed,
       bool danger = false,
     }) {
-      final foreground = danger ? AppColors.clay : AppColors.inkSoft;
+      final foreground = danger ? context.appColors.clay : context.appColors.inkSoft;
       return IconButton(
         onPressed: onPressed,
         tooltip: tooltip,
@@ -630,8 +630,8 @@ class _LibraryHero extends StatelessWidget {
           disabledForegroundColor: foreground.withValues(alpha: 0.4),
           side: BorderSide(
             color: danger
-                ? AppColors.clay.withValues(alpha: 0.4)
-                : AppColors.line,
+                ? context.appColors.clay.withValues(alpha: 0.4)
+                : context.appColors.line,
           ),
           shape: const CircleBorder(),
         ),
@@ -836,7 +836,7 @@ class _LibraryHero extends StatelessWidget {
           tooltip: '更多操作',
           icon: const Icon(Icons.more_horiz_rounded),
           style: IconButton.styleFrom(
-            side: const BorderSide(color: AppColors.line),
+            side: BorderSide(color: context.appColors.line),
             shape: const CircleBorder(),
           ),
           onSelected: handleSecondary,
@@ -850,7 +850,7 @@ class _LibraryHero extends StatelessWidget {
                     Icon(
                       item.icon,
                       size: 18,
-                      color: item.danger ? AppColors.clay : AppColors.muted,
+                      color: item.danger ? context.appColors.clay : context.appColors.muted,
                     ),
                     const SizedBox(width: 9),
                     Text(
@@ -858,7 +858,7 @@ class _LibraryHero extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: item.danger ? AppColors.clay : AppColors.ink,
+                        color: item.danger ? context.appColors.clay : context.appColors.ink,
                       ),
                     ),
                   ],
@@ -881,9 +881,9 @@ class _LibraryHero extends StatelessWidget {
     return Container(
       padding: EdgeInsets.all(wide ? 22 : 16),
       decoration: BoxDecoration(
-        color: AppColors.paper,
+        color: context.appColors.paper,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.line),
+        border: Border.all(color: context.appColors.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -904,19 +904,19 @@ class _LibraryHero extends StatelessWidget {
                                   '${theme.name}：${formatThemeSchedule(theme)}',
                             )
                             .join('\n'),
-                  child: const PillBadge(
+                  child: PillBadge(
                     label: '定时刷新',
                     icon: Icons.schedule_rounded,
-                    foreground: AppColors.amberDeep,
-                    background: AppColors.amberSoft,
+                    foreground: context.appColors.amberDeep,
+                    background: context.appColors.amberSoft,
                     compact: true,
                   ),
                 ),
               if (scanning)
-                const PillBadge(
+                PillBadge(
                   label: '正在扫描',
-                  foreground: AppColors.amberDeep,
-                  background: AppColors.amberSoft,
+                  foreground: context.appColors.amberDeep,
+                  background: context.appColors.amberSoft,
                   compact: true,
                 ),
             ],
@@ -933,7 +933,7 @@ class _LibraryHero extends StatelessWidget {
             subtitleParts.isEmpty ? '0 首歌曲' : subtitleParts.join(' · '),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+            style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
           ),
           SizedBox(height: wide ? 14 : 12),
           wide ? actions : compactActions,

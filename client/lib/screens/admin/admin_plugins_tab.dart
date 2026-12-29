@@ -244,12 +244,12 @@ class _AdminPluginsTabState extends State<AdminPluginsTab> {
               final button = FilledButton.icon(
                 onPressed: installing ? null : _installByUrl,
                 icon: installing
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 15,
                         height: 15,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       )
                     : const Icon(Icons.download_rounded, size: 18),
@@ -307,20 +307,20 @@ class _AdminPluginsTabState extends State<AdminPluginsTab> {
         const SizedBox(height: 22),
         Row(
           children: <Widget>[
-            const Expanded(
+            Expanded(
               child: Text(
                 '插件列表',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                 ),
               ),
             ),
             const SizedBox(width: 12),
             OutlinedButton.icon(
               onPressed: controller.storeLoading ? null : _loadStore,
-              style: _compactOutlinedButtonStyle(
+              style: _compactOutlinedButtonStyle(context, 
                 minimumSize: const Size(0, 38),
               ),
               icon: controller.storeLoading
@@ -407,9 +407,10 @@ class _AdminPluginsTabState extends State<AdminPluginsTab> {
   }
 }
 
-ButtonStyle _compactOutlinedButtonStyle({
-  Color foreground = AppColors.inkSoft,
-  Color side = AppColors.line,
+ButtonStyle _compactOutlinedButtonStyle(
+  BuildContext context, {
+  Color? foreground,
+  Color? side,
   Size minimumSize = const Size(0, 34),
   EdgeInsetsGeometry padding = const EdgeInsets.symmetric(
     horizontal: 10,
@@ -417,9 +418,9 @@ ButtonStyle _compactOutlinedButtonStyle({
   ),
 }) {
   return OutlinedButton.styleFrom(
-    foregroundColor: foreground,
-    disabledForegroundColor: AppColors.mutedLight,
-    side: BorderSide(color: side),
+    foregroundColor: foreground ?? context.appColors.inkSoft,
+    disabledForegroundColor: context.appColors.mutedLight,
+    side: BorderSide(color: side ?? context.appColors.line),
     minimumSize: minimumSize,
     padding: padding,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -581,34 +582,34 @@ class _PluginCardState extends State<_PluginCard> {
                   padding: const EdgeInsets.symmetric(horizontal: 5),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: AppColors.fogDeep,
+                    color: context.appColors.fogDeep,
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
                     '#${widget.index + 1}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.muted,
+                      color: context.appColors.muted,
                       height: 1,
                     ),
                   ),
                 ),
                 Text(
                   plugin.name,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
+                    color: context.appColors.ink,
                   ),
                 ),
                 if (plugin.version.isNotEmpty)
                   Text(
                     'v${plugin.version}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w500,
-                      color: AppColors.muted,
+                      color: context.appColors.muted,
                       height: 1,
                     ),
                   ),
@@ -630,9 +631,9 @@ class _PluginCardState extends State<_PluginCard> {
               const SizedBox(height: 4),
               Text(
                 meta,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11.5,
-                  color: AppColors.muted,
+                  color: context.appColors.muted,
                   height: 1.5,
                 ),
               ),
@@ -641,9 +642,9 @@ class _PluginCardState extends State<_PluginCard> {
               const SizedBox(height: 6),
               Text(
                 plugin.description.trim(),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                   height: 1.45,
                 ),
               ),
@@ -652,9 +653,9 @@ class _PluginCardState extends State<_PluginCard> {
               const SizedBox(height: 6),
               Text(
                 plugin.error.trim(),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.clay,
+                  color: context.appColors.clay,
                   height: 1.4,
                 ),
               ),
@@ -662,9 +663,9 @@ class _PluginCardState extends State<_PluginCard> {
             const SizedBox(height: 6),
             SelectableText(
               source,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11.5,
-                color: AppColors.mutedLight,
+                color: context.appColors.mutedLight,
                 height: 1.4,
               ),
             ),
@@ -680,7 +681,7 @@ class _PluginCardState extends State<_PluginCard> {
                     onPressed: reorderBusy || widget.index == 0
                         ? null
                         : widget.onMoveUp,
-                    style: _compactOutlinedButtonStyle(
+                    style: _compactOutlinedButtonStyle(context, 
                       minimumSize: const Size(30, 30),
                       padding: EdgeInsets.zero,
                     ),
@@ -700,7 +701,7 @@ class _PluginCardState extends State<_PluginCard> {
                     onPressed: reorderBusy || widget.index == widget.total - 1
                         ? null
                         : widget.onMoveDown,
-                    style: _compactOutlinedButtonStyle(
+                    style: _compactOutlinedButtonStyle(context, 
                       minimumSize: const Size(30, 30),
                       padding: EdgeInsets.zero,
                     ),
@@ -727,11 +728,11 @@ class _PluginCardState extends State<_PluginCard> {
                             : (checked) => widget.onToggle(checked ?? false),
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        activeColor: AppColors.pine700,
+                        activeColor: context.appColors.pine700,
                         side: BorderSide(
                           color: toggleBusy
-                              ? AppColors.line
-                              : AppColors.lineStrong,
+                              ? context.appColors.line
+                              : context.appColors.lineStrong,
                           width: 1.5,
                         ),
                       ),
@@ -747,8 +748,8 @@ class _PluginCardState extends State<_PluginCard> {
                         style: TextStyle(
                           fontSize: 12,
                           color: toggleBusy
-                              ? AppColors.mutedLight
-                              : AppColors.inkSoft,
+                              ? context.appColors.mutedLight
+                              : context.appColors.inkSoft,
                         ),
                       ),
                     ),
@@ -757,7 +758,7 @@ class _PluginCardState extends State<_PluginCard> {
                 if (plugin.url.isNotEmpty)
                   OutlinedButton.icon(
                     onPressed: updateBusy ? null : widget.onUpdate,
-                    style: _compactOutlinedButtonStyle(),
+                    style: _compactOutlinedButtonStyle(context, ),
                     icon: updateBusy
                         ? const SizedBox(
                             width: 14,
@@ -769,9 +770,9 @@ class _PluginCardState extends State<_PluginCard> {
                   ),
                 OutlinedButton.icon(
                   onPressed: removeBusy ? null : widget.onRemove,
-                  style: _compactOutlinedButtonStyle(
-                    foreground: AppColors.clay,
-                    side: AppColors.clay.withValues(alpha: 0.35),
+                  style: _compactOutlinedButtonStyle(context, 
+                    foreground: context.appColors.clay,
+                    side: context.appColors.clay.withValues(alpha: 0.35),
                   ),
                   icon: removeBusy
                       ? const SizedBox(
@@ -788,8 +789,8 @@ class _PluginCardState extends State<_PluginCard> {
               Container(
                 margin: const EdgeInsets.only(top: 12),
                 padding: const EdgeInsets.only(top: 12),
-                decoration: const BoxDecoration(
-                  border: Border(top: BorderSide(color: AppColors.line)),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: context.appColors.line)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -874,7 +875,7 @@ class _StoreItemCard extends StatelessWidget {
     final action = item.installed
         ? OutlinedButton(
             onPressed: busy ? null : onInstall,
-            style: _compactOutlinedButtonStyle(minimumSize: const Size(72, 36)),
+            style: _compactOutlinedButtonStyle(context, minimumSize: const Size(72, 36)),
             child: Text(busy ? '处理中…' : '更新'),
           )
         : FilledButton(
@@ -889,9 +890,9 @@ class _StoreItemCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: AppColors.paper.withValues(alpha: 0.8),
+        color: context.appColors.paper.withValues(alpha: 0.8),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.line),
+        border: Border.all(color: context.appColors.line),
       ),
       child: Row(
         children: <Widget>[
@@ -902,10 +903,10 @@ class _StoreItemCard extends StatelessWidget {
               children: <Widget>[
                 Text(
                   item.name,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
+                    color: context.appColors.ink,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -913,9 +914,9 @@ class _StoreItemCard extends StatelessWidget {
                   meta,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11.5,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     height: 1.5,
                   ),
                 ),

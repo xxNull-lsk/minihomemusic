@@ -109,7 +109,7 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
     FocusScope.of(context).unfocus();
     await showDialog<void>(
       context: context,
-      barrierColor: AppColors.pine950.withValues(alpha: 0.55),
+      barrierColor: context.appColors.pine950.withValues(alpha: 0.55),
       builder: (dialogContext) => _QrLoginDialog(
         controller: widget.controller,
         canUse: widget.app.isLan,
@@ -188,12 +188,12 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
           ),
           if (!isLan) ...<Widget>[
             const SizedBox(height: 12),
-            const InfoBanner(
+            InfoBanner(
               message:
                   '当前为公网访问：小爱音箱设备发现、扫码登录、语音与音箱播放控制仅支持局域网使用；本地曲库、在线搜歌与浏览器播放仍可正常使用。',
               icon: Icons.lan_outlined,
-              foreground: AppColors.amberDeep,
-              background: AppColors.amberSoft,
+              foreground: context.appColors.amberDeep,
+              background: context.appColors.amberSoft,
             ),
           ],
           const SizedBox(height: 16),
@@ -249,12 +249,12 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
               FilledButton.icon(
                 onPressed: !canUse || busy ? null : _bindPassword,
                 icon: bindPasswordBusy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 16,
                         height: 16,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       )
                     : const Icon(Icons.link_rounded, size: 18),
@@ -274,8 +274,8 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
           _buildQrRow(canUse),
           const SizedBox(height: 16),
           Container(
-            decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: AppColors.line)),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: context.appColors.line)),
             ),
             child: Theme(
               data: Theme.of(
@@ -285,19 +285,19 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
                 initiallyExpanded: showCookiePanel,
                 tilePadding: EdgeInsets.zero,
                 childrenPadding: const EdgeInsets.only(top: 4, bottom: 4),
-                iconColor: AppColors.pine700,
-                collapsedIconColor: AppColors.muted,
+                iconColor: context.appColors.pine700,
+                collapsedIconColor: context.appColors.muted,
                 shape: const Border(),
                 collapsedShape: const Border(),
                 title: Row(
                   children: <Widget>[
-                    const Flexible(
+                    Flexible(
                       child: Text(
                         '使用浏览器登录信息（可选）',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.muted,
+                          color: context.appColors.muted,
                         ),
                       ),
                     ),
@@ -362,8 +362,8 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
             InfoBanner(
               message: app.devices.error!,
               icon: Icons.warning_amber_rounded,
-              foreground: AppColors.amberDeep,
-              background: AppColors.amberSoft,
+              foreground: context.appColors.amberDeep,
+              background: context.appColors.amberSoft,
             ),
           ],
           if (!canUse) ...<Widget>[
@@ -403,24 +403,26 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
           width: 38,
           height: 38,
           decoration: BoxDecoration(
-            color: AppColors.paperStrong,
+            color: context.appColors.paperStrong,
             borderRadius: BorderRadius.circular(11),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: AppColors.pine900.withValues(alpha: 0.08),
-                blurRadius: 10,
-                offset: const Offset(0, 3),
-              ),
-            ],
+            boxShadow: context.appColors.isFlat
+                ? const <BoxShadow>[]
+                : <BoxShadow>[
+                    BoxShadow(
+                      color: context.appColors.pine900.withValues(alpha: 0.08),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
           ),
-          child: const Icon(
+          child: Icon(
             Icons.qr_code_2_rounded,
             size: 20,
-            color: AppColors.pine700,
+            color: context.appColors.pine700,
           ),
         ),
         const SizedBox(width: 11),
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -430,7 +432,7 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               SizedBox(height: 2),
@@ -438,7 +440,7 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
                 '推荐优先使用扫码登录，无需输入密码，也能避免新设备安全验证。',
                 style: TextStyle(
                   fontSize: 11.5,
-                  color: AppColors.muted,
+                  color: context.appColors.muted,
                   height: 1.6,
                 ),
               ),
@@ -451,15 +453,20 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.line),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            AppColors.jadeSoft.withValues(alpha: 0.68),
-            AppColors.amberSoft.withValues(alpha: 0.36),
-          ],
-        ),
+        border: Border.all(color: context.appColors.line),
+        gradient: context.appColors.isFlat
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  context.appColors.jadeSoft.withValues(alpha: 0.68),
+                  context.appColors.amberSoft.withValues(alpha: 0.36),
+                ],
+              ),
+        color: context.appColors.isFlat
+            ? context.appColors.paperStrong
+            : null,
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -705,12 +712,12 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: AppColors.paperStrong,
+      backgroundColor: context.appColors.paperStrong,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: context.appColors.line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 450),
@@ -727,17 +734,17 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: AppColors.amberSoft,
+                      color: context.appColors.amberSoft,
                       borderRadius: BorderRadius.circular(13),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.qr_code_2_rounded,
                       size: 22,
-                      color: AppColors.amberDeep,
+                      color: context.appColors.amberDeep,
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -747,7 +754,7 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.ink,
+                            color: context.appColors.ink,
                             height: 1.25,
                           ),
                         ),
@@ -756,7 +763,7 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
                           '打开手机米家 App 扫一扫并确认登录，成功后会自动刷新小爱音箱列表。',
                           style: TextStyle(
                             fontSize: 12.5,
-                            color: AppColors.muted,
+                            color: context.appColors.muted,
                             height: 1.65,
                           ),
                         ),
@@ -796,7 +803,7 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           if (controller.qrStarting)
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(vertical: 22),
               child: Center(
                 child: Column(
@@ -811,7 +818,7 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
                     Text(
                       '正在生成登录二维码…',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+                      style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
                     ),
                   ],
                 ),
@@ -821,15 +828,15 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
               decoration: BoxDecoration(
-                color: AppColors.fog,
+                color: context.appColors.fog,
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: const Row(
+              child: Row(
                 children: <Widget>[
                   Icon(
                     Icons.qr_code_2_rounded,
                     size: 32,
-                    color: AppColors.mutedLight,
+                    color: context.appColors.mutedLight,
                   ),
                   SizedBox(width: 12),
                   Expanded(
@@ -837,7 +844,7 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
                       '点击下方按钮生成米家登录二维码，然后用米家 App 扫码确认。',
                       style: TextStyle(
                         fontSize: 12,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         height: 1.55,
                       ),
                     ),
@@ -857,9 +864,9 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
             Text(
               controller.qrMessage,
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: AppColors.muted,
+                color: context.appColors.muted,
                 height: 1.6,
               ),
             ),
@@ -919,8 +926,8 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
             fontSize: 12.5,
             fontWeight: FontWeight.w500,
             color: status?.status == 'expired'
-                ? AppColors.amberDeep
-                : AppColors.inkSoft,
+                ? context.appColors.amberDeep
+                : context.appColors.inkSoft,
             height: 1.6,
           ),
         ),
@@ -928,9 +935,9 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
         Text(
           '二维码约 ${qr.expiresIn > 0 ? qr.expiresIn : 120} 秒后过期；过期后请刷新或重新生成。',
           textAlign: TextAlign.center,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11.5,
-            color: AppColors.muted,
+            color: context.appColors.muted,
             height: 1.55,
           ),
         ),
@@ -978,34 +985,36 @@ class _QrLoginDialogState extends State<_QrLoginDialog> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.line),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: AppColors.pine900.withValues(alpha: 0.09),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        border: Border.all(color: context.appColors.line),
+        boxShadow: context.appColors.isFlat
+            ? const <BoxShadow>[]
+            : <BoxShadow>[
+                BoxShadow(
+                  color: context.appColors.pine900.withValues(alpha: 0.09),
+                  blurRadius: 28,
+                  offset: const Offset(0, 10),
+                ),
+              ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
         child: Image.network(
           qr.qrUrl,
           fit: BoxFit.contain,
-          errorBuilder: (context, error, stackTrace) => const Center(
+          errorBuilder: (context, error, stackTrace) => Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 Icon(
                   Icons.qr_code_2_rounded,
                   size: 44,
-                  color: AppColors.mutedLight,
+                  color: context.appColors.mutedLight,
                 ),
                 SizedBox(height: 8),
                 Text(
                   '二维码图片加载失败\n请刷新后重试',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+                  style: TextStyle(fontSize: 11.5, color: context.appColors.muted),
                 ),
               ],
             ),

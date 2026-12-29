@@ -84,7 +84,7 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
             controller.activeTarget == OutputTarget.local &&
             !controller.isPreparingCurrent &&
             duration > 0;
-        final textColor = widget.dark ? Colors.white70 : AppColors.muted;
+        final textColor = widget.dark ? Colors.white70 : context.appColors.muted;
 
         return Row(
           children: <Widget>[
@@ -105,19 +105,19 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
             Expanded(
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
-                  activeTrackColor: AppColors.amber,
+                  activeTrackColor: context.appColors.amber,
                   inactiveTrackColor: widget.dark
                       ? Colors.white24
-                      : AppColors.line,
-                  thumbColor: AppColors.amber,
-                  disabledActiveTrackColor: AppColors.amber.withValues(
+                      : context.appColors.line,
+                  thumbColor: context.appColors.amber,
+                  disabledActiveTrackColor: context.appColors.amber.withValues(
                     alpha: 0.35,
                   ),
                   disabledInactiveTrackColor: widget.dark
                       ? Colors.white12
-                      : AppColors.line,
-                  disabledThumbColor: AppColors.amber.withValues(alpha: 0.5),
-                  overlayColor: AppColors.amber.withValues(alpha: 0.18),
+                      : context.appColors.line,
+                  disabledThumbColor: context.appColors.amber.withValues(alpha: 0.5),
+                  overlayColor: context.appColors.amber.withValues(alpha: 0.18),
                 ),
                 child: Slider(
                   min: 0,
@@ -162,21 +162,25 @@ class TransportControls extends StatelessWidget {
     super.key,
     required this.controller,
     this.foreground = Colors.white,
-    this.amber = AppColors.amber,
+    this.amber,
     this.playButtonSize = 46,
     this.showStop = true,
+    this.trailing,
   });
 
   final AppController controller;
   final Color foreground;
-  final Color amber;
+  final Color? amber;
   final double playButtonSize;
   final bool showStop;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final player = controller.player;
     final preparing = controller.isPreparingCurrent;
+    final accent = amber ?? context.appColors.amber;
+    final onAccent = context.appColors.onAmber;
     return Row(
       mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -184,7 +188,7 @@ class TransportControls extends StatelessWidget {
         IconButton(
           onPressed: controller.cycleMode,
           tooltip: '播放模式：${player.mode.label}',
-          color: player.mode == PlayMode.sequence ? foreground : amber,
+          color: player.mode == PlayMode.sequence ? foreground : accent,
           icon: Icon(playModeIcon(player.mode), size: 21),
         ),
         IconButton(
@@ -198,7 +202,7 @@ class TransportControls extends StatelessWidget {
           width: playButtonSize,
           height: playButtonSize,
           child: Material(
-            color: amber,
+            color: accent,
             shape: const CircleBorder(),
             child: InkWell(
               customBorder: const CircleBorder(),
@@ -213,8 +217,8 @@ class TransportControls extends StatelessWidget {
                       child: CircularProgressIndicator(
                         strokeWidth: 2.4,
                         value: controller.preparingProgress,
-                        color: AppColors.pine900,
-                        backgroundColor: AppColors.pine900.withValues(
+                        color: onAccent,
+                        backgroundColor: onAccent.withValues(
                           alpha: 0.18,
                         ),
                       ),
@@ -225,7 +229,7 @@ class TransportControls extends StatelessWidget {
                           ? Icons.pause_rounded
                           : Icons.play_arrow_rounded,
                       size: playButtonSize * 0.58,
-                      color: AppColors.pine950,
+                      color: onAccent,
                     ),
                 ],
               ),
@@ -246,8 +250,9 @@ class TransportControls extends StatelessWidget {
             color: foreground,
             icon: const Icon(Icons.stop_rounded, size: 22),
           )
-        else
+        else if (trailing == null)
           const SizedBox(width: 40),
+        if (trailing != null) trailing!,
       ],
     );
   }
@@ -276,7 +281,7 @@ class _VolumeControl extends StatelessWidget {
         IconButton(
           onPressed: controller.toggleMute,
           tooltip: volume > 0 ? '静音' : '恢复音量',
-          color: dark ? Colors.white70 : AppColors.inkSoft,
+          color: dark ? Colors.white70 : context.appColors.inkSoft,
           icon: Icon(icon, size: 21),
         ),
         SizedBox(
@@ -284,9 +289,9 @@ class _VolumeControl extends StatelessWidget {
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: 3.5,
-              activeTrackColor: AppColors.amber,
-              inactiveTrackColor: dark ? Colors.white24 : AppColors.line,
-              thumbColor: AppColors.amber,
+              activeTrackColor: context.appColors.amber,
+              inactiveTrackColor: dark ? Colors.white24 : context.appColors.line,
+              thumbColor: context.appColors.amber,
               overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
             ),
@@ -305,7 +310,7 @@ class _VolumeControl extends StatelessWidget {
             textAlign: TextAlign.right,
             style: TextStyle(
               fontSize: 12,
-              color: dark ? Colors.white70 : AppColors.muted,
+              color: dark ? Colors.white70 : context.appColors.muted,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
           ),
@@ -327,8 +332,8 @@ class _CacheStatusLine extends StatelessWidget {
     if (track == null) return const SizedBox.shrink();
     final preparing = controller.isPreparingCurrent;
     final cached = controller.isTrackCached(track);
-    final textColor = onDark ? Colors.white70 : AppColors.muted;
-    final highlight = onDark ? AppColors.amber : AppColors.jade;
+    final textColor = onDark ? Colors.white70 : context.appColors.muted;
+    final highlight = onDark ? context.appColors.amber : context.appColors.jade;
     IconData icon;
     String label;
     if (preparing) {
@@ -345,12 +350,12 @@ class _CacheStatusLine extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (preparing)
-          const SizedBox(
+          SizedBox(
             width: 12,
             height: 12,
             child: CircularProgressIndicator(
               strokeWidth: 1.8,
-              color: AppColors.amber,
+              color: context.appColors.amber,
             ),
           )
         else
@@ -388,14 +393,18 @@ class PlayerDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final player = controller.player;
+    final colors = context.appColors;
     return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[AppColors.pine900, AppColors.pine950],
-        ),
-        border: Border(top: BorderSide(color: AppColors.amber, width: 2)),
+      decoration: BoxDecoration(
+        color: colors.isFlat ? colors.pine900 : null,
+        gradient: colors.isFlat
+            ? null
+            : LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[colors.pine900, colors.pine950],
+              ),
+        border: Border(top: BorderSide(color: colors.amber, width: 2)),
       ),
       child: SafeArea(
         top: false,
@@ -451,17 +460,17 @@ class PlayerDock extends StatelessWidget {
                                     vertical: 1,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: AppColors.amber,
+                                    color: context.appColors.amber,
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
                                     player.queue.length > 99
                                         ? '99+'
                                         : '${player.queue.length}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 9,
                                       fontWeight: FontWeight.w800,
-                                      color: AppColors.pine950,
+                                      color: context.appColors.pine950,
                                     ),
                                   ),
                                 ),
@@ -535,11 +544,11 @@ class _DockTrackInfo extends StatelessWidget {
                       if (controller.activeTarget ==
                           OutputTarget.speaker) ...<Widget>[
                         const SizedBox(width: 6),
-                        const PillBadge(
+                        PillBadge(
                           label: '小爱音箱',
                           compact: true,
-                          foreground: AppColors.pine950,
-                          background: AppColors.amber,
+                          foreground: context.appColors.pine950,
+                          background: context.appColors.amber,
                         ),
                       ],
                     ],
@@ -560,7 +569,7 @@ class _DockTrackInfo extends StatelessWidget {
               IconButton(
                 onPressed: () => controller.toggleFavorite(track),
                 tooltip: favorite ? '取消收藏' : '加入收藏',
-                color: favorite ? const Color(0xFFF08B70) : Colors.white60,
+                color: favorite ? context.appColors.favorite : Colors.white60,
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
                   favorite
@@ -591,12 +600,12 @@ class MiniPlayer extends StatelessWidget {
     final favorite = controller.isFavorite(track);
 
     return Material(
-      color: AppColors.pine900,
+      color: context.appColors.pine900,
       child: InkWell(
         onTap: onOpen,
         child: Container(
-          decoration: const BoxDecoration(
-            border: Border(top: BorderSide(color: AppColors.amber, width: 2)),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: context.appColors.amber, width: 2)),
           ),
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(
@@ -626,7 +635,7 @@ class MiniPlayer extends StatelessWidget {
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
                             value: controller.preparingProgress,
-                            color: AppColors.amber,
+                            color: context.appColors.amber,
                           ),
                         ),
                       ),
@@ -655,10 +664,10 @@ class MiniPlayer extends StatelessWidget {
                         ),
                         if (favorite) ...<Widget>[
                           const SizedBox(width: 5),
-                          const Icon(
+                          Icon(
                             Icons.favorite_rounded,
                             size: 13,
-                            color: Color(0xFFF08B70),
+                            color: context.appColors.favorite,
                           ),
                         ],
                       ],
@@ -671,7 +680,7 @@ class MiniPlayer extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: preparing ? AppColors.amber : Colors.white60,
+                        color: preparing ? context.appColors.amber : Colors.white60,
                         fontSize: 11.5,
                       ),
                     ),
@@ -699,7 +708,7 @@ class MiniPlayer extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 color: player.mode == PlayMode.sequence
                     ? Colors.white70
-                    : AppColors.amber,
+                    : context.appColors.amber,
                 icon: Icon(playModeIcon(player.mode), size: 21),
               ),
               IconButton(
@@ -728,7 +737,7 @@ class MiniPlayer extends StatelessWidget {
                       ? Icons.pause_circle_filled_rounded
                       : Icons.play_circle_filled_rounded,
                   size: 36,
-                  color: AppColors.amber,
+                  color: context.appColors.amber,
                 ),
               ),
               IconButton(
@@ -758,6 +767,7 @@ class OutputTargetButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!controller.isLan) return const SizedBox.shrink();
     final target = controller.activeTarget;
     final isSpeaker = target == OutputTarget.speaker;
     final deviceName = () {
@@ -791,8 +801,8 @@ class OutputTargetButton extends StatelessWidget {
                     : Icons.headphones_rounded,
                 size: 18,
                 color: target == OutputTarget.local
-                    ? AppColors.pine700
-                    : AppColors.muted,
+                    ? context.appColors.pine700
+                    : context.appColors.muted,
               ),
               const SizedBox(width: 9),
               const Text('本机播放'),
@@ -815,8 +825,8 @@ class OutputTargetButton extends StatelessWidget {
                     size: 18,
                     color:
                         isSpeaker && device.did == controller.player.deviceDid
-                        ? AppColors.pine700
-                        : AppColors.muted,
+                        ? context.appColors.pine700
+                        : context.appColors.muted,
                   ),
                   const SizedBox(width: 9),
                   Flexible(
@@ -828,8 +838,8 @@ class OutputTargetButton extends StatelessWidget {
                     height: 7,
                     decoration: BoxDecoration(
                       color: device.online
-                          ? AppColors.jade
-                          : AppColors.lineStrong,
+                          ? context.appColors.jade
+                          : context.appColors.lineStrong,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -842,16 +852,16 @@ class OutputTargetButton extends StatelessWidget {
             enabled: false,
             child: Text(
               controller.canUseSpeaker ? '暂未发现小爱音箱' : '公网访问仅支持本机播放',
-              style: const TextStyle(fontSize: 12, color: AppColors.mutedLight),
+              style: TextStyle(fontSize: 12, color: context.appColors.mutedLight),
             ),
           ),
       ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: AppColors.paperStrong,
+          color: context.appColors.paperStrong,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: AppColors.line),
+          border: Border.all(color: context.appColors.line),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -859,7 +869,7 @@ class OutputTargetButton extends StatelessWidget {
             Icon(
               isSpeaker ? Icons.speaker_rounded : Icons.headphones_rounded,
               size: 16,
-              color: isSpeaker ? AppColors.amberDeep : AppColors.pine700,
+              color: isSpeaker ? context.appColors.amberDeep : context.appColors.pine700,
             ),
             const SizedBox(width: 6),
             ConstrainedBox(
@@ -868,398 +878,20 @@ class OutputTargetButton extends StatelessWidget {
                 deviceName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ),
             const SizedBox(width: 3),
-            const Icon(
+            Icon(
               Icons.expand_more_rounded,
               size: 16,
-              color: AppColors.muted,
+              color: context.appColors.muted,
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class NowPlayingSheet extends StatelessWidget {
-  const NowPlayingSheet({
-    super.key,
-    required this.controller,
-    required this.onOpenQueue,
-  });
-
-  final AppController controller;
-  final VoidCallback onOpenQueue;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final player = controller.player;
-        final track = player.track;
-        final favorite = track != null && controller.isFavorite(track);
-        final screenHeight = MediaQuery.sizeOf(context).height;
-        return SafeArea(
-          top: false,
-          child: Container(
-            constraints: BoxConstraints(maxHeight: screenHeight * 0.92),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[AppColors.pine800, AppColors.pine950],
-              ),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 10, 12, 0),
-                  child: Row(
-                    children: <Widget>[
-                      Container(
-                        width: 38,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      const Text(
-                        '正在播放',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        tooltip: '收起',
-                        color: Colors.white70,
-                        icon: const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 28,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-                    child: track == null
-                        ? const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 48),
-                            child: EmptyState(
-                              icon: Icons.music_note_rounded,
-                              title: '还没有在播放',
-                              message: '从音乐库或在线搜歌里选一首歌开始播放。',
-                            ),
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 320,
-                                  ),
-                                  child: AspectRatio(
-                                    aspectRatio: 1,
-                                    child: LayoutBuilder(
-                                      builder: (context, constraints) =>
-                                          CoverArt(
-                                            cover: track.cover,
-                                            seed:
-                                                '${track.title}${track.artist}',
-                                            controller: controller,
-                                            size: constraints.maxWidth,
-                                            radius: 22,
-                                            fit: BoxFit.cover,
-                                          ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 22),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          track.title,
-                                          style: pinDisplayStyle(
-                                            size: 22,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 5),
-                                        Text(
-                                          track.artistLabel,
-                                          style: const TextStyle(
-                                            color: Colors.white70,
-                                            fontSize: 14,
-                                          ),
-                                        ),
-                                        if (track.album
-                                            .trim()
-                                            .isNotEmpty) ...<Widget>[
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            track.album,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white38,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  IconButton(
-                                    onPressed: () =>
-                                        controller.toggleFavorite(track),
-                                    tooltip: favorite ? '取消收藏' : '加入收藏',
-                                    icon: Icon(
-                                      favorite
-                                          ? Icons.favorite_rounded
-                                          : Icons.favorite_border_rounded,
-                                      color: favorite
-                                          ? const Color(0xFFF08B70)
-                                          : Colors.white70,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: <Widget>[
-                                  if (controller.activeTarget ==
-                                      OutputTarget.speaker)
-                                    const PillBadge(
-                                      label: '小爱音箱',
-                                      icon: Icons.speaker_rounded,
-                                      foreground: AppColors.pine950,
-                                      background: AppColors.amber,
-                                    ),
-                                  if (controller.activeTarget ==
-                                      OutputTarget.speaker)
-                                    const SizedBox(width: 8),
-                                  Expanded(
-                                    child: _CacheStatusLine(
-                                      controller: controller,
-                                      onDark: true,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              PlayerProgressBar(
-                                controller: controller,
-                                dark: true,
-                              ),
-                              const SizedBox(height: 4),
-                              Center(
-                                child: TransportControls(
-                                  controller: controller,
-                                  playButtonSize: 58,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: <Widget>[
-                                  const Icon(
-                                    Icons.volume_up_rounded,
-                                    color: Colors.white60,
-                                    size: 19,
-                                  ),
-                                  Expanded(
-                                    child: Slider(
-                                      min: 0,
-                                      max: 100,
-                                      value: controller.displayVolume
-                                          .toDouble(),
-                                      onChanged: controller.changeVolume,
-                                    ),
-                                  ),
-                                  SizedBox(
-                                    width: 30,
-                                    child: Text(
-                                      '${controller.displayVolume}',
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                '输出设备',
-                                style: TextStyle(
-                                  color: Colors.white54,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: <Widget>[
-                                  _TargetChip(
-                                    label: '本机播放',
-                                    icon: Icons.headphones_rounded,
-                                    selected:
-                                        controller.activeTarget ==
-                                        OutputTarget.local,
-                                    onTap: () => controller.setTarget(
-                                      OutputTarget.local,
-                                    ),
-                                  ),
-                                  if (controller.canUseSpeaker)
-                                    ...controller.devices.devices.map(
-                                      (device) => _TargetChip(
-                                        label: device.name,
-                                        icon: Icons.speaker_rounded,
-                                        selected:
-                                            controller.activeTarget ==
-                                                OutputTarget.speaker &&
-                                            controller.player.deviceDid ==
-                                                device.did,
-                                        onTap: () => controller.setTarget(
-                                          OutputTarget.speaker,
-                                          deviceDid: device.did,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              if (!controller.canUseSpeaker) ...<Widget>[
-                                const SizedBox(height: 8),
-                                Text(
-                                  controller.isLan
-                                      ? '绑定小米账号并发现音箱后，可在这里切换到小爱音箱。'
-                                      : '公网访问仅支持本机播放与本地缓存。',
-                                  style: const TextStyle(
-                                    color: Colors.white38,
-                                    fontSize: 11.5,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 18),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      onPressed: () {
-                                        Navigator.of(context).maybePop();
-                                        onOpenQueue();
-                                      },
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: Colors.white,
-                                        side: const BorderSide(
-                                          color: Colors.white24,
-                                        ),
-                                      ),
-                                      icon: const Icon(
-                                        Icons.queue_music_rounded,
-                                        size: 19,
-                                      ),
-                                      label: Text(
-                                        '播放队列 (${player.queue.length})',
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  IconButton.outlined(
-                                    onPressed: controller.stop,
-                                    tooltip: '停止播放',
-                                    style: IconButton.styleFrom(
-                                      foregroundColor: Colors.white70,
-                                      side: const BorderSide(
-                                        color: Colors.white24,
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.stop_rounded),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _TargetChip extends StatelessWidget {
-  const _TargetChip({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? AppColors.amber : Colors.white.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? AppColors.pine950 : Colors.white70,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: selected ? AppColors.pine950 : Colors.white70,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

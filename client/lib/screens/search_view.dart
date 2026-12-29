@@ -181,9 +181,9 @@ class _SearchViewState extends State<SearchView> {
               child: Container(
                 padding: EdgeInsets.all(wide ? 14 : 10),
                 decoration: BoxDecoration(
-                  color: AppColors.paper,
+                  color: context.appColors.paper,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.line),
+                  border: Border.all(color: context.appColors.line),
                 ),
                 child: Row(
                   children: <Widget>[
@@ -218,9 +218,9 @@ class _SearchViewState extends State<SearchView> {
                       height: 48,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
-                        color: AppColors.paperStrong,
+                        color: context.appColors.paperStrong,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.line),
+                        border: Border.all(color: context.appColors.line),
                       ),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<String>(
@@ -231,15 +231,15 @@ class _SearchViewState extends State<SearchView> {
                               ? controller.searchSource
                               : 'all',
                           isExpanded: true,
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.expand_more_rounded,
                             size: 18,
-                            color: AppColors.muted,
+                            color: context.appColors.muted,
                           ),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
-                            color: AppColors.inkSoft,
+                            color: context.appColors.inkSoft,
                           ),
                           items: sources
                               .map(
@@ -268,12 +268,12 @@ class _SearchViewState extends State<SearchView> {
                     FilledButton.icon(
                       onPressed: controller.searching ? null : _runSearch,
                       icon: controller.searching
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: AppColors.ink,
+                                color: context.appColors.ink,
                               ),
                             )
                           : const Icon(Icons.search_rounded, size: 19),
@@ -306,7 +306,7 @@ class _SearchViewState extends State<SearchView> {
     required double horizontalPadding,
   }) {
     if (controller.searching && results.isEmpty) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -314,7 +314,7 @@ class _SearchViewState extends State<SearchView> {
             SizedBox(height: 14),
             Text(
               '正在搜索在线来源…',
-              style: TextStyle(color: AppColors.muted, fontSize: 13),
+              style: TextStyle(color: context.appColors.muted, fontSize: 13),
             ),
           ],
         ),
@@ -370,10 +370,10 @@ class _SearchViewState extends State<SearchView> {
                 activeResultSource == 'all'
                     ? '搜索结果 · ${results.length} 首'
                     : '搜索结果 · ${filteredResults.length} / ${results.length} 首',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                 ),
               ),
               const SizedBox(width: 8),
@@ -389,22 +389,22 @@ class _SearchViewState extends State<SearchView> {
                   height: 32,
                   padding: const EdgeInsets.symmetric(horizontal: 9),
                   decoration: BoxDecoration(
-                    color: AppColors.paperStrong,
+                    color: context.appColors.paperStrong,
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: AppColors.line),
+                    border: Border.all(color: context.appColors.line),
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
                       value: activeResultSource,
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.expand_more_rounded,
                         size: 16,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.inkSoft,
+                        color: context.appColors.inkSoft,
                       ),
                       items: <DropdownMenuItem<String>>[
                         DropdownMenuItem<String>(
@@ -442,9 +442,9 @@ class _SearchViewState extends State<SearchView> {
               20,
             ),
             decoration: BoxDecoration(
-              color: AppColors.paper,
+              color: context.appColors.paper,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.line),
+              border: Border.all(color: context.appColors.line),
             ),
             clipBehavior: Clip.antiAlias,
             child: Column(
@@ -526,10 +526,10 @@ class _TrackDetailDialog extends StatelessWidget {
                   Expanded(
                     child: SelectableText(
                       track.title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.ink,
+                        color: context.appColors.ink,
                         height: 1.35,
                       ),
                     ),
@@ -574,15 +574,15 @@ class _DetailRow extends StatelessWidget {
             width: 46,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+              style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
             ),
           ),
           Expanded(
             child: SelectableText(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: AppColors.inkSoft,
+                color: context.appColors.inkSoft,
                 height: 1.4,
               ),
             ),
@@ -689,28 +689,28 @@ class _DownloadDialogState extends State<_DownloadDialog> {
                 '《${track.title}》 · ${track.artistLabel}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
-                  color: AppColors.muted,
+                  color: context.appColors.muted,
                   height: 1.45,
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 '下载会保存到服务端的音乐目录并加入曲库；本机播放缓存由客户端自动管理，无需手动操作。',
                 style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.mutedLight,
+                  color: context.appColors.mutedLight,
                   height: 1.45,
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
+              Text(
                 '下载目录（相对音乐目录）',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                 ),
               ),
               const SizedBox(height: 6),
@@ -727,7 +727,7 @@ class _DownloadDialogState extends State<_DownloadDialog> {
               ),
               if (_loading) ...<Widget>[
                 const SizedBox(height: 10),
-                const Row(
+                Row(
                   children: <Widget>[
                     SizedBox(
                       width: 14,
@@ -737,7 +737,7 @@ class _DownloadDialogState extends State<_DownloadDialog> {
                     SizedBox(width: 8),
                     Text(
                       '正在读取目录…',
-                      style: TextStyle(fontSize: 12, color: AppColors.muted),
+                      style: TextStyle(fontSize: 12, color: context.appColors.muted),
                     ),
                   ],
                 ),
@@ -779,12 +779,12 @@ class _DownloadDialogState extends State<_DownloadDialog> {
         FilledButton.icon(
           onPressed: _busy ? null : _submit,
           icon: _busy
-              ? const SizedBox(
+              ? SizedBox(
                   width: 15,
                   height: 15,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: AppColors.ink,
+                    color: context.appColors.ink,
                   ),
                 )
               : const Icon(Icons.download_rounded, size: 18),

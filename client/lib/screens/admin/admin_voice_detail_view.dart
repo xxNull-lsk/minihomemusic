@@ -296,7 +296,7 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
           child: TextButton.icon(
             onPressed: widget.onBack,
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.inkSoft,
+              foregroundColor: context.appColors.inkSoft,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             ),
             icon: const Icon(Icons.arrow_back_rounded, size: 17),
@@ -344,9 +344,9 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
         if (plugin.description.trim().isNotEmpty)
           Text(
             plugin.description.trim(),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.5,
-              color: AppColors.inkSoft,
+              color: context.appColors.inkSoft,
               height: 1.65,
             ),
           ),
@@ -493,7 +493,7 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                           fontSize: 11.5,
                           height: 1.55,
                         )
-                      : const TextStyle(fontSize: 13, color: AppColors.ink),
+                      : TextStyle(fontSize: 13, color: context.appColors.ink),
                   onChanged: (_) {
                     if (_varsError != null) {
                       setState(() => _varsError = null);
@@ -549,14 +549,14 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(top: 1),
                       child: Text(
                         '作用',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.muted,
+                          color: context.appColors.muted,
                         ),
                       ),
                     ),
@@ -566,10 +566,10 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                         plugin.commands[i].description.trim().isNotEmpty
                             ? plugin.commands[i].description.trim()
                             : plugin.commands[i].id,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       ),
                     ),
@@ -577,9 +577,9 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                 ),
                 if (plugin.commands[i].examples.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     '示例口令（任选一句）：',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    style: TextStyle(fontSize: 11, color: context.appColors.muted),
                   ),
                   const SizedBox(height: 5),
                   Wrap(
@@ -593,15 +593,15 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.jadeSoft,
+                            color: context.appColors.jadeSoft,
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
                             example,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: AppColors.pine700,
+                              color: context.appColors.pine700,
                             ),
                           ),
                         ),
@@ -616,11 +616,11 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                     childrenPadding: const EdgeInsets.only(top: 4),
                     dense: true,
                     visualDensity: VisualDensity.compact,
-                    title: const Text(
+                    title: Text(
                       '高级：指令标识与匹配规则（一般不用看）',
                       style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -632,17 +632,17 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                           children: <Widget>[
                             SelectableText(
                               '指令标识：${plugin.commands[i].id}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
-                                color: AppColors.inkSoft,
+                                color: context.appColors.inkSoft,
                               ),
                             ),
                             if (plugin.commands[i].match.trim().isNotEmpty)
                               SelectableText(
                                 '匹配规则：${plugin.commands[i].match.trim()}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11.5,
-                                  color: AppColors.muted,
+                                  color: context.appColors.muted,
                                   height: 1.45,
                                 ),
                               ),
@@ -671,9 +671,9 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
         if (help != null && help.intro.trim().isNotEmpty) ...<Widget>[
           Text(
             help.intro.trim(),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.5,
-              color: AppColors.inkSoft,
+              color: context.appColors.inkSoft,
               height: 1.65,
             ),
           ),
@@ -691,21 +691,21 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(top: 6),
                       child: Icon(
                         Icons.circle,
                         size: 4,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                     ),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
                         item,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.inkSoft,
+                          color: context.appColors.inkSoft,
                           height: 1.55,
                         ),
                       ),
@@ -719,9 +719,9 @@ class _AdminVoiceDetailViewState extends State<AdminVoiceDetailView> {
           if (plugin.description.trim().isNotEmpty) ...<Widget>[
             Text(
               plugin.description.trim(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: AppColors.inkSoft,
+                color: context.appColors.inkSoft,
                 height: 1.65,
               ),
             ),
@@ -770,14 +770,14 @@ class _MetaItem extends StatelessWidget {
       children: <Widget>[
         Text(
           label,
-          style: const TextStyle(fontSize: 10.5, color: AppColors.muted),
+          style: TextStyle(fontSize: 10.5, color: context.appColors.muted),
         ),
         const SizedBox(height: 2),
         SelectableText(
           value.trim().isEmpty ? '—' : value,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11.5,
-            color: AppColors.inkSoft,
+            color: context.appColors.inkSoft,
             height: 1.5,
           ),
         ),

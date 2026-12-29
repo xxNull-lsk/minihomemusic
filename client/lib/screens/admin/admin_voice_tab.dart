@@ -294,12 +294,12 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
     widgets.add(
       LayoutBuilder(
         builder: (context, constraints) {
-          final title = const Text(
+          final title = Text(
             '已安装语音插件',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: AppColors.inkSoft,
+              color: context.appColors.inkSoft,
             ),
           );
           final toolbar = Wrap(
@@ -459,9 +459,9 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
-                color: AppColors.paperStrong,
+                color: context.appColors.paperStrong,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.line),
+                border: Border.all(color: context.appColors.line),
               ),
               child: Row(
                 children: <Widget>[
@@ -477,10 +477,10 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                           children: <Widget>[
                             Text(
                               controller.missingBuiltins[i].name,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
-                                color: AppColors.ink,
+                                color: context.appColors.ink,
                               ),
                             ),
                             if (controller
@@ -505,9 +505,9 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                             controller.missingBuiltins[i].description.trim(),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
-                              color: AppColors.muted,
+                              color: context.appColors.muted,
                             ),
                           ),
                         ],
@@ -591,9 +591,9 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: AppColors.paperStrong,
+          color: context.appColors.paperStrong,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.line),
+          border: Border.all(color: context.appColors.line),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -611,19 +611,19 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                       children: <Widget>[
                         Text(
                           plugin.name.isNotEmpty ? plugin.name : plugin.id,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.ink,
+                            color: context.appColors.ink,
                           ),
                         ),
                         if (plugin.version.isNotEmpty)
                           Text(
                             'v${plugin.version}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w500,
-                              color: AppColors.muted,
+                              color: context.appColors.muted,
                             ),
                           ),
                         if (plugin.builtin)
@@ -655,9 +655,9 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                       '$summary${plugin.description.trim().isNotEmpty && commandCount > 0 ? ' · $commandCount 条指令' : ''}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         height: 1.5,
                       ),
                     ),
@@ -665,9 +665,9 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                       const SizedBox(height: 4),
                       Text(
                         plugin.error.trim(),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11.5,
-                          color: AppColors.clay,
+                          color: context.appColors.clay,
                           height: 1.45,
                         ),
                       ),
@@ -681,8 +681,8 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                         style: TextStyle(
                           fontSize: 11,
                           color: check.updateAvailable
-                              ? AppColors.amberDeep
-                              : AppColors.muted,
+                              ? context.appColors.amberDeep
+                              : context.appColors.muted,
                           height: 1.45,
                         ),
                       ),
@@ -690,9 +690,9 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                       const SizedBox(height: 4),
                       Text(
                         '内置插件有新版本${latest.isNotEmpty ? ' v$latest' : ''}，升级会保留启用状态和配置。',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
-                          color: AppColors.amberDeep,
+                          color: context.appColors.amberDeep,
                           height: 1.45,
                         ),
                       ),
@@ -724,15 +724,15 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                               visualDensity: VisualDensity.compact,
                               materialTapTargetSize:
                                   MaterialTapTargetSize.shrinkWrap,
-                              activeColor: AppColors.pine700,
+                              activeColor: context.appColors.pine700,
                             ),
                           ),
                           const SizedBox(width: 5),
-                          const Text(
+                          Text(
                             '启用',
                             style: TextStyle(
                               fontSize: 12,
-                              color: AppColors.inkSoft,
+                              color: context.appColors.inkSoft,
                             ),
                           ),
                         ],
@@ -752,8 +752,8 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                             ? null
                             : () => _checkUpdate(plugin),
                         style: smallButton.copyWith(
-                          foregroundColor: const WidgetStatePropertyAll<Color>(
-                            AppColors.pine700,
+                          foregroundColor: WidgetStatePropertyAll<Color>(
+                            context.appColors.pine700,
                           ),
                         ),
                         child: Text(checkBusy ? '检查中…' : '检查更新'),
@@ -777,8 +777,8 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                     TextButton(
                       onPressed: () => _openEditDialog(plugin),
                       style: smallButton.copyWith(
-                        foregroundColor: const WidgetStatePropertyAll<Color>(
-                          AppColors.inkSoft,
+                        foregroundColor: WidgetStatePropertyAll<Color>(
+                          context.appColors.inkSoft,
                         ),
                       ),
                       child: const Text('编辑'),
@@ -788,8 +788,8 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                           ? null
                           : () => _removePlugin(plugin),
                       style: smallButton.copyWith(
-                        foregroundColor: const WidgetStatePropertyAll<Color>(
-                          AppColors.clay,
+                        foregroundColor: WidgetStatePropertyAll<Color>(
+                          context.appColors.clay,
                         ),
                       ),
                       child: Text(removeBusy ? '删除中…' : '删除'),
@@ -863,9 +863,9 @@ class _AdminVoiceTabState extends State<AdminVoiceTab> {
                       ),
                       initialValue: selectedId,
                       isExpanded: true,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
-                        color: AppColors.ink,
+                        color: context.appColors.ink,
                       ),
                       items: <DropdownMenuItem<String>>[
                         const DropdownMenuItem<String>(
@@ -954,19 +954,19 @@ class _TestResultPanel extends StatelessWidget {
       return Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: AppColors.fog,
+          color: context.appColors.fog,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppColors.line),
+          border: Border.all(color: context.appColors.line),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const Text(
+            Text(
               '没有匹配到语音指令',
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: AppColors.ink,
+                color: context.appColors.ink,
               ),
             ),
             const SizedBox(height: 4),
@@ -974,9 +974,9 @@ class _TestResultPanel extends StatelessWidget {
               result.hint.isNotEmpty
                   ? result.hint
                   : '没有匹配到任何已启用语音插件或共享情景。请检查口令文本，或先启用对应插件。',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11.5,
-                color: AppColors.muted,
+                color: context.appColors.muted,
                 height: 1.5,
               ),
             ),
@@ -987,9 +987,9 @@ class _TestResultPanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.jadeSoft.withValues(alpha: 0.55),
+        color: context.appColors.jadeSoft.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.line),
+        border: Border.all(color: context.appColors.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -999,12 +999,12 @@ class _TestResultPanel extends StatelessWidget {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              const Text(
+              Text(
                 '匹配成功',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.pine700,
+                  color: context.appColors.pine700,
                 ),
               ),
               if (result.pluginName.isNotEmpty)
@@ -1022,9 +1022,9 @@ class _TestResultPanel extends StatelessWidget {
           if (result.error.isNotEmpty)
             Text(
               '执行失败：${result.error}',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
-                color: AppColors.clay,
+                color: context.appColors.clay,
                 height: 1.5,
               ),
             )
@@ -1033,9 +1033,9 @@ class _TestResultPanel extends StatelessWidget {
               result.result.trim().isEmpty
                   ? '已执行（无返回内容）'
                   : result.result.trim(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: AppColors.ink,
+                color: context.appColors.ink,
                 height: 1.5,
               ),
             ),

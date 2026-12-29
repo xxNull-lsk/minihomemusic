@@ -58,12 +58,12 @@ class _ThemeModalFrame extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final width = size.width < 700 ? size.width - 24 : 620.0;
     return Dialog(
-      backgroundColor: AppColors.paper,
+      backgroundColor: context.appColors.paper,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: context.appColors.line),
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -78,10 +78,10 @@ class _ThemeModalFrame extends StatelessWidget {
             children: <Widget>[
               Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               const SizedBox(height: 8),
@@ -427,7 +427,7 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
             child: DropdownButtonFormField<String>(
               key: ValueKey<String>('theme-mode-$_scheduleMode'),
               initialValue: _scheduleMode,
-              style: const TextStyle(fontSize: 13, color: AppColors.ink),
+              style: TextStyle(fontSize: 13, color: context.appColors.ink),
               items: const <DropdownMenuItem<String>>[
                 DropdownMenuItem<String>(value: 'daily', child: Text('每天')),
                 DropdownMenuItem<String>(
@@ -449,12 +449,12 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
           ),
           if (_scheduleMode == 'weekdays') ...<Widget>[
             const SizedBox(height: 12),
-            const Text(
+            Text(
               '选择星期',
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: AppColors.inkSoft,
+                color: context.appColors.inkSoft,
               ),
             ),
             const SizedBox(height: 8),
@@ -561,8 +561,8 @@ class _DeleteAiThemeDialogState extends State<_DeleteAiThemeDialog> {
         FilledButton(
           style: deleteFolder
               ? FilledButton.styleFrom(
-                  backgroundColor: AppColors.clay,
-                  foregroundColor: Colors.white,
+                  backgroundColor: context.appColors.clay,
+                  foregroundColor: readableOnColor(context.appColors.clay),
                 )
               : null,
           onPressed: () =>

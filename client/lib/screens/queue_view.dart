@@ -38,13 +38,13 @@ class QueueView extends StatelessWidget {
           const Tab(text: '播放特效'),
         ];
         final tabViews = <Widget>[
-          if (wide) _buildSongList(horizontalPadding),
+          if (wide) _buildSongList(context, horizontalPadding),
           _QueueCoverView(controller: controller),
-          _QueueLyricsView(
+          QueueLyricsView(
             controller: controller,
             horizontalPadding: horizontalPadding,
           ),
-          _QueueEffectsView(
+          QueueEffectsView(
             controller: controller,
             horizontalPadding: horizontalPadding,
           ),
@@ -65,12 +65,12 @@ class QueueView extends StatelessWidget {
                   ),
                   child: Row(
                     children: <Widget>[
-                      const Text(
+                      Text(
                         '接下来播放',
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.inkSoft,
+                          color: context.appColors.inkSoft,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -81,9 +81,9 @@ class QueueView extends StatelessWidget {
                               : '${queue.length} 首${totalDuration > 0 ? ' · 总时长 ${formatTotalDuration(totalDuration)}' : ''}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11.5,
-                            color: AppColors.muted,
+                            color: context.appColors.muted,
                           ),
                         ),
                       ),
@@ -98,14 +98,14 @@ class QueueView extends StatelessWidget {
                   6,
                 ),
                 decoration: BoxDecoration(
-                  color: AppColors.paper,
+                  color: context.appColors.paper,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.line),
+                  border: Border.all(color: context.appColors.line),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: TabBar(
-                  labelColor: AppColors.pine800,
-                  unselectedLabelColor: AppColors.muted,
+                  labelColor: context.appColors.pine700,
+                  unselectedLabelColor: context.appColors.muted,
                   labelStyle: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -114,7 +114,7 @@ class QueueView extends StatelessWidget {
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                   ),
-                  indicatorColor: AppColors.amber,
+                  indicatorColor: context.appColors.amber,
                   indicatorWeight: 2.5,
                   indicatorSize: TabBarIndicatorSize.tab,
                   dividerHeight: 0,
@@ -132,7 +132,7 @@ class QueueView extends StatelessWidget {
     );
   }
 
-  Widget _buildSongList(double horizontalPadding) {
+  Widget _buildSongList(BuildContext context, double horizontalPadding) {
     final player = controller.player;
     final queue = player.queue;
     if (queue.isEmpty) {
@@ -145,9 +145,9 @@ class QueueView extends StatelessWidget {
     return Container(
       margin: EdgeInsets.fromLTRB(horizontalPadding, 0, horizontalPadding, 16),
       decoration: BoxDecoration(
-        color: AppColors.paper,
+        color: context.appColors.paper,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.line),
+        border: Border.all(color: context.appColors.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -182,10 +182,10 @@ class QueueView extends StatelessWidget {
                           height: 34,
                         ),
                         padding: EdgeInsets.zero,
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.remove_circle_outline_rounded,
                           size: 19,
-                          color: AppColors.muted,
+                          color: context.appColors.muted,
                         ),
                       ),
                     ),
@@ -221,8 +221,8 @@ class QueueSongDrawer extends StatelessWidget {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.clay,
-              foregroundColor: Colors.white,
+              backgroundColor: context.appColors.clay,
+              foregroundColor: readableOnColor(context.appColors.clay),
             ),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('清空队列'),
@@ -240,7 +240,7 @@ class QueueSongDrawer extends StatelessWidget {
     final screenWidth = MediaQuery.sizeOf(context).width;
     return Drawer(
       width: screenWidth < 344 ? screenWidth : 344,
-      backgroundColor: AppColors.paper,
+      backgroundColor: context.appColors.paper,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.horizontal(right: Radius.circular(20)),
@@ -262,10 +262,10 @@ class QueueSongDrawer extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(18, 12, 8, 10),
                   child: Row(
                     children: <Widget>[
-                      const Icon(
+                      Icon(
                         Icons.queue_music_rounded,
                         size: 20,
-                        color: AppColors.pine700,
+                        color: context.appColors.pine700,
                       ),
                       const SizedBox(width: 9),
                       Expanded(
@@ -274,7 +274,7 @@ class QueueSongDrawer extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             Text(
-                              '播放队列',
+                              '播放列表',
                               style: pinDisplayStyle(size: 19),
                             ),
                             const SizedBox(height: 1),
@@ -284,9 +284,9 @@ class QueueSongDrawer extends StatelessWidget {
                                   : '${queue.length} 首${totalDuration > 0 ? ' · 总时长 ${formatTotalDuration(totalDuration)}' : ''}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
-                                color: AppColors.muted,
+                                color: context.appColors.muted,
                               ),
                             ),
                           ],
@@ -303,10 +303,10 @@ class QueueSongDrawer extends StatelessWidget {
                             height: 32,
                           ),
                           padding: EdgeInsets.zero,
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.delete_sweep_outlined,
                             size: 19,
-                            color: AppColors.clay,
+                            color: context.appColors.clay,
                           ),
                         ),
                       IconButton(
@@ -360,10 +360,10 @@ class QueueSongDrawer extends StatelessWidget {
                                       height: 30,
                                     ),
                                     padding: EdgeInsets.zero,
-                                    icon: const Icon(
+                                    icon: Icon(
                                       Icons.remove_circle_outline_rounded,
                                       size: 18,
-                                      color: AppColors.muted,
+                                      color: context.appColors.muted,
                                     ),
                                   ),
                                 ),
@@ -531,10 +531,10 @@ class _QueueCoverView extends StatelessWidget {
                         height: 36,
                       ),
                       padding: EdgeInsets.zero,
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.info_outline_rounded,
                         size: 21,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                     ),
                   ],
@@ -545,9 +545,9 @@ class _QueueCoverView extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                   ),
                 ),
               ],
@@ -669,7 +669,7 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
     await showDialog<void>(
       context: context,
       builder: (previewContext) => Dialog(
-        backgroundColor: AppColors.paper,
+        backgroundColor: context.appColors.paper,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -689,11 +689,11 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                     errorBuilder: (_, __, ___) => Container(
                       width: 240,
                       height: 240,
-                      color: AppColors.fogDeep,
-                      child: const Icon(
+                      color: context.appColors.fogDeep,
+                      child: Icon(
                         Icons.music_note_rounded,
                         size: 56,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                     ),
                   ),
@@ -715,7 +715,7 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                 candidate.artistLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: AppColors.muted),
+                style: TextStyle(fontSize: 12, color: context.appColors.muted),
               ),
               const SizedBox(height: 10),
               Row(
@@ -772,7 +772,7 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
             if (_error != null) ...<Widget>[
               Text(
                 _error!,
-                style: const TextStyle(fontSize: 12, color: AppColors.clay),
+                style: TextStyle(fontSize: 12, color: context.appColors.clay),
               ),
               const SizedBox(height: 8),
             ],
@@ -780,10 +780,10 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
                   : _results.isEmpty
-                  ? const Center(
+                  ? Center(
                       child: Text(
                         '没有找到可选封面，换个关键词试试。',
-                        style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+                        style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
                       ),
                     )
                   : GridView.builder(
@@ -805,9 +805,9 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                         return Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: AppColors.paperStrong,
+                            color: context.appColors.paperStrong,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppColors.line),
+                            border: Border.all(color: context.appColors.line),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -825,11 +825,11 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                                       ),
                                       fit: BoxFit.cover,
                                       errorBuilder: (_, __, ___) => Container(
-                                        color: AppColors.fogDeep,
-                                        child: const Icon(
+                                        color: context.appColors.fogDeep,
+                                        child: Icon(
                                           Icons.music_note_rounded,
                                           size: 36,
-                                          color: AppColors.muted,
+                                          color: context.appColors.muted,
                                         ),
                                       ),
                                     ),
@@ -850,18 +850,18 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                                 candidate.artistLabel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11,
-                                  color: AppColors.muted,
+                                  color: context.appColors.muted,
                                 ),
                               ),
                               Text(
                                 '来源：${candidate.providerLabel}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 10.5,
-                                  color: AppColors.amberDeep,
+                                  color: context.appColors.amberDeep,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -881,12 +881,12 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
                                         MaterialTapTargetSize.shrinkWrap,
                                   ),
                                   child: applying
-                                      ? const SizedBox(
+                                      ? SizedBox(
                                           width: 14,
                                           height: 14,
                                           child: CircularProgressIndicator(
                                             strokeWidth: 2,
-                                            color: Colors.white,
+                                            color: context.appColors.onAmber,
                                           ),
                                         )
                                       : const Text(
@@ -1034,7 +1034,7 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
             if (_error != null) ...<Widget>[
               Text(
                 _error!,
-                style: const TextStyle(fontSize: 12, color: AppColors.clay),
+                style: TextStyle(fontSize: 12, color: context.appColors.clay),
               ),
               const SizedBox(height: 8),
             ],
@@ -1042,10 +1042,10 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
                   : _results.isEmpty
-                  ? const Center(
+                  ? Center(
                       child: Text(
                         '没有找到匹配的歌词来源，换个关键词试试。',
-                        style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+                        style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
                       ),
                     )
                   : ListView.separated(
@@ -1065,10 +1065,10 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
                                 ? Container(
                                     width: 48,
                                     height: 48,
-                                    color: AppColors.fogDeep,
-                                    child: const Icon(
+                                    color: context.appColors.fogDeep,
+                                    child: Icon(
                                       Icons.lyrics_rounded,
-                                      color: AppColors.muted,
+                                      color: context.appColors.muted,
                                     ),
                                   )
                                 : Image.network(
@@ -1085,10 +1085,10 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
                                     errorBuilder: (_, __, ___) => Container(
                                       width: 48,
                                       height: 48,
-                                      color: AppColors.fogDeep,
-                                      child: const Icon(
+                                      color: context.appColors.fogDeep,
+                                      child: Icon(
                                         Icons.lyrics_rounded,
-                                        color: AppColors.muted,
+                                        color: context.appColors.muted,
                                       ),
                                     ),
                                   ),
@@ -1106,9 +1106,9 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
                             '${candidate.artistLabel} · 来源：${candidate.providerLabel}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
-                              color: AppColors.muted,
+                              color: context.appColors.muted,
                             ),
                           ),
                           trailing: FilledButton(
@@ -1123,12 +1123,12 @@ class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
                               minimumSize: const Size(0, 32),
                             ),
                             child: applying
-                                ? const SizedBox(
+                                ? SizedBox(
                                     width: 14,
                                     height: 14,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
-                                      color: Colors.white,
+                                      color: context.appColors.onAmber,
                                     ),
                                   )
                                 : const Text('下载'),
@@ -1169,15 +1169,15 @@ class _QueueInfoRow extends StatelessWidget {
             width: 52,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+              style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
             ),
           ),
           Expanded(
             child: SelectableText(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: AppColors.inkSoft,
+                color: context.appColors.inkSoft,
                 height: 1.4,
               ),
             ),
@@ -1225,20 +1225,23 @@ List<_LyricLine> _parseLrc(String raw) {
   return lines;
 }
 
-class _QueueLyricsView extends StatefulWidget {
-  const _QueueLyricsView({
+class QueueLyricsView extends StatefulWidget {
+  const QueueLyricsView({
+    super.key,
     required this.controller,
     required this.horizontalPadding,
+    this.onDark = false,
   });
 
   final AppController controller;
   final double horizontalPadding;
+  final bool onDark;
 
   @override
-  State<_QueueLyricsView> createState() => _QueueLyricsViewState();
+  State<QueueLyricsView> createState() => _QueueLyricsViewState();
 }
 
-class _QueueLyricsViewState extends State<_QueueLyricsView> {
+class _QueueLyricsViewState extends State<QueueLyricsView> {
   static const double _lineExtent = 46;
 
   final ScrollController _scrollController = ScrollController();
@@ -1259,7 +1262,7 @@ class _QueueLyricsViewState extends State<_QueueLyricsView> {
   }
 
   @override
-  void didUpdateWidget(covariant _QueueLyricsView oldWidget) {
+  void didUpdateWidget(covariant QueueLyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
@@ -1404,7 +1407,9 @@ class _QueueLyricsViewState extends State<_QueueLyricsView> {
             child: TextButton.icon(
               onPressed: _openLyricsSearch,
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.pine700,
+                foregroundColor: widget.onDark
+                    ? Colors.white70
+                    : context.appColors.pine700,
                 visualDensity: VisualDensity.compact,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 minimumSize: const Size(0, 30),
@@ -1420,19 +1425,69 @@ class _QueueLyricsViewState extends State<_QueueLyricsView> {
     );
   }
 
+  Widget _buildLyricsMessage(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    String? message,
+  }) {
+    if (!widget.onDark) {
+      return EmptyState(icon: icon, title: title, message: message);
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(icon, size: 34, color: Colors.white30),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+            if (message != null) ...<Widget>[
+              const SizedBox(height: 6),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Colors.white54,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildLyricsContent(BuildContext context, Track? track) {
     if (track == null) {
-      return const EmptyState(
+      return _buildLyricsMessage(
+        context,
         icon: Icons.lyrics_outlined,
         title: '暂无歌词',
         message: '播放歌曲后会在这里显示歌词。',
       );
     }
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return Center(
+        child: CircularProgressIndicator(
+          color: widget.onDark ? Colors.white70 : null,
+        ),
+      );
     }
     if (_rawLyrics.isEmpty) {
-      return const EmptyState(
+      return _buildLyricsMessage(
+        context,
         icon: Icons.lyrics_outlined,
         title: '暂无歌词',
         message: '当前歌曲没有可显示的歌词。',
@@ -1450,9 +1505,11 @@ class _QueueLyricsViewState extends State<_QueueLyricsView> {
           child: SelectableText(
             _rawLyrics,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
-              color: AppColors.inkSoft,
+              color: widget.onDark
+                  ? Colors.white70
+                  : context.appColors.inkSoft,
               height: 1.7,
             ),
           ),
@@ -1472,6 +1529,12 @@ class _QueueLyricsViewState extends State<_QueueLyricsView> {
       itemBuilder: (context, index) {
         final line = _lines[index];
         final active = index == _activeIndex;
+        final activeColor = widget.onDark
+            ? context.appColors.amber
+            : context.appColors.pine700;
+        final inactiveColor = widget.onDark
+            ? Colors.white60
+            : context.appColors.muted;
         return Center(
           child: Text(
             line.text,
@@ -1481,7 +1544,7 @@ class _QueueLyricsViewState extends State<_QueueLyricsView> {
             style: TextStyle(
               fontSize: active ? 15.5 : 13,
               fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              color: active ? AppColors.pine800 : AppColors.muted,
+              color: active ? activeColor : inactiveColor,
               height: 1.3,
             ),
           ),
@@ -1493,20 +1556,23 @@ class _QueueLyricsViewState extends State<_QueueLyricsView> {
 
 enum _PlayEffect { record, bars, waves }
 
-class _QueueEffectsView extends StatefulWidget {
-  const _QueueEffectsView({
+class QueueEffectsView extends StatefulWidget {
+  const QueueEffectsView({
+    super.key,
     required this.controller,
     required this.horizontalPadding,
+    this.padding,
   });
 
   final AppController controller;
   final double horizontalPadding;
+  final EdgeInsetsGeometry? padding;
 
   @override
-  State<_QueueEffectsView> createState() => _QueueEffectsViewState();
+  State<QueueEffectsView> createState() => _QueueEffectsViewState();
 }
 
-class _QueueEffectsViewState extends State<_QueueEffectsView>
+class _QueueEffectsViewState extends State<QueueEffectsView>
     with SingleTickerProviderStateMixin {
   static const double _vinylRpm = 12;
 
@@ -1544,7 +1610,7 @@ class _QueueEffectsViewState extends State<_QueueEffectsView>
   }
 
   @override
-  void didUpdateWidget(covariant _QueueEffectsView oldWidget) {
+  void didUpdateWidget(covariant QueueEffectsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_handlePlaybackState);
@@ -1681,16 +1747,18 @@ class _QueueEffectsViewState extends State<_QueueEffectsView>
     final track = controller.player.track;
     final playing = controller.player.playing;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        widget.horizontalPadding,
-        4,
-        widget.horizontalPadding,
-        16,
-      ),
+      padding:
+          widget.padding ??
+          EdgeInsets.fromLTRB(
+            widget.horizontalPadding,
+            4,
+            widget.horizontalPadding,
+            16,
+          ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
         child: Container(
-          decoration: const BoxDecoration(gradient: AppColors.pineGradient),
+          decoration: BoxDecoration(gradient: context.appColors.pineGradient),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final shortest = math.min(
@@ -1716,6 +1784,7 @@ class _QueueEffectsViewState extends State<_QueueEffectsView>
                       builder: (context, spectrum, _) {
                         return CustomPaint(
                           painter: _EffectPainter(
+                            palette: context.appColors,
                             effect: _effect,
                             spectrum: spectrum,
                             hasTrack: track != null,
@@ -1980,14 +2049,14 @@ class _EffectChoice extends StatelessWidget {
           height: 32,
           decoration: BoxDecoration(
             color: selected
-                ? AppColors.amber
+                ? context.appColors.amber
                 : Colors.white.withValues(alpha: 0.06),
             shape: BoxShape.circle,
           ),
           child: Icon(
             icon,
             size: 17,
-            color: selected ? AppColors.pine950 : Colors.white60,
+            color: selected ? context.appColors.pine950 : Colors.white60,
           ),
         ),
       ),
@@ -2206,6 +2275,7 @@ class _TonearmPainter extends CustomPainter {
 
 class _EffectPainter extends CustomPainter {
   const _EffectPainter({
+    required this.palette,
     required this.effect,
     required this.spectrum,
     required this.hasTrack,
@@ -2214,6 +2284,7 @@ class _EffectPainter extends CustomPainter {
     required this.waveHistoryHead,
   });
 
+  final AppPalette palette;
   final _PlayEffect effect;
   final AudioSpectrum spectrum;
   final bool hasTrack;
@@ -2235,8 +2306,8 @@ class _EffectPainter extends CustomPainter {
     final backdrop = Paint()
       ..shader = RadialGradient(
         colors: <Color>[
-          AppColors.pine800.withValues(alpha: 0.55),
-          AppColors.pine900.withValues(alpha: 0.15),
+          palette.pine800.withValues(alpha: 0.55),
+          palette.pine900.withValues(alpha: 0.15),
           Colors.transparent,
         ],
         stops: const <double>[0.0, 0.55, 1.0],
@@ -2246,7 +2317,7 @@ class _EffectPainter extends CustomPainter {
     final glow = Paint()
       ..shader = RadialGradient(
         colors: <Color>[
-          AppColors.amber.withValues(alpha: 0.04 + energy * 0.22),
+          palette.amber.withValues(alpha: 0.04 + energy * 0.22),
           Colors.transparent,
         ],
       ).createShader(Rect.fromCircle(center: center, radius: shortest * 0.6));
@@ -2282,13 +2353,13 @@ class _EffectPainter extends CustomPainter {
     final maxBar = math.min(available, 220.0);
     final barWidth = math.min(6.5, size.width / count * 0.42);
     final shaderPaint = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: <Color>[
           Color(0xFFF6D48A),
-          AppColors.amber,
-          AppColors.jade,
+          palette.amber,
+          palette.jade,
         ],
         stops: <double>[0.0, 0.55, 1.0],
       ).createShader(Rect.fromLTWH(0, baseline - maxBar, size.width, maxBar));
@@ -2321,7 +2392,7 @@ class _EffectPainter extends CustomPainter {
         canvas.drawRRect(
           RRect.fromRectAndRadius(glowRect, Radius.circular(barWidth + 1)),
           Paint()
-            ..color = AppColors.amber.withValues(alpha: 0.04 + smooth * 0.1),
+            ..color = palette.amber.withValues(alpha: 0.04 + smooth * 0.1),
         );
       }
       canvas.drawRRect(rrect, shaderPaint);
@@ -2391,7 +2462,7 @@ class _EffectPainter extends CustomPainter {
       ..strokeCap = StrokeCap.butt
       ..strokeJoin = StrokeJoin.bevel
       ..strokeWidth = 5.5
-      ..color = AppColors.amber.withValues(alpha: 0.08);
+      ..color = palette.amber.withValues(alpha: 0.08);
 
     for (var line = 0; line < lineCount; line++) {
       final lineIndex = line - (lineCount - 1) ~/ 2;

@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minihomemusic_client/main.dart';
+import 'package:minihomemusic_client/screens/now_playing_page.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
+import 'package:minihomemusic_client/theme.dart';
 import 'package:minihomemusic_client/widgets/player_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -112,7 +114,7 @@ void main() {
   );
 
   testWidgets(
-    'mobile layout shows playlist chips, mini player and now playing sheet',
+    'mobile layout shows playlist chips, mini player and now playing page',
     (WidgetTester tester) async {
       final harness = (await tester.runAsync(() => TestHarness.create()))!;
       addTearDown(harness.disposeSync);
@@ -153,10 +155,35 @@ void main() {
       expect(find.byType(MiniPlayer), findsOneWidget);
 
       await tester.tap(find.byType(MiniPlayer));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('正在播放'), findsOneWidget);
-      expect(find.text('输出设备'), findsOneWidget);
-      expect(find.textContaining('已缓存到本机'), findsWidgets);
+      expect(find.byType(NowPlayingPage), findsOneWidget);
+      expect(find.text('输出设备'), findsNothing);
+      expect(find.textContaining('已缓存到本机'), findsNothing);
+      expect(find.textContaining('本地缓存播放'), findsNothing);
+      expect(find.textContaining('播放队列 ('), findsNothing);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingPage),
+          matching: find.text('歌词'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingPage),
+          matching: find.text('播放特效'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byTooltip('播放列表'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('播放列表'), findsOneWidget);
+      expect(find.text('星河'), findsWidgets);
 
       await tester.pumpWidget(const SizedBox.shrink());
       harness.disposeSync();
@@ -254,5 +281,48 @@ void main() {
     try {
       if (cacheDir.existsSync()) cacheDir.deleteSync(recursive: true);
     } catch (_) {}
+  });
+
+  testWidgets('theme switcher applies presets and persists the choice', (
+    WidgetTester tester,
+  ) async {
+    final harness = (await tester.runAsync(() => TestHarness.create()))!;
+    addTearDown(harness.disposeSync);
+    _setWindowSize(tester, const Size(1280, 900));
+
+    await tester.pumpWidget(
+      MiniHomeMusicApp(controller: harness.controller, autoInitialize: false),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('本地设置').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('外观主题'), findsOneWidget);
+    expect(find.text('极光'), findsWidgets);
+    expect(find.text('液态玻璃'), findsOneWidget);
+    expect(find.text('橙色'), findsOneWidget);
+    expect(find.text('暗色'), findsOneWidget);
+    expect(find.text('亮色'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('液态玻璃'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('液态玻璃'));
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.themeId, AppThemeId.liquidGlass);
+    final settingsContext = tester.element(find.text('外观主题'));
+    expect(
+      Theme.of(settingsContext).extension<AppPalette>()?.id,
+      AppThemeId.liquidGlass,
+    );
+    expect(Theme.of(settingsContext).brightness, Brightness.light);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('mhm_ui_theme'), 'liquid-glass');
+
+    expect(find.byTooltip('切换主题'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    harness.disposeSync();
   });
 }

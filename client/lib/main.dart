@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'screens/connect_screen.dart';
 import 'screens/home_shell.dart';
 import 'state/app_controller.dart';
 import 'theme.dart';
 import 'widgets/brand_mark.dart';
+import 'widgets/hero_backdrop.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -58,6 +60,7 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
   void _showToast(ToastEvent toast) {
     final messenger = _messengerKey.currentState;
     if (messenger == null) return;
+    final palette = AppThemes.of(_controller.themeId).palette;
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
@@ -68,13 +71,13 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
                   ? Icons.error_outline_rounded
                   : Icons.check_circle_outline_rounded,
               size: 18,
-              color: Colors.white,
+              color: palette.onDeep,
             ),
             const SizedBox(width: 8),
             Expanded(child: Text(toast.message)),
           ],
         ),
-        backgroundColor: toast.error ? AppColors.clay : AppColors.pine900,
+        backgroundColor: toast.error ? palette.clay : palette.pine900,
         duration: Duration(seconds: toast.error ? 5 : 3),
       ),
     );
@@ -92,25 +95,54 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: '小家音乐台',
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(),
-      scaffoldMessengerKey: _messengerKey,
-      home: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, _) {
-          switch (_controller.stage) {
-            case AppStage.booting:
-              return const _BootSplash();
-            case AppStage.needServer:
-            case AppStage.needAuth:
-              return ConnectScreen(controller: _controller);
-            case AppStage.ready:
-              return HomeShell(controller: _controller);
-          }
-        },
-      ),
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        final spec = AppThemes.of(_controller.themeId);
+        final palette = spec.palette;
+        final isDark = spec.brightness == Brightness.dark;
+        return MaterialApp(
+          title: '小家音乐台',
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(spec),
+          themeAnimationDuration: const Duration(milliseconds: 260),
+          themeAnimationCurve: Curves.easeOutCubic,
+          scaffoldMessengerKey: _messengerKey,
+          builder: (context, child) {
+            final overlay = SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness: isDark
+                  ? Brightness.light
+                  : Brightness.dark,
+              statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+              systemNavigationBarColor: palette.fog,
+              systemNavigationBarDividerColor: palette.line,
+              systemNavigationBarIconBrightness: isDark
+                  ? Brightness.light
+                  : Brightness.dark,
+            );
+            final content = AnnotatedRegion<SystemUiOverlayStyle>(
+              value: overlay,
+              child: child ?? const SizedBox.shrink(),
+            );
+            if (spec.id != AppThemeId.liquidGlass) return content;
+            return Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                AmbientBackdrop(palette: palette),
+                content,
+              ],
+            );
+          },
+          home: switch (_controller.stage) {
+            AppStage.booting => const _BootSplash(),
+            AppStage.needServer || AppStage.needAuth => ConnectScreen(
+              controller: _controller,
+            ),
+            AppStage.ready => HomeShell(controller: _controller),
+          },
+        );
+      },
     );
   }
 }
@@ -120,48 +152,46 @@ class _BootSplash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(gradient: AppColors.pineGradient),
+      body: HeroBackdrop(
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               const BrandMark(size: 72),
               const SizedBox(height: 22),
-              const Text(
+              Text(
                 'MiniHomeMusic',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: colors.onDeep,
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
+                  letterSpacing: -0.4,
                 ),
               ),
               const SizedBox(height: 5),
               Text(
                 '小家音乐台',
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.62),
+                  color: colors.onDeepMuted,
                   fontSize: 13,
+                  letterSpacing: 0.4,
                 ),
               ),
               const SizedBox(height: 30),
-              const SizedBox(
+              SizedBox(
                 width: 24,
                 height: 24,
                 child: CircularProgressIndicator(
                   strokeWidth: 2.5,
-                  color: AppColors.amber,
+                  color: colors.amber,
                 ),
               ),
               const SizedBox(height: 14),
               Text(
                 '正在准备客户端…',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.6),
-                  fontSize: 12.5,
-                ),
+                style: TextStyle(color: colors.onDeepSubtle, fontSize: 12.5),
               ),
             ],
           ),

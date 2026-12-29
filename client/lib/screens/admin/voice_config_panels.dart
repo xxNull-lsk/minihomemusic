@@ -102,10 +102,10 @@ class _CheckRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.paper.withValues(alpha: 0.86),
+      color: context.appColors.paper.withValues(alpha: 0.86),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: context.appColors.line),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
@@ -125,7 +125,7 @@ class _CheckRow extends StatelessWidget {
                       : (value) => onChanged(value ?? false),
                   visualDensity: VisualDensity.compact,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  activeColor: AppColors.pine700,
+                  activeColor: context.appColors.pine700,
                 ),
               ),
               const SizedBox(width: 8),
@@ -141,10 +141,10 @@ class _CheckRow extends StatelessWidget {
                       children: <Widget>[
                         Text(
                           title,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: AppColors.ink,
+                            color: context.appColors.ink,
                           ),
                         ),
                         if (badge != null && badge!.trim().isNotEmpty)
@@ -154,15 +154,15 @@ class _CheckRow extends StatelessWidget {
                               vertical: 1,
                             ),
                             decoration: BoxDecoration(
-                              color: AppColors.jadeSoft,
+                              color: context.appColors.jadeSoft,
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
                               badge!.trim(),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
-                                color: AppColors.pine700,
+                                color: context.appColors.pine700,
                               ),
                             ),
                           ),
@@ -171,9 +171,9 @@ class _CheckRow extends StatelessWidget {
                     const SizedBox(height: 1),
                     Text(
                       subtitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 10.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         height: 1.45,
                       ),
                     ),
@@ -454,10 +454,10 @@ class _AliasDeviceRow extends StatelessWidget {
           device.name.isNotEmpty ? device.name : device.entityId,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
-            color: AppColors.ink,
+            color: context.appColors.ink,
           ),
         ),
         const SizedBox(height: 2),
@@ -468,9 +468,9 @@ class _AliasDeviceRow extends StatelessWidget {
             if (device.state.isNotEmpty) device.state,
             if (device.controllable) '可控',
           ].join(' · '),
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 10.5,
-            color: AppColors.muted,
+            color: context.appColors.muted,
             height: 1.45,
           ),
         ),
@@ -732,10 +732,10 @@ class _VoiceDeviceGroupsPanelState extends State<VoiceDeviceGroupsPanel> {
                             children: <Widget>[
                               Text(
                                 _groups[i].name,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
-                                  color: AppColors.ink,
+                                  color: context.appColors.ink,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -750,7 +750,7 @@ class _VoiceDeviceGroupsPanelState extends State<VoiceDeviceGroupsPanel> {
                                         vertical: 2,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: AppColors.jadeSoft,
+                                        color: context.appColors.jadeSoft,
                                         borderRadius: BorderRadius.circular(
                                           999,
                                         ),
@@ -758,9 +758,9 @@ class _VoiceDeviceGroupsPanelState extends State<VoiceDeviceGroupsPanel> {
                                       child: Text(
                                         '${deviceNameById[entityId] ?? ''} $entityId'
                                             .trim(),
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 10.5,
-                                          color: AppColors.pine700,
+                                          color: context.appColors.pine700,
                                           height: 1.4,
                                         ),
                                       ),
@@ -776,7 +776,7 @@ class _VoiceDeviceGroupsPanelState extends State<VoiceDeviceGroupsPanel> {
                               ? null
                               : () => _removeGroup(_groups[i].name),
                           style: TextButton.styleFrom(
-                            foregroundColor: AppColors.clay,
+                            foregroundColor: context.appColors.clay,
                           ),
                           child: const Text('删除'),
                         ),
@@ -1262,10 +1262,10 @@ class _VoiceScenesPanelState extends State<VoiceScenesPanel> {
               Expanded(
                 child: Text(
                   scene.name,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.ink,
+                    color: context.appColors.ink,
                   ),
                 ),
               ),
@@ -1276,7 +1276,7 @@ class _VoiceScenesPanelState extends State<VoiceScenesPanel> {
                         _scenes.removeWhere((item) => item.name == scene.name);
                         _error = null;
                       }),
-                style: TextButton.styleFrom(foregroundColor: AppColors.clay),
+                style: TextButton.styleFrom(foregroundColor: context.appColors.clay),
                 child: const Text('删除情景'),
               ),
             ],
@@ -1338,7 +1338,7 @@ class _StepEditorRow extends StatelessWidget {
       initialValue: entry.command,
       enabled: enabled,
       autocorrect: false,
-      style: const TextStyle(fontSize: 12, color: AppColors.ink),
+      style: TextStyle(fontSize: 12, color: context.appColors.ink),
       onChanged: onChanged,
       decoration: const InputDecoration(
         isDense: true,
@@ -1354,7 +1354,7 @@ class _StepEditorRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             minimumSize: const Size(0, 26),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            foregroundColor: AppColors.pine700,
+            foregroundColor: context.appColors.pine700,
             textStyle: const TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
@@ -1368,7 +1368,7 @@ class _StepEditorRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             minimumSize: const Size(0, 26),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            foregroundColor: AppColors.pine700,
+            foregroundColor: context.appColors.pine700,
             textStyle: const TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
@@ -1382,7 +1382,7 @@ class _StepEditorRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             minimumSize: const Size(0, 26),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            foregroundColor: AppColors.clay,
+            foregroundColor: context.appColors.clay,
             textStyle: const TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
@@ -1401,9 +1401,9 @@ class _StepEditorRow extends StatelessWidget {
               width: 20,
               child: Text(
                 '${index + 1}.',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
-                  color: AppColors.muted,
+                  color: context.appColors.muted,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1670,11 +1670,11 @@ class _AccessModeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.paper.withValues(alpha: 0.86),
+      color: context.appColors.paper.withValues(alpha: 0.86),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-          color: selected ? AppColors.pine600 : AppColors.line,
+          color: selected ? context.appColors.pine600 : context.appColors.line,
           width: selected ? 1.4 : 1,
         ),
       ),
@@ -1693,7 +1693,7 @@ class _AccessModeCard extends StatelessWidget {
                       ? Icons.radio_button_checked_rounded
                       : Icons.radio_button_off_rounded,
                   size: 18,
-                  color: selected ? AppColors.pine700 : AppColors.lineStrong,
+                  color: selected ? context.appColors.pine700 : context.appColors.lineStrong,
                 ),
               ),
               const SizedBox(width: 9),
@@ -1704,18 +1704,18 @@ class _AccessModeCard extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.ink,
+                        color: context.appColors.ink,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       subtitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         height: 1.5,
                       ),
                     ),

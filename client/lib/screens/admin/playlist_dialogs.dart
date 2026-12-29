@@ -124,12 +124,12 @@ class _ModalFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return Dialog(
-      backgroundColor: AppColors.paper,
+      backgroundColor: context.appColors.paper,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: context.appColors.line),
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -144,10 +144,10 @@ class _ModalFrame extends StatelessWidget {
             children: <Widget>[
               Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               const SizedBox(height: 8),
@@ -341,8 +341,8 @@ class _DeleteFolderDialogState extends State<_DeleteFolderDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.clay,
-            foregroundColor: Colors.white,
+            backgroundColor: context.appColors.clay,
+            foregroundColor: readableOnColor(context.appColors.clay),
           ),
           onPressed: _busy ? null : _submit,
           child: Text(_busy ? '删除中…' : '确认删除'),
@@ -513,8 +513,8 @@ class _DeleteTrackDialogState extends State<_DeleteTrackDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.clay,
-            foregroundColor: Colors.white,
+            backgroundColor: context.appColors.clay,
+            foregroundColor: readableOnColor(context.appColors.clay),
           ),
           onPressed: _busy ? null : _submit,
           child: Text(_busy ? '删除中…' : '删除歌曲'),
@@ -813,10 +813,10 @@ class _UploadTracksDialogState extends State<_UploadTracksDialog> {
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Row(
                       children: <Widget>[
-                        const Icon(
+                        Icon(
                           Icons.audio_file_outlined,
                           size: 18,
-                          color: AppColors.muted,
+                          color: context.appColors.muted,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -824,19 +824,19 @@ class _UploadTracksDialogState extends State<_UploadTracksDialog> {
                             file.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
-                              color: AppColors.ink,
+                              color: context.appColors.ink,
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
                           formatBytes(size),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11.5,
-                            color: AppColors.muted,
+                            color: context.appColors.muted,
                           ),
                         ),
                         IconButton(
@@ -865,10 +865,10 @@ class _UploadTracksDialogState extends State<_UploadTracksDialog> {
               '正在上传第 $_uploadIndex / $_uploadTotal 首${_currentName == null || _currentName!.isEmpty ? '' : '：${_currentName!}'}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: AppColors.pine700,
+                color: context.appColors.pine700,
               ),
             ),
             const SizedBox(height: 8),
@@ -886,9 +886,9 @@ class _UploadTracksDialogState extends State<_UploadTracksDialog> {
             const SizedBox(height: 4),
             Text(
               failure,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
-                color: AppColors.clay,
+                color: context.appColors.clay,
                 height: 1.4,
               ),
             ),

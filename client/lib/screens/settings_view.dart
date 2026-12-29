@@ -7,6 +7,7 @@ import '../state/app_controller.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
+import '../widgets/theme_picker.dart';
 
 String _cacheLimitLabel(int bytes) {
   const mib = AppController.mib;
@@ -39,8 +40,8 @@ class SettingsView extends StatelessWidget {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.clay,
-              foregroundColor: Colors.white,
+              backgroundColor: context.appColors.clay,
+              foregroundColor: readableOnColor(context.appColors.clay),
             ),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('清理缓存'),
@@ -118,9 +119,13 @@ class SettingsView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _buildCacheCard(context, wide),
+                  _buildAppearanceCard(context),
                   const SizedBox(height: 14),
-                  _buildPlaybackCard(context),
+                  _buildCacheCard(context, wide),
+                  if (controller.isLan) ...<Widget>[
+                    const SizedBox(height: 14),
+                    _buildPlaybackCard(context),
+                  ],
                   const SizedBox(height: 14),
                   _buildAccountCard(context),
                   const SizedBox(height: 14),
@@ -131,6 +136,26 @@ class SettingsView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildAppearanceCard(BuildContext context) {
+    final current = AppThemes.of(controller.themeId);
+    return SectionCard(
+      icon: Icons.palette_outlined,
+      title: '外观主题',
+      subtitle: '选择整套界面配色与明暗风格，立即生效并保存在这台设备上。',
+      trailing: PillBadge(
+        label: current.label,
+        icon: Icons.palette_rounded,
+        compact: true,
+      ),
+      child: ThemePickerGrid(
+        selected: controller.themeId,
+        onSelected: (id) {
+          controller.setTheme(id);
+        },
+      ),
     );
   }
 
@@ -164,7 +189,7 @@ class SettingsView extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.fog,
+              color: context.appColors.fog,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
@@ -177,11 +202,11 @@ class SettingsView extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          const Text(
+                          Text(
                             '已用缓存',
                             style: TextStyle(
                               fontSize: 12,
-                              color: AppColors.muted,
+                              color: context.appColors.muted,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -205,8 +230,8 @@ class SettingsView extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: ratio,
                     minHeight: 8,
-                    backgroundColor: AppColors.line,
-                    color: ratio >= 1 ? AppColors.clay : AppColors.amber,
+                    backgroundColor: context.appColors.line,
+                    color: ratio >= 1 ? context.appColors.clay : context.appColors.amber,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -214,9 +239,9 @@ class SettingsView extends StatelessWidget {
                   total == 0
                       ? '还没有缓存歌曲。播放任意在线或本地曲目后，会自动出现在这里。'
                       : '缓存达到上限后会按最近使用时间自动清理较旧的歌曲；当前正在播放的歌曲不会被立刻删除。',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     height: 1.45,
                   ),
                 ),
@@ -224,12 +249,12 @@ class SettingsView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          const Text(
+          Text(
             '缓存空间上限',
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w700,
-              color: AppColors.inkSoft,
+              color: context.appColors.inkSoft,
             ),
           ),
           const SizedBox(height: 8),
@@ -251,21 +276,21 @@ class SettingsView extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 1),
                   child: Icon(
                     Icons.folder_outlined,
                     size: 15,
-                    color: AppColors.mutedLight,
+                    color: context.appColors.mutedLight,
                   ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: SelectableText(
                     controller.cacheDirectoryPath,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
-                      color: AppColors.mutedLight,
+                      color: context.appColors.mutedLight,
                       height: 1.4,
                     ),
                   ),
@@ -281,9 +306,9 @@ class SettingsView extends StatelessWidget {
                     ? null
                     : () => _confirmClearCache(context),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.clay,
+                  foregroundColor: context.appColors.clay,
                   side: BorderSide(
-                    color: AppColors.clay.withValues(
+                    color: context.appColors.clay.withValues(
                       alpha: entries.isEmpty ? 0.15 : 0.35,
                     ),
                   ),
@@ -298,12 +323,12 @@ class SettingsView extends StatelessWidget {
           const SizedBox(height: 14),
           Row(
             children: <Widget>[
-              const Text(
+              Text(
                 '已缓存的歌曲',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                 ),
               ),
               const Spacer(),
@@ -311,9 +336,9 @@ class SettingsView extends StatelessWidget {
                 entries.length > visibleEntries.length
                     ? '最近使用的 ${visibleEntries.length} 首（共 ${entries.length} 首）'
                     : '${entries.length} 首',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11.5,
-                  color: AppColors.mutedLight,
+                  color: context.appColors.mutedLight,
                 ),
               ),
             ],
@@ -323,15 +348,15 @@ class SettingsView extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
               decoration: BoxDecoration(
-                color: AppColors.fog,
+                color: context.appColors.fog,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Row(
+              child: Row(
                 children: <Widget>[
                   Icon(
                     Icons.cloud_download_outlined,
                     size: 20,
-                    color: AppColors.mutedLight,
+                    color: context.appColors.mutedLight,
                   ),
                   SizedBox(width: 10),
                   Expanded(
@@ -339,7 +364,7 @@ class SettingsView extends StatelessWidget {
                       '暂无缓存。播放歌曲时会自动下载并缓存到本机，下次播放不再重复下载。',
                       style: TextStyle(
                         fontSize: 12.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         height: 1.45,
                       ),
                     ),
@@ -350,7 +375,7 @@ class SettingsView extends StatelessWidget {
           else
             Container(
               decoration: BoxDecoration(
-                color: AppColors.fog,
+                color: context.appColors.fog,
                 borderRadius: BorderRadius.circular(12),
               ),
               clipBehavior: Clip.antiAlias,
@@ -401,11 +426,11 @@ class SettingsView extends StatelessWidget {
               icon: Icons.info_outline_rounded,
             )
           else if (hostname.isEmpty)
-            const InfoBanner(
+            InfoBanner(
               message: '服务端尚未配置音箱可访问的“主机地址”。请先在服务端系统设置中设置局域网地址，否则小爱音箱无法拉取音频。',
               icon: Icons.warning_amber_rounded,
-              foreground: AppColors.amberDeep,
-              background: AppColors.amberSoft,
+              foreground: context.appColors.amberDeep,
+              background: context.appColors.amberSoft,
             ),
           if (!controller.isLan || !controller.bound)
             const SizedBox(height: 10),
@@ -424,9 +449,9 @@ class SettingsView extends StatelessWidget {
                   controller.devices.error?.isNotEmpty == true
                       ? '设备刷新失败：${controller.devices.error}'
                       : '暂未发现小爱音箱，确认设备与小爱音箱在同一局域网、账号已绑定后重试。',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     height: 1.45,
                   ),
                 ),
@@ -449,8 +474,8 @@ class SettingsView extends StatelessWidget {
                     height: 8,
                     decoration: BoxDecoration(
                       color: device.online
-                          ? AppColors.jade
-                          : AppColors.lineStrong,
+                          ? context.appColors.jade
+                          : context.appColors.lineStrong,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -461,18 +486,18 @@ class SettingsView extends StatelessWidget {
             const SizedBox(height: 10),
             Row(
               children: <Widget>[
-                const Icon(
+                Icon(
                   Icons.link_rounded,
                   size: 15,
-                  color: AppColors.mutedLight,
+                  color: context.appColors.mutedLight,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     '音箱推流地址：$hostname',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
-                      color: AppColors.mutedLight,
+                      color: context.appColors.mutedLight,
                     ),
                   ),
                 ),
@@ -496,7 +521,7 @@ class SettingsView extends StatelessWidget {
         children: <Widget>[
           Container(
             decoration: BoxDecoration(
-              color: AppColors.fog,
+              color: context.appColors.fog,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
@@ -547,9 +572,9 @@ class SettingsView extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: () => _confirmLogout(context),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.clay,
+                  foregroundColor: context.appColors.clay,
                   side: BorderSide(
-                    color: AppColors.clay.withValues(alpha: 0.35),
+                    color: context.appColors.clay.withValues(alpha: 0.35),
                   ),
                 ),
                 icon: const Icon(Icons.logout_rounded, size: 18),
@@ -575,7 +600,7 @@ class SettingsView extends StatelessWidget {
       subtitle: 'MiniHomeMusic Android / 桌面客户端，直接连接你的个人音乐服务。',
       child: Container(
         decoration: BoxDecoration(
-          color: AppColors.fog,
+          color: context.appColors.fog,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
@@ -633,14 +658,14 @@ class _CachedEntryRow extends StatelessWidget {
           Container(
             width: 34,
             height: 34,
-            decoration: const BoxDecoration(
-              color: AppColors.amberSoft,
+            decoration: BoxDecoration(
+              color: context.appColors.amberSoft,
               shape: BoxShape.circle,
             ),
-            child: const Icon(
+            child: Icon(
               Icons.music_note_rounded,
               size: 18,
-              color: AppColors.amberDeep,
+              color: context.appColors.amberDeep,
             ),
           ),
           const SizedBox(width: 10),
@@ -653,10 +678,10 @@ class _CachedEntryRow extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.ink,
+                    color: context.appColors.ink,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -664,9 +689,9 @@ class _CachedEntryRow extends StatelessWidget {
                   '${artist.trim().isEmpty ? '未知歌手' : artist} · 最近使用 $accessedText',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11.5,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                   ),
                 ),
               ],
@@ -675,7 +700,7 @@ class _CachedEntryRow extends StatelessWidget {
           const SizedBox(width: 8),
           Text(
             formatBytes(size),
-            style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+            style: TextStyle(fontSize: 11.5, color: context.appColors.muted),
           ),
           IconButton(
             onPressed: onRemove,
@@ -683,10 +708,10 @@ class _CachedEntryRow extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints.tightFor(width: 34, height: 34),
             padding: EdgeInsets.zero,
-            icon: const Icon(
+            icon: Icon(
               Icons.close_rounded,
               size: 17,
-              color: AppColors.muted,
+              color: context.appColors.muted,
             ),
           ),
         ],
@@ -717,7 +742,7 @@ class _TargetOption extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Material(
-        color: selected ? AppColors.jadeSoft : AppColors.fog,
+        color: selected ? context.appColors.jadeSoft : context.appColors.fog,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,
@@ -729,7 +754,7 @@ class _TargetOption extends StatelessWidget {
                 Icon(
                   icon,
                   size: 20,
-                  color: selected ? AppColors.pine700 : AppColors.muted,
+                  color: selected ? context.appColors.pine700 : context.appColors.muted,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -742,15 +767,17 @@ class _TargetOption extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: selected ? AppColors.pine900 : AppColors.ink,
+                          color: selected
+                              ? context.appColors.pine700
+                              : context.appColors.ink,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         subtitle,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11.5,
-                          color: AppColors.muted,
+                          color: context.appColors.muted,
                           height: 1.35,
                         ),
                       ),
@@ -766,7 +793,7 @@ class _TargetOption extends StatelessWidget {
                       ? Icons.radio_button_checked_rounded
                       : Icons.radio_button_off_rounded,
                   size: 20,
-                  color: selected ? AppColors.pine700 : AppColors.lineStrong,
+                  color: selected ? context.appColors.pine700 : context.appColors.lineStrong,
                 ),
               ],
             ),
@@ -794,15 +821,15 @@ class _InfoRow extends StatelessWidget {
             width: 104,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+              style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
             ),
           ),
           Expanded(
             child: SelectableText(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: AppColors.inkSoft,
+                color: context.appColors.inkSoft,
                 fontWeight: FontWeight.w600,
               ),
             ),

@@ -417,12 +417,12 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
                       ? null
                       : _createArchive,
                   icon: controller.isBusy('createArchive')
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 15,
                           height: 15,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: AppColors.ink,
+                            color: context.appColors.ink,
                           ),
                         )
                       : const Icon(Icons.archive_outlined, size: 17),
@@ -595,12 +595,12 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
               FilledButton.icon(
                 onPressed: busy ? null : _saveArchiveSettings,
                 icon: busy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 15,
                         height: 15,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       )
                     : const Icon(Icons.save_outlined, size: 16),
@@ -865,9 +865,9 @@ class _AuditEntryCardState extends State<_AuditEntryCard> {
                   children: <Widget>[
                     Text(
                       formatDateTime(entry.time),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                     ),
                     AdminStatusPill(label: entry.typeLabel),
@@ -895,10 +895,10 @@ class _AuditEntryCardState extends State<_AuditEntryCard> {
           const SizedBox(height: 6),
           SelectableText(
             entry.message.isEmpty ? '（无消息内容）' : entry.message,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w600,
-              color: AppColors.ink,
+              color: context.appColors.ink,
               height: 1.45,
             ),
           ),
@@ -910,25 +910,25 @@ class _AuditEntryCardState extends State<_AuditEntryCard> {
               if (entry.action.isNotEmpty)
                 Text(
                   '动作：${entry.action}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11.5,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                   ),
                 ),
               if (entry.actor.isNotEmpty)
                 Text(
                   '操作者：${entry.actor}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11.5,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                   ),
                 ),
               if (entry.ip.isNotEmpty)
                 Text(
                   'IP：${entry.ip}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11.5,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                   ),
                 ),
             ],
@@ -938,16 +938,16 @@ class _AuditEntryCardState extends State<_AuditEntryCard> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: AppColors.fog,
+                color: context.appColors.fog,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppColors.line),
+                border: Border.all(color: context.appColors.line),
               ),
               child: SelectableText(
                 metaText,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 11.5,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                   height: 1.45,
                 ),
               ),
@@ -983,10 +983,10 @@ class _ArchiveCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: selected ? AppColors.jadeSoft : AppColors.paperStrong,
+        color: selected ? context.appColors.jadeSoft : context.appColors.paperStrong,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: selected ? AppColors.pine600 : AppColors.line,
+          color: selected ? context.appColors.pine600 : context.appColors.line,
         ),
       ),
       child: Column(
@@ -1008,10 +1008,10 @@ class _ArchiveCard extends StatelessWidget {
                           archive.fileName.isNotEmpty
                               ? archive.fileName
                               : archive.id,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.ink,
+                            color: context.appColors.ink,
                           ),
                         ),
                         AdminStatusPill(label: archive.triggerLabel),
@@ -1025,9 +1025,9 @@ class _ArchiveCard extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       '${archive.entryCount} 条 · ${formatBytes(archive.sizeBytes)} · 归档于 ${formatDateTime(archive.createdAt)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                         height: 1.4,
                       ),
                     ),
@@ -1036,9 +1036,9 @@ class _ArchiveCard extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         '记录范围：${formatDateTime(archive.firstEntryAt)} ～ ${formatDateTime(archive.lastEntryAt)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
-                          color: AppColors.mutedLight,
+                          color: context.appColors.mutedLight,
                         ),
                       ),
                     ],
@@ -1075,9 +1075,9 @@ class _ArchiveCard extends StatelessWidget {
                     vertical: 9,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.paperStrong,
+                    color: context.appColors.paperStrong,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.lineStrong),
+                    border: Border.all(color: context.appColors.lineStrong),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1089,25 +1089,25 @@ class _ArchiveCard extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       else
-                        const Icon(
+                        Icon(
                           Icons.download_rounded,
                           size: 16,
-                          color: AppColors.inkSoft,
+                          color: context.appColors.inkSoft,
                         ),
                       const SizedBox(width: 6),
-                      const Text(
+                      Text(
                         '下载',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.inkSoft,
+                          color: context.appColors.inkSoft,
                         ),
                       ),
                       const SizedBox(width: 2),
-                      const Icon(
+                      Icon(
                         Icons.expand_more_rounded,
                         size: 16,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                     ],
                   ),
@@ -1146,7 +1146,7 @@ class _PaginationBar extends StatelessWidget {
       children: <Widget>[
         Text(
           label,
-          style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+          style: TextStyle(fontSize: 11.5, color: context.appColors.muted),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,

@@ -6,6 +6,7 @@ import '../state/app_controller.dart';
 import '../theme.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/common.dart';
+import '../widgets/hero_backdrop.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key, required this.controller});
@@ -187,14 +188,19 @@ class _ConnectScreenState extends State<ConnectScreen> {
         final showAuth =
             controller.stage == AppStage.needAuth && status != null;
         return Scaffold(
-          backgroundColor: AppColors.fog,
           body: LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 980;
               if (wide) {
                 return Row(
                   children: <Widget>[
-                    Expanded(flex: 46, child: _BrandPanel(wide: true)),
+                    Expanded(
+                      flex: 46,
+                      child: _BrandPanel(
+                        controller: controller,
+                        wide: true,
+                      ),
+                    ),
                     Expanded(
                       flex: 54,
                       child: _FormSide(
@@ -208,7 +214,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               }
               return Column(
                 children: <Widget>[
-                  _BrandPanel(wide: false),
+                  _BrandPanel(controller: controller, wide: false),
                   Expanded(
                     child: _FormSide(
                       child: showAuth
@@ -243,21 +249,21 @@ class _ConnectScreenState extends State<ConnectScreen> {
               const SizedBox(height: 14),
               Text('连接你的 MiniHomeMusic', style: pinDisplayStyle(size: 24)),
               const SizedBox(height: 8),
-              const Text(
+              Text(
                 '输入运行 MiniHomeMusic 服务的地址。局域网内可直接填 IP 与端口；公网访问请使用 HTTPS 反向代理地址。',
                 style: TextStyle(
                   fontSize: 13.5,
-                  color: AppColors.muted,
+                  color: context.appColors.muted,
                   height: 1.55,
                 ),
               ),
               const SizedBox(height: 20),
-              const Text(
+              Text(
                 '服务器地址',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                 ),
               ),
               const SizedBox(height: 6),
@@ -286,25 +292,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
               FilledButton.icon(
                 onPressed: _busy ? null : _connect,
                 icon: _busy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 17,
                         height: 17,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       )
                     : const Icon(Icons.link_rounded, size: 19),
                 label: Text(_busy ? '正在连接…' : '连接服务器'),
               ),
               const SizedBox(height: 14),
-              const Row(
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Icon(
                     Icons.lock_outline_rounded,
                     size: 15,
-                    color: AppColors.mutedLight,
+                    color: context.appColors.mutedLight,
                   ),
                   SizedBox(width: 6),
                   Expanded(
@@ -312,7 +318,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       '连接后会使用服务端的管理员账号登录；首次使用需在局域网内创建管理员。',
                       style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.mutedLight,
+                        color: context.appColors.mutedLight,
                         height: 1.45,
                       ),
                     ),
@@ -353,7 +359,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       avatar: Icon(
                         lan ? Icons.lan_rounded : Icons.public_rounded,
                         size: 15,
-                        color: lan ? AppColors.jade : AppColors.amberDeep,
+                        color: lan ? context.appColors.jade : context.appColors.amberDeep,
                       ),
                       label: Text(lan ? '局域网' : '公网'),
                       visualDensity: VisualDensity.compact,
@@ -371,9 +377,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 configured
                     ? '输入管理员用户名和密码。登录后可管理曲库、在线搜歌，并把歌曲缓存到本机播放。'
                     : '首次使用请先创建管理员账号：用户名 2-32 个字符，密码至少 8 个字符。',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13.5,
-                  color: AppColors.muted,
+                  color: context.appColors.muted,
                   height: 1.55,
                 ),
               ),
@@ -384,15 +390,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: AppColors.fog,
+                  color: context.appColors.fog,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
                   children: <Widget>[
-                    const Icon(
+                    Icon(
                       Icons.dns_rounded,
                       size: 15,
-                      color: AppColors.muted,
+                      color: context.appColors.muted,
                     ),
                     const SizedBox(width: 7),
                     Expanded(
@@ -400,9 +406,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         widget.controller.savedServerUrl,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.inkSoft,
+                          color: context.appColors.inkSoft,
                         ),
                       ),
                     ),
@@ -431,12 +437,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 ),
               ],
               const SizedBox(height: 18),
-              const Text(
+              Text(
                 '用户名',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                 ),
               ),
               const SizedBox(height: 6),
@@ -459,12 +465,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 '密码',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.inkSoft,
+                  color: context.appColors.inkSoft,
                 ),
               ),
               const SizedBox(height: 6),
@@ -506,12 +512,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ),
               if (!configured) ...<Widget>[
                 const SizedBox(height: 14),
-                const Text(
+                Text(
                   '确认密码',
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.inkSoft,
+                    color: context.appColors.inkSoft,
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -537,12 +543,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
               FilledButton.icon(
                 onPressed: _busy || !canSetup ? null : _submitAuth,
                 icon: _busy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 17,
                         height: 17,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       )
                     : Icon(
@@ -562,9 +568,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 configured
                     ? '管理员账号保存在服务端，请妥善保管；连续输错密码可能会被暂时限制登录。'
                     : '首次初始化仅允许局域网访问；完成后即可在多端登录使用。',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11.5,
-                  color: AppColors.mutedLight,
+                  color: context.appColors.mutedLight,
                   height: 1.45,
                 ),
               ),
@@ -584,7 +590,9 @@ class _FormSide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: AppColors.fog,
+      color: context.appColors.isLiquidGlass
+          ? Colors.transparent
+          : context.appColors.fog,
       child: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -601,15 +609,15 @@ class _FormSide extends StatelessWidget {
 }
 
 class _BrandPanel extends StatelessWidget {
-  const _BrandPanel({required this.wide});
+  const _BrandPanel({required this.controller, required this.wide});
 
+  final AppController controller;
   final bool wide;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(gradient: AppColors.pineGradient),
+    final colors = context.appColors;
+    return HeroBackdrop(
       child: SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
@@ -628,47 +636,48 @@ class _BrandPanel extends StatelessWidget {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      const Text(
+                      Text(
                         'MiniHomeMusic',
                         style: TextStyle(
-                          color: Colors.white,
+                          color: colors.onDeep,
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: -0.2,
+                          letterSpacing: -0.3,
                         ),
                       ),
                       Text(
                         '小家音乐台',
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.62),
+                          color: colors.onDeepMuted,
                           fontSize: 12.5,
                         ),
                       ),
                     ],
                   ),
+                  const Spacer(),
                 ],
               ),
               SizedBox(height: wide ? 64 : 26),
               if (wide)
-                const PillBadge(
+                PillBadge(
                   label: 'Android · Desktop 客户端',
                   icon: Icons.devices_rounded,
-                  foreground: AppColors.amber,
-                  background: Color(0x26E7A83E),
+                  foreground: colors.amber,
+                  background: colors.amber.withValues(alpha: 0.16),
                 ),
               if (wide) const SizedBox(height: 16),
               Text(
                 wide ? '把音乐放出来，\n也把音乐留在本机。' : '把音乐留在本机。',
                 style: pinDisplayStyle(
                   size: wide ? 38 : 25,
-                  color: Colors.white,
+                  color: colors.onDeep,
                 ),
               ),
               SizedBox(height: wide ? 18 : 10),
               Text(
                 '手机和桌面直接连接 MiniHomeMusic，无需打开浏览器。在线歌曲播放一次后自动缓存到本机，再次播放直接读取本地文件，节省带宽。',
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.72),
+                  color: colors.onDeepMuted,
                   fontSize: wide ? 14.5 : 13,
                   height: 1.65,
                 ),
@@ -697,14 +706,14 @@ class _BrandPanel extends StatelessWidget {
                   Icon(
                     Icons.shield_outlined,
                     size: 15,
-                    color: Colors.white.withValues(alpha: 0.5),
+                    color: colors.onDeepSubtle,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       '账号密码只提交给你的 MiniHomeMusic 服务，客户端不保存密码。',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.48),
+                        color: colors.onDeepSubtle,
                         fontSize: 11.5,
                         height: 1.4,
                       ),
@@ -733,6 +742,7 @@ class _FeatureLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Row(
@@ -742,10 +752,10 @@ class _FeatureLine extends StatelessWidget {
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.08),
+              color: colors.onDeep.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(11),
             ),
-            child: Icon(icon, size: 19, color: AppColors.amber),
+            child: Icon(icon, size: 19, color: colors.amber),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -754,8 +764,8 @@ class _FeatureLine extends StatelessWidget {
               children: <Widget>[
                 Text(
                   title,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: colors.onDeep,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -764,7 +774,7 @@ class _FeatureLine extends StatelessWidget {
                 Text(
                   subtitle,
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.58),
+                    color: colors.onDeepMuted,
                     fontSize: 12,
                     height: 1.4,
                   ),

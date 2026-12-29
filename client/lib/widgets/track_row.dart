@@ -49,19 +49,19 @@ class TrackRow extends StatelessWidget {
     final cached = controller.isTrackCached(track);
     final activeTrack = active;
     final rowColor = activeTrack
-        ? AppColors.amber.withValues(alpha: 0.13)
+        ? context.appColors.amber.withValues(alpha: 0.13)
         : Colors.transparent;
 
     return Material(
       color: rowColor,
       child: InkWell(
         onTap: onTap,
-        hoverColor: AppColors.pine700.withValues(alpha: 0.05),
+        hoverColor: context.appColors.pine700.withValues(alpha: 0.05),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           child: Row(
             children: <Widget>[
-              SizedBox(width: 34, child: showIndex ? _leading() : null),
+              SizedBox(width: 34, child: showIndex ? _leading(context) : null),
               CoverArt(
                 cover: track.cover,
                 seed: '${track.title}${track.artist}',
@@ -89,8 +89,8 @@ class TrackRow extends StatelessWidget {
                                   ? FontWeight.w800
                                   : FontWeight.w600,
                               color: activeTrack
-                                  ? AppColors.pine900
-                                  : AppColors.ink,
+                                  ? context.appColors.pine700
+                                  : context.appColors.ink,
                             ),
                           ),
                         ),
@@ -107,18 +107,18 @@ class TrackRow extends StatelessWidget {
                           PillBadge(
                             label: track.providerLabel,
                             compact: true,
-                            foreground: AppColors.amberDeep,
-                            background: AppColors.amberSoft,
+                            foreground: context.appColors.amberDeep,
+                            background: context.appColors.amberSoft,
                           ),
                         ],
                         if (cached) ...<Widget>[
                           const SizedBox(width: 6),
-                          const Tooltip(
+                          Tooltip(
                             message: '已缓存到本机，播放时不重复下载',
                             child: Icon(
                               Icons.offline_pin_rounded,
                               size: 15,
-                              color: AppColors.jade,
+                              color: context.appColors.jade,
                             ),
                           ),
                         ],
@@ -129,9 +129,9 @@ class TrackRow extends StatelessWidget {
                       track.artistLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                     ),
                   ],
@@ -145,9 +145,9 @@ class TrackRow extends StatelessWidget {
                     track.albumLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
-                      color: AppColors.muted,
+                      color: context.appColors.muted,
                     ),
                   ),
                 ),
@@ -158,9 +158,9 @@ class TrackRow extends StatelessWidget {
                 child: Text(
                   formatDurationLabel(track.duration),
                   textAlign: TextAlign.right,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
                   ),
                 ),
@@ -175,10 +175,10 @@ class TrackRow extends StatelessWidget {
                     height: 34,
                   ),
                   padding: EdgeInsets.zero,
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.info_outline_rounded,
                     size: 19,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                   ),
                 ),
               if (onDownload != null)
@@ -191,10 +191,10 @@ class TrackRow extends StatelessWidget {
                     height: 34,
                   ),
                   padding: EdgeInsets.zero,
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.download_rounded,
                     size: 19,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                   ),
                 ),
               if (onMove != null || onCopy != null || onDelete != null)
@@ -212,10 +212,10 @@ class TrackRow extends StatelessWidget {
                         padding: EdgeInsets.zero,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.more_vert,
                         size: 19,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                       onSelected: (value) {
                         if (value == 'move') onMove?.call();
@@ -240,12 +240,12 @@ class TrackRow extends StatelessWidget {
                             ),
                           ),
                         if (onDelete != null)
-                          const PopupMenuItem<String>(
+                          PopupMenuItem<String>(
                             value: 'delete',
                             child: _TrackMenuEntry(
                               icon: Icons.delete_outline_rounded,
                               label: '删除歌曲',
-                              color: AppColors.clay,
+                              color: context.appColors.clay,
                             ),
                           ),
                       ],
@@ -266,7 +266,7 @@ class TrackRow extends StatelessWidget {
                       ? Icons.favorite_rounded
                       : Icons.favorite_border_rounded,
                   size: 19,
-                  color: favorite ? AppColors.clay : AppColors.muted,
+                  color: favorite ? context.appColors.clay : context.appColors.muted,
                 ),
               ),
               if (trailing != null) ...<Widget>[
@@ -280,7 +280,7 @@ class TrackRow extends StatelessWidget {
     );
   }
 
-  Widget _leading() {
+  Widget _leading(BuildContext context) {
     if (preparing) {
       return const Center(
         child: SizedBox(
@@ -291,29 +291,29 @@ class TrackRow extends StatelessWidget {
       );
     }
     if (active && playing) {
-      return const Center(
+      return Center(
         child: Icon(
           Icons.graphic_eq_rounded,
           size: 20,
-          color: AppColors.amberDeep,
+          color: context.appColors.amberDeep,
         ),
       );
     }
     if (active) {
-      return const Center(
+      return Center(
         child: Icon(
           Icons.pause_circle_filled_rounded,
           size: 19,
-          color: AppColors.pine700,
+          color: context.appColors.pine700,
         ),
       );
     }
     return Center(
       child: Text(
         '${index + 1}',
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12.5,
-          color: AppColors.mutedLight,
+          color: context.appColors.mutedLight,
           fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
         ),
       ),
@@ -339,28 +339,28 @@ class TrackListHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const style = TextStyle(
+    final style = TextStyle(
       fontSize: 11.5,
       fontWeight: FontWeight.w700,
-      color: AppColors.mutedLight,
+      color: context.appColors.mutedLight,
       letterSpacing: 0.2,
     );
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.line)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: context.appColors.line)),
       ),
       child: Row(
         children: <Widget>[
-          const SizedBox(width: 34, child: Text('#', style: style)),
+          SizedBox(width: 34, child: Text('#', style: style)),
           const SizedBox(width: 44 + 12),
-          const Expanded(flex: 5, child: Text('歌曲', style: style)),
+          Expanded(flex: 5, child: Text('歌曲', style: style)),
           if (showAlbum) ...<Widget>[
             const SizedBox(width: 12),
-            const Expanded(flex: 3, child: Text('专辑', style: style)),
+            Expanded(flex: 3, child: Text('专辑', style: style)),
           ],
           const SizedBox(width: 10),
-          const SizedBox(
+          SizedBox(
             width: 48,
             child: Text('时长', textAlign: TextAlign.right, style: style),
           ),
@@ -379,19 +379,20 @@ class _TrackMenuEntry extends StatelessWidget {
   const _TrackMenuEntry({
     required this.icon,
     required this.label,
-    this.color = AppColors.inkSoft,
+    this.color,
   });
 
   final IconData icon;
   final String label;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
+    final fg = color ?? context.appColors.inkSoft;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Icon(icon, size: 17, color: color),
+        Icon(icon, size: 17, color: fg),
         const SizedBox(width: 9),
         Text(label, style: TextStyle(fontSize: 13, color: color)),
       ],

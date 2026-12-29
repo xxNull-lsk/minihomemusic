@@ -299,12 +299,12 @@ class _AdminLibraryTabState extends State<AdminLibraryTab> {
                 FilledButton.icon(
                   onPressed: _saving ? null : _saveSettings,
                   icon: _saving
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 15,
                           height: 15,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: AppColors.ink,
+                            color: context.appColors.ink,
                           ),
                         )
                       : const Icon(Icons.save_outlined, size: 17),
@@ -458,18 +458,18 @@ class _FolderRow extends StatelessWidget {
       children: <Widget>[
         Text(
           folder.name,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: AppColors.ink,
+            color: context.appColors.ink,
           ),
         ),
         const SizedBox(height: 3),
         Text(
           meta,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11.5,
-            color: AppColors.muted,
+            color: context.appColors.muted,
             height: 1.45,
           ),
         ),
@@ -482,7 +482,7 @@ class _FolderRow extends StatelessWidget {
         TextButton(onPressed: onRename, child: const Text('改名')),
         TextButton(
           onPressed: onDelete,
-          style: TextButton.styleFrom(foregroundColor: AppColors.clay),
+          style: TextButton.styleFrom(foregroundColor: context.appColors.clay),
           child: const Text('删除'),
         ),
       ],

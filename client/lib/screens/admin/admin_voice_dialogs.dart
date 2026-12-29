@@ -151,10 +151,10 @@ class _VoiceScriptDialogState extends State<VoiceScriptDialog> {
             children: <Widget>[
               Text(
                 editing ? '编辑语音插件' : '新增语音插件',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               const SizedBox(height: 6),
@@ -255,12 +255,12 @@ class _VoiceScriptDialogState extends State<VoiceScriptDialog> {
                   FilledButton.icon(
                     onPressed: _saving ? null : _save,
                     icon: _saving
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 15,
                             height: 15,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: AppColors.ink,
+                              color: context.appColors.ink,
                             ),
                           )
                         : const Icon(Icons.save_outlined, size: 17),

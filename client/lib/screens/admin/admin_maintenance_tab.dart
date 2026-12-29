@@ -378,12 +378,12 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
               FilledButton.icon(
                 onPressed: _accountBusy ? null : _updateAccount,
                 icon: _accountBusy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 15,
                         height: 15,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       )
                     : const Icon(Icons.save_outlined, size: 17),
@@ -445,9 +445,9 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
               OutlinedButton.icon(
                 onPressed: _logoutAll,
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.clay,
+                  foregroundColor: context.appColors.clay,
                   side: BorderSide(
-                    color: AppColors.clay.withValues(alpha: 0.35),
+                    color: context.appColors.clay.withValues(alpha: 0.35),
                   ),
                 ),
                 icon: const Icon(Icons.logout_rounded, size: 17),
@@ -554,12 +554,12 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                     ? null
                     : controller.checkUpdate,
                 icon: busyCheck
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 15,
                         height: 15,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.ink,
+                          color: context.appColors.ink,
                         ),
                       )
                     : const Icon(Icons.refresh_rounded, size: 18),
@@ -569,8 +569,8 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                 FilledButton.icon(
                   onPressed: applying ? null : _applyUpdate,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.clay,
-                    foregroundColor: Colors.white,
+                    backgroundColor: context.appColors.clay,
+                    foregroundColor: readableOnColor(context.appColors.clay),
                   ),
                   icon: const Icon(Icons.downloading_rounded, size: 18),
                   label: const Text('立即升级'),
@@ -618,8 +618,8 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
             InfoBanner(
               message: controller.updateHint!,
               icon: Icons.warning_amber_rounded,
-              foreground: AppColors.amberDeep,
-              background: AppColors.amberSoft,
+              foreground: context.appColors.amberDeep,
+              background: context.appColors.amberSoft,
             ),
           ],
           if (check != null) ...<Widget>[
@@ -637,7 +637,7 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                             ? Icons.new_releases_rounded
                             : Icons.verified_rounded,
                         size: 20,
-                        color: hasUpdate ? AppColors.amberDeep : AppColors.jade,
+                        color: hasUpdate ? context.appColors.amberDeep : context.appColors.jade,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -649,8 +649,8 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: hasUpdate
-                                ? AppColors.amberDeep
-                                : AppColors.pine800,
+                                ? context.appColors.amberDeep
+                                : context.appColors.jade,
                           ),
                         ),
                       ),
@@ -666,9 +666,9 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                         if (check.release.publishedAt.isNotEmpty)
                           '发布于 ${formatDateTime(check.release.publishedAt)}',
                       ].join(' · '),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.muted,
+                        color: context.appColors.muted,
                       ),
                     ),
                   ],
@@ -678,15 +678,15 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                     Container(
                       padding: const EdgeInsets.all(11),
                       decoration: BoxDecoration(
-                        color: AppColors.fog,
+                        color: context.appColors.fog,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppColors.line),
+                        border: Border.all(color: context.appColors.line),
                       ),
                       child: SelectableText(
                         check.release.notes.trim(),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.inkSoft,
+                          color: context.appColors.inkSoft,
                           height: 1.5,
                         ),
                       ),
@@ -750,9 +750,9 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                           alignment: Alignment.centerLeft,
                           child: SelectableText(
                             check.currentNotes.trim(),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: AppColors.inkSoft,
+                              color: context.appColors.inkSoft,
                               height: 1.5,
                             ),
                           ),
@@ -789,8 +789,8 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
             ? '服务端升级完成，服务已重启。'
             : controller.updateDoneMessage,
         icon: Icons.check_circle_outline_rounded,
-        foreground: AppColors.jade,
-        background: AppColors.jadeSoft,
+        foreground: context.appColors.jade,
+        background: context.appColors.jadeSoft,
       );
     }
     final percent = status?.effectivePercent ?? 0;
@@ -812,17 +812,17 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
               Expanded(
                 child: Text(
                   '升级进行中：${stateLabel.isEmpty ? '处理中' : stateLabel}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
+                    color: context.appColors.ink,
                   ),
                 ),
               ),
               if (isDownloading && percent > 0)
                 Text(
                   '${percent.round()}%',
-                  style: const TextStyle(fontSize: 12, color: AppColors.muted),
+                  style: TextStyle(fontSize: 12, color: context.appColors.muted),
                 ),
             ],
           ),
@@ -838,9 +838,9 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
             const SizedBox(height: 8),
             Text(
               status.message.trim(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
-                color: AppColors.muted,
+                color: context.appColors.muted,
                 height: 1.45,
               ),
             ),
@@ -894,10 +894,10 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
             )
           else ...<Widget>[
             SelectableText.rich(
-              _buildMarkdownSpan(controller.changelog!.content),
-              style: const TextStyle(
+              _buildMarkdownSpan(context, controller.changelog!.content),
+              style: TextStyle(
                 fontSize: 12.5,
-                color: AppColors.inkSoft,
+                color: context.appColors.inkSoft,
                 height: 1.55,
               ),
             ),
@@ -906,9 +906,9 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
               Text(
                 '文件更新于 ${formatDateTime(controller.changelog!.updatedAt)}'
                 '${controller.changelog!.path.isNotEmpty ? ' · ${controller.changelog!.path}' : ''}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
-                  color: AppColors.mutedLight,
+                  color: context.appColors.mutedLight,
                 ),
               ),
             ],
@@ -940,7 +940,7 @@ String _updateStateLabel(String state) {
   }
 }
 
-TextSpan _buildMarkdownSpan(String content) {
+TextSpan _buildMarkdownSpan(BuildContext context, String content) {
   final spans = <InlineSpan>[];
   final lines = content.replaceAll('\r\n', '\n').split('\n');
   for (var i = 0; i < lines.length; i++) {
@@ -957,28 +957,32 @@ TextSpan _buildMarkdownSpan(String content) {
       continue;
     } else if (trimmed.startsWith('### ')) {
       text = trimmed.substring(4).trim();
-      lineStyle = const TextStyle(
+      lineStyle = TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w800,
-        color: AppColors.ink,
+        color: context.appColors.ink,
       );
     } else if (trimmed.startsWith('## ')) {
       text = trimmed.substring(3).trim();
-      lineStyle = const TextStyle(
+      lineStyle = TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w800,
-        color: AppColors.ink,
+        color: context.appColors.ink,
       );
     } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
       text = '• ${trimmed.substring(2).trim()}';
     }
-    spans.addAll(_inlineMarkdownSpans(text, lineStyle));
+    spans.addAll(_inlineMarkdownSpans(context, text, lineStyle));
     if (i != lines.length - 1) spans.add(const TextSpan(text: '\n'));
   }
   return TextSpan(children: spans);
 }
 
-List<InlineSpan> _inlineMarkdownSpans(String text, TextStyle? baseStyle) {
+List<InlineSpan> _inlineMarkdownSpans(
+  BuildContext context,
+  String text,
+  TextStyle? baseStyle,
+) {
   final pattern = RegExp(r'(\*\*[^*]+\*\*|`[^`]+`)');
   final result = <InlineSpan>[];
   var cursor = 0;
@@ -995,7 +999,7 @@ List<InlineSpan> _inlineMarkdownSpans(String text, TextStyle? baseStyle) {
           text: token.substring(2, token.length - 2),
           style: (baseStyle ?? const TextStyle()).copyWith(
             fontWeight: FontWeight.w800,
-            color: AppColors.ink,
+            color: context.appColors.ink,
           ),
         ),
       );
@@ -1006,8 +1010,8 @@ List<InlineSpan> _inlineMarkdownSpans(String text, TextStyle? baseStyle) {
           style: (baseStyle ?? const TextStyle()).copyWith(
             fontFamily: 'monospace',
             fontSize: 11.5,
-            color: AppColors.pine800,
-            backgroundColor: AppColors.jadeSoft,
+            color: context.appColors.pine700,
+            backgroundColor: context.appColors.jadeSoft,
           ),
         ),
       );
@@ -1033,10 +1037,10 @@ class _SessionCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: session.current ? AppColors.jadeSoft : AppColors.paperStrong,
+        color: session.current ? context.appColors.jadeSoft : context.appColors.paperStrong,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: session.current ? AppColors.pine600 : AppColors.line,
+          color: session.current ? context.appColors.pine600 : context.appColors.line,
         ),
       ),
       child: Row(
@@ -1053,10 +1057,10 @@ class _SessionCard extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       ip,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.ink,
+                        color: context.appColors.ink,
                       ),
                     ),
                     if (session.current)
@@ -1069,9 +1073,9 @@ class _SessionCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   '登录 ${formatDateTime(session.createdAt)} · 最近活跃 ${formatDateTime(session.lastSeenAt)} · 过期 ${formatDateTime(session.expiresAt)}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11.5,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     height: 1.45,
                   ),
                 ),
@@ -1083,9 +1087,9 @@ class _SessionCard extends StatelessWidget {
                       userAgent,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.mutedLight,
+                        color: context.appColors.mutedLight,
                         height: 1.35,
                       ),
                     ),
@@ -1099,9 +1103,9 @@ class _SessionCard extends StatelessWidget {
             onPressed: onAction,
             style: session.current
                 ? OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.clay,
+                    foregroundColor: context.appColors.clay,
                     side: BorderSide(
-                      color: AppColors.clay.withValues(alpha: 0.35),
+                      color: context.appColors.clay.withValues(alpha: 0.35),
                     ),
                   )
                 : null,
@@ -1130,16 +1134,16 @@ class _UpdateInfoRow extends StatelessWidget {
             width: 96,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 12, color: AppColors.muted),
+              style: TextStyle(fontSize: 12, color: context.appColors.muted),
             ),
           ),
           Expanded(
             child: SelectableText(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: AppColors.inkSoft,
+                color: context.appColors.inkSoft,
                 height: 1.4,
               ),
             ),

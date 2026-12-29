@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_controller.dart';
+import '../theme.dart';
 
 class CoverArt extends StatelessWidget {
   const CoverArt({
@@ -20,27 +21,18 @@ class CoverArt extends StatelessWidget {
   final double radius;
   final BoxFit fit;
 
-  static const List<List<Color>> _tones = <List<Color>>[
-    <Color>[Color(0xFF28675F), Color(0xFF0E2B28)],
-    <Color>[Color(0xFFE7A83E), Color(0xFFA56210)],
-    <Color>[Color(0xFF437B72), Color(0xFF1D514B)],
-    <Color>[Color(0xFFC4644C), Color(0xFF87321F)],
-    <Color>[Color(0xFF7B9686), Color(0xFF48695F)],
-    <Color>[Color(0xFF536B79), Color(0xFF2B3F49)],
-  ];
-
-  int _toneIndex() {
+  int _toneIndex(int count) {
     final value = seed.isEmpty ? cover : seed;
     var hash = 0;
     for (final code in value.codeUnits) {
       hash = (hash * 31 + code) & 0x7fffffff;
     }
-    return hash % _tones.length;
+    return hash % count;
   }
 
   @override
   Widget build(BuildContext context) {
-    final fallback = _fallback();
+    final fallback = _fallback(context);
     final trimmed = cover.trim();
     if (trimmed.isEmpty) return fallback;
 
@@ -76,8 +68,10 @@ class CoverArt extends StatelessWidget {
     );
   }
 
-  Widget _fallback() {
-    final tone = _tones[_toneIndex()];
+  Widget _fallback(BuildContext context) {
+    final colors = context.appColors;
+    final tones = colors.coverTones;
+    final tone = tones[_toneIndex(tones.length)];
     return Container(
       width: size,
       height: size,

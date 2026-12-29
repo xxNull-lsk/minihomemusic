@@ -460,10 +460,10 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                             children: <Widget>[
                               Text(
                                 _groups[i].name,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
-                                  color: AppColors.ink,
+                                  color: context.appColors.ink,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -478,16 +478,16 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                                         vertical: 2,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: AppColors.jadeSoft,
+                                        color: context.appColors.jadeSoft,
                                         borderRadius: BorderRadius.circular(
                                           999,
                                         ),
                                       ),
                                       child: Text(
                                         '${pluginLabel(device)} · ${device.name.isNotEmpty ? device.name : (device.target.isNotEmpty ? device.target : device.entityId)}（${device.entityId}）',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 10.5,
-                                          color: AppColors.pine700,
+                                          color: context.appColors.pine700,
                                           height: 1.4,
                                         ),
                                       ),
@@ -503,7 +503,7 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                               ? null
                               : () => _removeGroup(_groups[i].name),
                           style: TextButton.styleFrom(
-                            foregroundColor: AppColors.clay,
+                            foregroundColor: context.appColors.clay,
                           ),
                           child: const Text('删除'),
                         ),
@@ -811,23 +811,23 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                                   ? Icons.expand_more_rounded
                                   : Icons.chevron_right_rounded,
                               size: 15,
-                              color: AppColors.muted,
+                              color: context.appColors.muted,
                             ),
                             Text(
                               scene.name,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: AppColors.ink,
+                                color: context.appColors.ink,
                               ),
                             ),
                             Text(
                               '${scene.steps.length} 步'
                               '${scene.aliases.isNotEmpty ? ' · ${scene.aliases.length} 个别名' : ''}'
                               '${scene.exitSteps.isNotEmpty ? ' · 退出 ${scene.exitSteps.length} 项' : ''}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11,
-                                color: AppColors.muted,
+                                color: context.appColors.muted,
                               ),
                             ),
                           ],
@@ -842,11 +842,11 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: <Widget>[
-                            const Text(
+                            Text(
                               '别名：',
                               style: TextStyle(
                                 fontSize: 11,
-                                color: AppColors.muted,
+                                color: context.appColors.muted,
                               ),
                             ),
                             for (final alias in scene.aliases)
@@ -856,15 +856,15 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: AppColors.jadeSoft,
+                                  color: context.appColors.jadeSoft,
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
                                   alias,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w600,
-                                    color: AppColors.pine700,
+                                    color: context.appColors.pine700,
                                   ),
                                 ),
                               ),
@@ -875,11 +875,11 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                       _SceneStepsPreview(steps: scene.steps),
                       if (scene.exitSteps.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 6),
-                        const Text(
+                        Text(
                           '退出时执行：',
                           style: TextStyle(
                             fontSize: 11,
-                            color: AppColors.muted,
+                            color: context.appColors.muted,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -893,8 +893,8 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                         style: TextStyle(
                           fontSize: 11.5,
                           color: testResult.ok
-                              ? AppColors.pine700
-                              : AppColors.clay,
+                              ? context.appColors.pine700
+                              : context.appColors.clay,
                           height: 1.45,
                         ),
                       ),
@@ -947,7 +947,7 @@ class _VoiceSharedConfigPanelState extends State<VoiceSharedConfigPanel> {
                   TextButton(
                     onPressed: busy ? null : () => _deleteScene(scene),
                     style: TextButton.styleFrom(
-                      foregroundColor: AppColors.clay,
+                      foregroundColor: context.appColors.clay,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 6,
@@ -986,7 +986,7 @@ class _SceneStepsPreview extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 4),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: AppColors.fogDeep,
+              color: context.appColors.fogDeep,
               borderRadius: BorderRadius.circular(8),
             ),
             child: Row(
@@ -996,18 +996,18 @@ class _SceneStepsPreview extends StatelessWidget {
                   width: 18,
                   child: Text(
                     '${i + 1}.',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
-                      color: AppColors.muted,
+                      color: context.appColors.muted,
                     ),
                   ),
                 ),
                 Expanded(
                   child: Text(
                     steps[i].command,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
-                      color: AppColors.inkSoft,
+                      color: context.appColors.inkSoft,
                       height: 1.5,
                     ),
                   ),
@@ -1022,15 +1022,15 @@ class _SceneStepsPreview extends StatelessWidget {
                         vertical: 1,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.pine600.withValues(alpha: 0.1),
+                        color: context.appColors.pine600.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
                         '仅 ${steps[i].condition!.start}–${steps[i].condition!.end}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.pine700,
+                          color: context.appColors.pine700,
                         ),
                       ),
                     ),
@@ -1298,10 +1298,10 @@ class _VoiceSharedSceneDialogState extends State<VoiceSharedSceneDialog> {
             children: <Widget>[
               Text(
                 _editing ? '编辑跨插件情景模式' : '添加跨插件情景模式',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               const SizedBox(height: 8),
@@ -1321,12 +1321,12 @@ class _VoiceSharedSceneDialogState extends State<VoiceSharedSceneDialog> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 '情景模式别名（可选）',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               const SizedBox(height: 4),
@@ -1343,9 +1343,9 @@ class _VoiceSharedSceneDialogState extends State<VoiceSharedSceneDialog> {
                       autocorrect: false,
                       onSubmitted: (_) => _addAliases(),
                       onChanged: (_) => setState(() => _error = null),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppColors.ink,
+                        color: context.appColors.ink,
                       ),
                       decoration: const InputDecoration(
                         hintText: '例如：看电影、影院模式（多个可用逗号 / 顿号分隔）',
@@ -1369,7 +1369,7 @@ class _VoiceSharedSceneDialogState extends State<VoiceSharedSceneDialog> {
                       Container(
                         padding: const EdgeInsets.fromLTRB(9, 2, 4, 2),
                         decoration: BoxDecoration(
-                          color: AppColors.pine600.withValues(alpha: 0.1),
+                          color: context.appColors.pine600.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Row(
@@ -1377,10 +1377,10 @@ class _VoiceSharedSceneDialogState extends State<VoiceSharedSceneDialog> {
                           children: <Widget>[
                             Text(
                               _aliases[i],
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: AppColors.pine700,
+                                color: context.appColors.pine700,
                               ),
                             ),
                             const SizedBox(width: 2),
@@ -1397,7 +1397,7 @@ class _VoiceSharedSceneDialogState extends State<VoiceSharedSceneDialog> {
                                 child: Icon(
                                   Icons.close_rounded,
                                   size: 13,
-                                  color: AppColors.pine700.withValues(
+                                  color: context.appColors.pine700.withValues(
                                     alpha: 0.85,
                                   ),
                                 ),
@@ -1438,12 +1438,12 @@ class _VoiceSharedSceneDialogState extends State<VoiceSharedSceneDialog> {
               const SizedBox(height: 14),
               const Divider(height: 1),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 '退出情景模式时执行的动作（可选）',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.ink,
+                  color: context.appColors.ink,
                 ),
               ),
               const SizedBox(height: 4),
@@ -1554,7 +1554,7 @@ class _StepListEditor extends StatelessWidget {
                   autocorrect: false,
                   onSubmitted: (_) => onAdd(),
                   onChanged: (_) => onInputChanged(),
-                  style: const TextStyle(fontSize: 12, color: AppColors.ink),
+                  style: TextStyle(fontSize: 12, color: context.appColors.ink),
                   decoration: InputDecoration(hintText: inputHint),
                 ),
               ),
@@ -1633,9 +1633,9 @@ class _SharedStepEditor extends StatelessWidget {
                 width: 20,
                 child: Text(
                   '${index + 1}.',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppColors.muted,
+                    color: context.appColors.muted,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -1645,7 +1645,7 @@ class _SharedStepEditor extends StatelessWidget {
                   initialValue: draft.command,
                   enabled: enabled,
                   autocorrect: false,
-                  style: const TextStyle(fontSize: 12, color: AppColors.ink),
+                  style: TextStyle(fontSize: 12, color: context.appColors.ink),
                   onChanged: (value) {
                     draft.command = value;
                     onChanged();
@@ -1669,17 +1669,17 @@ class _SharedStepEditor extends StatelessWidget {
             children: <Widget>[
               TextButton(
                 onPressed: enabled && canMoveUp ? onMoveUp : null,
-                style: _smallButtonStyle(AppColors.pine700),
+                style: _smallButtonStyle(context.appColors.pine700),
                 child: const Text('上移'),
               ),
               TextButton(
                 onPressed: enabled && canMoveDown ? onMoveDown : null,
-                style: _smallButtonStyle(AppColors.pine700),
+                style: _smallButtonStyle(context.appColors.pine700),
                 child: const Text('下移'),
               ),
               TextButton(
                 onPressed: enabled ? onRemove : null,
-                style: _smallButtonStyle(AppColors.clay),
+                style: _smallButtonStyle(context.appColors.clay),
                 child: const Text('删除步骤'),
               ),
             ],
@@ -1703,14 +1703,14 @@ class _SharedStepEditor extends StatelessWidget {
                         : null,
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    activeColor: AppColors.pine700,
+                    activeColor: context.appColors.pine700,
                   ),
                 ),
                 const SizedBox(width: 6),
-                const Expanded(
+                Expanded(
                   child: Text(
                     '仅在时间段内执行（前置条件）',
-                    style: TextStyle(fontSize: 11.5, color: AppColors.inkSoft),
+                    style: TextStyle(fontSize: 11.5, color: context.appColors.inkSoft),
                   ),
                 ),
               ],
@@ -1726,7 +1726,7 @@ class _SharedStepEditor extends StatelessWidget {
                     initialValue: draft.start,
                     enabled: enabled,
                     autocorrect: false,
-                    style: const TextStyle(fontSize: 12, color: AppColors.ink),
+                    style: TextStyle(fontSize: 12, color: context.appColors.ink),
                     onChanged: (value) {
                       draft.start = value.replaceAll('：', ':');
                       onChanged();
@@ -1741,11 +1741,11 @@ class _SharedStepEditor extends StatelessWidget {
                     ),
                   ),
                 ),
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(horizontal: 6),
                   child: Text(
                     '至',
-                    style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+                    style: TextStyle(fontSize: 11.5, color: context.appColors.muted),
                   ),
                 ),
                 SizedBox(
@@ -1754,7 +1754,7 @@ class _SharedStepEditor extends StatelessWidget {
                     initialValue: draft.end,
                     enabled: enabled,
                     autocorrect: false,
-                    style: const TextStyle(fontSize: 12, color: AppColors.ink),
+                    style: TextStyle(fontSize: 12, color: context.appColors.ink),
                     onChanged: (value) {
                       draft.end = value.replaceAll('：', ':');
                       onChanged();
@@ -1771,12 +1771,12 @@ class _SharedStepEditor extends StatelessWidget {
                 ),
                 if (overnight) ...<Widget>[
                   const SizedBox(width: 8),
-                  const Text(
+                  Text(
                     '跨越午夜',
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.pine700,
+                      color: context.appColors.pine700,
                     ),
                   ),
                 ],

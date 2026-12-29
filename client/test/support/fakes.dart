@@ -1528,6 +1528,7 @@ class TestHarness {
   static Future<TestHarness> create({
     FakeServer? server,
     Duration waitAfterReady = const Duration(milliseconds: 20),
+    Map<String, Object> extraPreferences = const <String, Object>{},
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final fake = server ?? FakeServer();
@@ -1536,6 +1537,7 @@ class TestHarness {
       'mhm_session_cookie': FakeServer.cookieValue,
       'mhm_csrf_token': FakeServer.csrfValue,
       'mhm_cache_limit_bytes': 8 * 1024 * 1024,
+      ...extraPreferences,
     });
     final cacheDir = await Directory.systemTemp.createTemp('mhm_client_test_');
     final engine = FakeAudioEngine();

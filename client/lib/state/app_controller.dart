@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/audio_cache.dart';
 import '../services/audio_engine.dart';
+import '../theme.dart';
 
 enum AppStage { booting, needServer, needAuth, ready }
 
@@ -47,6 +48,7 @@ class AppController extends ChangeNotifier {
   static const _kCsrf = 'mhm_csrf_token';
   static const _kUsername = 'mhm_last_username';
   static const _kCacheLimit = 'mhm_cache_limit_bytes';
+  static const _kTheme = 'mhm_ui_theme';
   static const int mib = 1024 * 1024;
   static const List<int> cacheLimitChoicesBytes = <int>[
     256 * mib,
@@ -90,6 +92,7 @@ class AppController extends ChangeNotifier {
   String _savedCsrf = '';
   String _lastUsername = '';
   int _cacheLimitBytes = 512 * mib;
+  AppThemeId _themeId = AppThemes.defaultTheme.id;
   String? _cacheError;
 
   AuthStatus? _authStatus;
@@ -160,6 +163,7 @@ class AppController extends ChangeNotifier {
   String? get bootError => _bootError;
   String get savedServerUrl => _savedServerUrl;
   String get lastUsername => _lastUsername;
+  AppThemeId get themeId => _themeId;
   AuthStatus? get authStatus => _authStatus;
   ApiClient? get api => _api;
   bool get isLan => _authStatus?.lan ?? _bootstrapLan;
@@ -323,6 +327,11 @@ class AppController extends ChangeNotifier {
           _prefs?.getInt(_kCacheLimit) ?? defaultCacheLimitBytes();
       if (_cacheLimitBytes < 64 * mib) {
         _cacheLimitBytes = defaultCacheLimitBytes();
+      }
+      final storedTheme = AppThemeId.fromStorage(_prefs?.getString(_kTheme));
+      if (storedTheme != _themeId) {
+        _themeId = storedTheme;
+        notifyListeners();
       }
 
       await _initializeAudioServices();
@@ -2089,6 +2098,13 @@ class AppController extends ChangeNotifier {
     if (_loadedKey == key) _loadedFromCache = false;
     await cache.remove(key);
     notifyListeners();
+  }
+
+  Future<void> setTheme(AppThemeId id) async {
+    if (_themeId == id) return;
+    _themeId = id;
+    notifyListeners();
+    await _prefs?.setString(_kTheme, id.storageValue);
   }
 
   Future<void> setCacheLimit(int bytes) async {
