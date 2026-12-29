@@ -1,6 +1,23 @@
 import 'dart:async';
+import 'dart:typed_data';
 
-import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter_soloud/flutter_soloud.dart';
+
+/// Real-time audio spectrum snapshot from the playback engine.
+class AudioSpectrum {
+  const AudioSpectrum({this.fft, this.wave});
+
+  const AudioSpectrum.empty() : fft = null, wave = null;
+
+  /// Normalized FFT magnitudes, low frequency first.
+  final Float32List? fft;
+
+  /// Normalized waveform samples in [-1.0, 1.0].
+  final Float32List? wave;
+
+  bool get hasData =>
+      (fft != null && fft!.isNotEmpty) || (wave != null && wave!.isNotEmpty);
+}
 
 /// Small playback boundary so the client state machine can be tested without
 /// native audio plugins.
@@ -8,6 +25,7 @@ abstract class AudioEngine {
   Stream<Duration> get onPosition;
   Stream<Duration> get onDuration;
   Stream<void> get onComplete;
+  Stream<AudioSpectrum> get onSpectrum;
 
   Future<void> setSource(String path, {String? mimeType});
   Future<void> resume();
@@ -18,49 +36,275 @@ abstract class AudioEngine {
   Future<void> dispose();
 }
 
-class AudioplayersEngine implements AudioEngine {
-  AudioplayersEngine._(this._player);
+class SoLoudAudioEngine implements AudioEngine {
+  SoLoudAudioEngine._();
 
-  final AudioPlayer _player;
+  final StreamController<Duration> _position =
+      StreamController<Duration>.broadcast();
+  final StreamController<Duration> _duration =
+      StreamController<Duration>.broadcast();
+  final StreamController<void> _complete = StreamController<void>.broadcast();
+  final StreamController<AudioSpectrum> _spectrum =
+      StreamController<AudioSpectrum>.broadcast();
 
-  static Future<AudioplayersEngine> create() async {
-    final player = AudioPlayer();
-    await player.setReleaseMode(ReleaseMode.stop);
-    return AudioplayersEngine._(player);
+  AudioSource? _source;
+  SoundHandle? _handle;
+  AudioData? _audioData;
+  final Float32List _fftBuffer = Float32List(256);
+  final Float32List _waveBuffer = Float32List(256);
+  StreamSubscription<StreamSoundEvent>? _sourceEventsSub;
+  Timer? _positionTimer;
+  Timer? _spectrumTimer;
+  double _volume = 1;
+  bool _playing = false;
+  bool _disposed = false;
+  Duration _pendingSeek = Duration.zero;
+
+  static Future<SoLoudAudioEngine> create() async {
+    final soloud = SoLoud.instance;
+    if (!soloud.isInitialized) {
+      await soloud.init(bufferSize: 1024);
+    }
+    soloud.setVisualizationEnabled(true);
+    soloud.setFftSmoothing(0.55);
+    final engine = SoLoudAudioEngine._();
+    engine._audioData = AudioData(GetSamplesKind.linear);
+    engine._startTimers();
+    return engine;
   }
 
   @override
-  Stream<Duration> get onPosition => _player.onPositionChanged;
+  Stream<Duration> get onPosition => _position.stream;
 
   @override
-  Stream<Duration> get onDuration => _player.onDurationChanged;
+  Stream<Duration> get onDuration => _duration.stream;
 
   @override
-  Stream<void> get onComplete => _player.onPlayerComplete;
+  Stream<void> get onComplete => _complete.stream;
 
   @override
-  Future<void> setSource(String path, {String? mimeType}) {
-    return _player.setSource(DeviceFileSource(path, mimeType: mimeType));
+  Stream<AudioSpectrum> get onSpectrum => _spectrum.stream;
+
+  void _startTimers() {
+    _positionTimer = Timer.periodic(
+      const Duration(milliseconds: 200),
+      (_) => _pollPosition(),
+    );
+    _spectrumTimer = Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _pollSpectrum(),
+    );
+  }
+
+  void _pollPosition() {
+    if (_disposed) return;
+    final handle = _handle;
+    if (handle == null) return;
+    try {
+      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) return;
+      final position = SoLoud.instance.getPosition(handle);
+      if (!_position.isClosed) _position.add(position);
+    } catch (_) {
+      // Ignore transient FFI errors while a voice is starting or stopping.
+    }
+  }
+
+  void _pollSpectrum() {
+    if (_disposed || !_playing || _spectrum.isClosed) return;
+    if (!_spectrum.hasListener) return;
+    final data = _audioData;
+    if (data == null) return;
+    try {
+      data.updateSamples();
+      final samples = data.getAudioData(alwaysReturnData: true);
+      if (samples.length >= 512) {
+        for (var i = 0; i < 256; i++) {
+          _fftBuffer[i] = samples[i];
+          _waveBuffer[i] = samples[256 + i];
+        }
+        _spectrum.add(AudioSpectrum(fft: _fftBuffer, wave: _waveBuffer));
+      }
+    } catch (_) {
+      // Visualization is unavailable until audio output is active.
+    }
+  }
+
+  Future<void> _disposeSource() async {
+    final source = _source;
+    _source = null;
+    _handle = null;
+    await _sourceEventsSub?.cancel();
+    _sourceEventsSub = null;
+    if (source == null) return;
+    try {
+      await SoLoud.instance.disposeSource(source);
+    } catch (_) {}
   }
 
   @override
-  Future<void> resume() => _player.resume();
-
-  @override
-  Future<void> pause() => _player.pause();
-
-  @override
-  Future<void> stop() => _player.stop();
-
-  @override
-  Future<void> seek(Duration position) => _player.seek(position);
-
-  @override
-  Future<void> setVolume(double volume) {
-    final clamped = volume < 0 ? 0.0 : (volume > 1 ? 1.0 : volume);
-    return _player.setVolume(clamped);
+  Future<void> setSource(String path, {String? mimeType}) async {
+    _playing = false;
+    final oldHandle = _handle;
+    _handle = null;
+    if (oldHandle != null) {
+      try {
+        await SoLoud.instance.stop(oldHandle);
+      } catch (_) {}
+    }
+    await _disposeSource();
+    _pendingSeek = Duration.zero;
+    final source = await SoLoud.instance.loadFile(path);
+    if (_disposed) {
+      try {
+        await SoLoud.instance.disposeSource(source);
+      } catch (_) {}
+      return;
+    }
+    _source = source;
+    try {
+      final length = SoLoud.instance.getLength(source);
+      if (length > Duration.zero && !_duration.isClosed) {
+        _duration.add(length);
+      }
+    } catch (_) {}
+    _sourceEventsSub = source.soundEvents.listen((event) {
+      if (event.event != SoundEventType.handleIsNoMoreValid) return;
+      final current = _handle;
+      if (current == null || event.handle.id != current.id) return;
+      final wasPlaying = _playing;
+      _handle = null;
+      _playing = false;
+      if (wasPlaying && !_complete.isClosed) _complete.add(null);
+    });
   }
 
   @override
-  Future<void> dispose() => _player.dispose();
+  Future<void> resume() async {
+    if (_disposed) return;
+    final handle = _handle;
+    if (handle != null) {
+      try {
+        if (SoLoud.instance.getIsValidVoiceHandle(handle)) {
+          SoLoud.instance.setPause(handle, false);
+          _playing = true;
+          return;
+        }
+      } catch (_) {}
+      _handle = null;
+    }
+    final source = _source;
+    if (source == null) return;
+    final newHandle = await SoLoud.instance.play(source, volume: _volume);
+    if (_disposed) {
+      try {
+        await SoLoud.instance.stop(newHandle);
+      } catch (_) {}
+      return;
+    }
+    _handle = newHandle;
+    _playing = true;
+    if (_pendingSeek > Duration.zero) {
+      try {
+        SoLoud.instance.seek(newHandle, _pendingSeek);
+      } catch (_) {}
+      _pendingSeek = Duration.zero;
+    }
+  }
+
+  @override
+  Future<void> pause() async {
+    _playing = false;
+    final handle = _handle;
+    if (handle == null) return;
+    try {
+      if (SoLoud.instance.getIsValidVoiceHandle(handle)) {
+        SoLoud.instance.setPause(handle, true);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> stop() async {
+    _playing = false;
+    _pendingSeek = Duration.zero;
+    final handle = _handle;
+    _handle = null;
+    if (handle == null) return;
+    try {
+      await SoLoud.instance.stop(handle);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    final target = position.isNegative ? Duration.zero : position;
+    final handle = _handle;
+    if (handle == null) {
+      _pendingSeek = target;
+      return;
+    }
+    try {
+      if (SoLoud.instance.getIsValidVoiceHandle(handle)) {
+        SoLoud.instance.seek(handle, target);
+      } else {
+        _pendingSeek = target;
+      }
+    } catch (_) {
+      _pendingSeek = target;
+    }
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume < 0 ? 0.0 : (volume > 1 ? 1.0 : volume);
+    final handle = _handle;
+    if (handle == null) return;
+    try {
+      if (SoLoud.instance.getIsValidVoiceHandle(handle)) {
+        SoLoud.instance.setVolume(handle, _volume);
+      }
+    } catch (_) {}
+  }
+
+  /// Fast, synchronous shutdown used when the desktop window is closing.
+  void shutdownForExitSync() {
+    if (_disposed) return;
+    _disposed = true;
+    _positionTimer?.cancel();
+    _spectrumTimer?.cancel();
+    _positionTimer = null;
+    _spectrumTimer = null;
+    _playing = false;
+    _handle = null;
+    _source = null;
+    try {
+      SoLoud.instance.deinit();
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _positionTimer?.cancel();
+    _spectrumTimer?.cancel();
+    _playing = false;
+    final handle = _handle;
+    _handle = null;
+    if (handle != null) {
+      try {
+        await SoLoud.instance.stop(handle);
+      } catch (_) {}
+    }
+    await _disposeSource();
+    _audioData?.dispose();
+    _audioData = null;
+    try {
+      SoLoud.instance.deinit();
+    } catch (_) {}
+    if (!_position.isClosed) await _position.close();
+    if (!_duration.isClosed) await _duration.close();
+    if (!_complete.isClosed) await _complete.close();
+    if (!_spectrum.isClosed) await _spectrum.close();
+  }
 }

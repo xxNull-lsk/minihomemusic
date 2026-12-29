@@ -21,6 +21,7 @@ class TrackRow extends StatelessWidget {
     this.showIndex = true,
     this.trailing,
     this.onDownload,
+    this.onDetail,
     this.onMove,
     this.onCopy,
     this.onDelete,
@@ -37,6 +38,7 @@ class TrackRow extends StatelessWidget {
   final bool showIndex;
   final Widget? trailing;
   final VoidCallback? onDownload;
+  final VoidCallback? onDetail;
   final VoidCallback? onMove;
   final VoidCallback? onCopy;
   final VoidCallback? onDelete;
@@ -163,6 +165,22 @@ class TrackRow extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onDetail != null)
+                IconButton(
+                  onPressed: onDetail,
+                  tooltip: '查看歌曲详情',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(
+                    Icons.info_outline_rounded,
+                    size: 19,
+                    color: AppColors.muted,
+                  ),
+                ),
               if (onDownload != null)
                 IconButton(
                   onPressed: onDownload,
@@ -308,12 +326,14 @@ class TrackListHeader extends StatelessWidget {
     super.key,
     this.showAlbum = false,
     this.hasTrailing = false,
+    this.hasDetail = false,
     this.hasDownload = false,
     this.hasMenu = false,
   });
 
   final bool showAlbum;
   final bool hasTrailing;
+  final bool hasDetail;
   final bool hasDownload;
   final bool hasMenu;
 
@@ -344,6 +364,7 @@ class TrackListHeader extends StatelessWidget {
             width: 48,
             child: Text('时长', textAlign: TextAlign.right, style: style),
           ),
+          if (hasDetail) const SizedBox(width: 34),
           if (hasDownload) const SizedBox(width: 34),
           if (hasMenu) const SizedBox(width: 36),
           const SizedBox(width: 34), // favorite

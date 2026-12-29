@@ -573,6 +573,15 @@ class ApiClient {
     return SearchResponse.fromJson(json);
   }
 
+  Future<String> libraryLyrics(String trackId) async {
+    final json = await _requestMap(
+      'GET',
+      '/api/library/lyrics',
+      query: {'id': trackId},
+    );
+    return asString(json['lyrics']);
+  }
+
   Future<List<PluginInfo>> listPlugins() async {
     final json = await _requestMap('GET', '/api/plugins');
     return asJsonList(json['plugins'])

@@ -54,7 +54,8 @@ void main() {
 
       await tester.tap(find.text('在线搜歌').first);
       await tester.pump();
-      expect(find.text('找到想听的歌，先缓存再播放'), findsOneWidget);
+      expect(find.text('全部来源'), findsOneWidget);
+      expect(find.text('找到想听的歌，先缓存再播放'), findsNothing);
 
       await tester.enterText(find.byType(TextField).first, '夜色');
       await tester.tap(find.text('搜索'));
@@ -144,6 +145,10 @@ void main() {
             harness.engine.resumeCalls >= 1,
         description: 'mobile playback started',
       );
+      await tester.pump();
+      expect(find.byType(MiniPlayer), findsOneWidget);
+
+      await tester.tap(find.text('队列').last);
       await tester.pump();
       expect(find.byType(MiniPlayer), findsOneWidget);
 

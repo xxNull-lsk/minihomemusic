@@ -52,7 +52,7 @@ class PlaylistDrawer extends StatelessWidget {
       backgroundColor: AppColors.paper,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.horizontal(left: Radius.circular(20)),
+        borderRadius: BorderRadius.horizontal(right: Radius.circular(20)),
       ),
       child: SafeArea(
         child: Column(

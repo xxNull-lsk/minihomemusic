@@ -38,7 +38,7 @@ class AppController extends ChangeNotifier {
        _apiClientFactory = apiClientFactory ?? http.Client.new,
        _sseClientFactory = sseClientFactory ?? http.Client.new,
        _cacheClient = cacheClient,
-       _audioEngineFactory = audioEngineFactory ?? AudioplayersEngine.create,
+       _audioEngineFactory = audioEngineFactory ?? SoLoudAudioEngine.create,
        _cacheDirectoryProvider =
            cacheDirectoryProvider ?? _defaultCacheDirectory;
 
@@ -70,6 +70,7 @@ class AppController extends ChangeNotifier {
   StreamSubscription<Duration>? _enginePositionSub;
   StreamSubscription<Duration>? _engineDurationSub;
   StreamSubscription<void>? _engineCompleteSub;
+  StreamSubscription<AudioSpectrum>? _engineSpectrumSub;
   StreamSubscription<SseEvent>? _eventsSub;
   Timer? _reconnectTimer;
   Timer? _progressTicker;
@@ -79,6 +80,8 @@ class AppController extends ChangeNotifier {
   final StreamController<ToastEvent> _toastController =
       StreamController<ToastEvent>.broadcast();
   final ValueNotifier<double> progressNotifier = ValueNotifier<double>(0);
+  final ValueNotifier<AudioSpectrum> spectrumNotifier =
+      ValueNotifier<AudioSpectrum>(const AudioSpectrum.empty());
 
   AppStage _stage = AppStage.booting;
   String? _bootError;
@@ -117,9 +120,7 @@ class AppController extends ChangeNotifier {
   String _searchQuery = '';
   String _searchSource = 'all';
   List<Track> _searchResults = const <Track>[];
-  List<String> _searchWarnings = const <String>[];
   bool _searching = false;
-  String? _searchError;
   int _searchRequestSeq = 0;
 
   bool _realtimeConnected = false;
@@ -185,9 +186,7 @@ class AppController extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   String get searchSource => _searchSource;
   List<Track> get searchResults => _searchResults;
-  List<String> get searchWarnings => _searchWarnings;
   bool get searching => _searching;
-  String? get searchError => _searchError;
   Stream<ToastEvent> get toasts => _toastController.stream;
   int get cacheLimitBytes => _cacheLimitBytes;
   String? get cacheError => _cacheError;
@@ -359,6 +358,9 @@ class AppController extends ChangeNotifier {
         _engineCompleteSub = engine.onComplete.listen(
           (_) => _onEngineComplete(),
         );
+        _engineSpectrumSub = engine.onSpectrum.listen((spectrum) {
+          if (!_disposed) spectrumNotifier.value = spectrum;
+        });
       } catch (_) {
         // Browsing remains available even when no audio output exists.
       }
@@ -458,6 +460,17 @@ class AppController extends ChangeNotifier {
     _bootError = null;
 
     _applyPlayerState(boot.player, notify: false);
+    if (boot.player.target == OutputTarget.speaker &&
+        !boot.player.playing &&
+        isLan &&
+        bound) {
+      try {
+        final state = await api.setTarget(OutputTarget.local);
+        _applyPlayerState(state, notify: false);
+      } catch (_) {
+        // Keep the server state when the reset cannot be performed.
+      }
+    }
     notifyListeners();
 
     unawaited(_loadTracks(_selectedPlaylistId));
@@ -635,9 +648,7 @@ class AppController extends ChangeNotifier {
     _searchQuery = '';
     _searchSource = 'all';
     _searchResults = const <Track>[];
-    _searchWarnings = const <String>[];
     _searching = false;
-    _searchError = null;
     _realtimeConnected = false;
     _realtimeEverConnected = false;
     _volumeOverride = null;
@@ -1112,9 +1123,7 @@ class AppController extends ChangeNotifier {
     if (text.isEmpty) {
       _searchRequestSeq += 1;
       _searching = false;
-      _searchError = null;
       _searchResults = const <Track>[];
-      _searchWarnings = const <String>[];
       notifyListeners();
       return;
     }
@@ -1122,20 +1131,22 @@ class AppController extends ChangeNotifier {
     if (api == null) return;
     final seq = ++_searchRequestSeq;
     _searching = true;
-    _searchError = null;
     notifyListeners();
     try {
       final response = await api.searchOnline(text, source: _searchSource);
       if (seq != _searchRequestSeq) return;
       _searchQuery = response.query.isEmpty ? text : response.query;
       _searchResults = response.results;
-      _searchWarnings = response.warnings;
-      _searchError = null;
+      if (response.warnings.isNotEmpty) {
+        _emitToast(
+          '部分来源搜索失败：${response.warnings.join('；')}',
+          error: true,
+        );
+      }
     } catch (e) {
       if (seq != _searchRequestSeq) return;
       _searchResults = const <Track>[];
-      _searchWarnings = const <String>[];
-      _searchError = _errorMessage(e, '在线搜索失败');
+      _emitToast(_errorMessage(e, '在线搜索失败'), error: true);
     } finally {
       if (seq == _searchRequestSeq) {
         _searching = false;
@@ -1157,9 +1168,7 @@ class AppController extends ChangeNotifier {
     _searchRequestSeq += 1;
     _searchQuery = '';
     _searching = false;
-    _searchError = null;
     _searchResults = const <Track>[];
-    _searchWarnings = const <String>[];
     notifyListeners();
   }
 
@@ -1178,7 +1187,13 @@ class AppController extends ChangeNotifier {
   // --- Playback controls ---------------------------------------------------
 
   void _applyPlayerState(PlayerState next, {bool notify = true}) {
+    final previous = _player;
     _player = next;
+    if (next.track?.id != previous.track?.id ||
+        next.playToken != previous.playToken ||
+        next.track == null) {
+      spectrumNotifier.value = const AudioSpectrum.empty();
+    }
     _playerReceivedAt = DateTime.now();
     if (next.volume > 0) _lastNonZeroVolume = next.volume;
     _updateProgressTicker();
@@ -1907,6 +1922,28 @@ class AppController extends ChangeNotifier {
     return text.isEmpty ? fallback : text;
   }
 
+  void prepareForExit() {
+    if (_disposed) return;
+    _reconnectTimer?.cancel();
+    _progressTicker?.cancel();
+    _progressTicker = null;
+    _libraryReloadTimer?.cancel();
+    _volumeDebounce?.cancel();
+    _eventsSub?.cancel();
+    _enginePositionSub?.cancel();
+    _engineDurationSub?.cancel();
+    _engineCompleteSub?.cancel();
+    _engineSpectrumSub?.cancel();
+    final engine = _engine;
+    _engine = null;
+    if (engine == null) return;
+    if (engine is SoLoudAudioEngine) {
+      engine.shutdownForExitSync();
+    } else {
+      unawaited(engine.dispose());
+    }
+  }
+
   @override
   void dispose() {
     if (_disposed) return;
@@ -1919,10 +1956,12 @@ class AppController extends ChangeNotifier {
     _enginePositionSub?.cancel();
     _engineDurationSub?.cancel();
     _engineCompleteSub?.cancel();
+    _engineSpectrumSub?.cancel();
     _api?.close();
     _cacheClient?.close();
     unawaited(_engine?.dispose());
     progressNotifier.dispose();
+    spectrumNotifier.dispose();
     unawaited(_toastController.close());
     super.dispose();
   }

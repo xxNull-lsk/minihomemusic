@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 
@@ -33,6 +34,7 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
   late final AppController _controller;
   late final bool _ownsController;
   StreamSubscription<ToastEvent>? _toastSub;
+  late final AppLifecycleListener _lifecycleListener;
 
   @override
   void initState() {
@@ -40,6 +42,14 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? AppController();
     _toastSub = _controller.toasts.listen(_showToast);
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: () async {
+        try {
+          _controller.prepareForExit();
+        } catch (_) {}
+        return AppExitResponse.exit;
+      },
+    );
     if (widget.autoInitialize) {
       unawaited(_controller.initialize());
     }
@@ -72,6 +82,7 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     _toastSub?.cancel();
     if (_ownsController) {
       _controller.dispose();
