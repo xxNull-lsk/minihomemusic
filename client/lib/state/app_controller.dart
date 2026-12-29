@@ -1795,6 +1795,9 @@ class AppController extends ChangeNotifier {
       deviceDid = '';
       _emitToast('还没有连接小爱音箱，已切换到本机播放');
     }
+    if (target == OutputTarget.local) {
+      _primeBackgroundPlayback(queue[safeIndex]);
+    }
     try {
       final state = await api.play(
         track: queue[safeIndex],
@@ -1805,6 +1808,7 @@ class AppController extends ChangeNotifier {
       );
       _applyPlayerState(state);
     } catch (e) {
+      _syncBackgroundPlayback(force: true);
       _emitToast(_errorMessage(e, '播放失败'), error: true);
     }
   }
@@ -2091,6 +2095,28 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     progressNotifier.value = _computeDisplayPosition();
     _syncBackgroundPlayback();
+  }
+
+  void _primeBackgroundPlayback(Track track) {
+    if (_disposed || _stage != AppStage.ready) return;
+    _backgroundPlaybackActive = true;
+    _lastBackgroundPlaybackUpdate = DateTime.now();
+    unawaited(
+      _backgroundPlayback.update(
+        BackgroundPlaybackState(
+          active: true,
+          title: track.title,
+          artist: track.artistLabel,
+          album: track.album,
+          playing: true,
+          preparing: true,
+          positionSeconds: 0,
+          durationSeconds: track.duration,
+          canPrevious: true,
+          canNext: true,
+        ),
+      ),
+    );
   }
 
   void _syncBackgroundPlayback({bool force = false}) {
