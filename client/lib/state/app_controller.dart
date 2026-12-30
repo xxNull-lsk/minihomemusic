@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -16,6 +17,7 @@ import '../services/audio_diagnostics.dart';
 import '../services/audio_engine.dart';
 import '../services/background_playback.dart';
 import '../services/client_log.dart';
+import '../services/offline_cache.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 
@@ -66,6 +68,7 @@ class AppController extends ChangeNotifier {
   static const _kUsername = 'mhm_last_username';
   static const _kCacheLimit = 'mhm_cache_limit_bytes';
   static const _kTheme = 'mhm_ui_theme';
+  static const _kSelectedPlaylist = 'mhm_selected_playlist';
   static const int mib = 1024 * 1024;
   static const List<int> cacheLimitChoicesBytes = <int>[
     256 * mib,
@@ -89,6 +92,9 @@ class AppController extends ChangeNotifier {
   SharedPreferences? _prefs;
   ApiClient? _api;
   AudioCache? _cache;
+  OfflineMetadataCache? _metaCache;
+  final Map<String, Future<String?>> _coverFetches = <String, Future<String?>>{};
+  Timer? _cacheStatsNotifyTimer;
   AudioEngine? _engine;
   StreamSubscription<Duration>? _enginePositionSub;
   StreamSubscription<Duration>? _engineDurationSub;
@@ -152,6 +158,8 @@ class AppController extends ChangeNotifier {
   bool _realtimeEverConnected = false;
   int _eventsGeneration = 0;
   int _reconnectAttempt = 0;
+  bool _offlineMode = false;
+  bool _offlineResyncPending = false;
 
   // Local playback / cache state.
   String? _loadedKey;
@@ -228,6 +236,19 @@ class AppController extends ChangeNotifier {
   String? get cacheError => _cacheError;
   bool get cacheClearing => _cacheClearing;
   String get cacheDirectoryPath => _cache?.directory.path ?? '';
+  bool get offlineMode => _offlineMode;
+  int get cachedCoverCount => _metaCache?.coverCount ?? 0;
+  int get cachedCoverBytes => _metaCache?.coverBytes ?? 0;
+  int get cachedLyricCount => _metaCache?.lyricCount ?? 0;
+  int get cachedLyricBytes => _metaCache?.lyricsBytes ?? 0;
+  int get cachedPlaylistCount => _metaCache?.playlistCount ?? 0;
+  int get cachedPlaylistBytes => _metaCache?.playlistsBytes ?? 0;
+  bool get hasLocalCache =>
+      cacheEntries.isNotEmpty ||
+      cachedCoverCount > 0 ||
+      cachedLyricCount > 0 ||
+      cachedPlaylistCount > 0 ||
+      (_metaCache?.playlistTrackListCount ?? 0) > 0;
 
   OutputTarget get activeTarget => _player.target;
 
@@ -288,7 +309,173 @@ class AppController extends ChangeNotifier {
       track: player.track == null ? null : updated(player.track!),
       queue: player.queue.map(updated).toList(growable: false),
     );
+    if (_tracks.isNotEmpty) {
+      unawaited(_persistPlaylistTracks(_selectedPlaylistId, _tracks));
+    }
+    if (_favorites.isNotEmpty) {
+      unawaited(_persistFavorites());
+    }
     notifyListeners();
+  }
+
+  String _coverCacheKey(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('/')) {
+      return _api?.absoluteUri(trimmed)?.toString() ?? trimmed;
+    }
+    return trimmed;
+  }
+
+  String? cachedCoverPath(String coverUrl) =>
+      _metaCache?.coverPathFor(_coverCacheKey(coverUrl));
+
+  Future<String?> ensureCoverCached(String coverUrl) {
+    final meta = _metaCache;
+    final rawUrl = coverUrl.trim();
+    if (meta == null || rawUrl.isEmpty) {
+      return Future<String?>.value(null);
+    }
+    final key = _coverCacheKey(rawUrl);
+    final existing = meta.coverPathFor(key);
+    if (existing != null) return Future<String?>.value(existing);
+    final running = _coverFetches[key];
+    if (running != null) return running;
+    final future = _fetchAndCacheCover(rawUrl, key, meta);
+    _coverFetches[key] = future;
+    future.whenComplete(() {
+      if (identical(_coverFetches[key], future)) {
+        _coverFetches.remove(key);
+      }
+    });
+    return future;
+  }
+
+  Future<String?> _fetchAndCacheCover(
+    String rawUrl,
+    String cacheKey,
+    OfflineMetadataCache meta,
+  ) async {
+    Uri? uri;
+    var headers = const <String, String>{};
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      uri = Uri.tryParse(rawUrl);
+    } else if (rawUrl.startsWith('/')) {
+      final api = _api;
+      if (api != null) {
+        uri = api.absoluteUri(rawUrl);
+        headers = api.authHeaders;
+      }
+    }
+    if (uri == null) return null;
+    try {
+      final client = _cacheClient ??= http.Client();
+      final request = http.Request('GET', uri);
+      request.headers.addAll(headers);
+      request.headers['Accept'] = 'image/*,*/*;q=0.8';
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.stream.drain<void>().catchError((_) {});
+        return null;
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 20),
+      )) {
+        builder.add(chunk);
+        if (builder.length > 8 * 1024 * 1024) {
+          return null;
+        }
+      }
+      final bytes = builder.takeBytes();
+      if (bytes.isEmpty || looksLikeTextResponse(bytes)) return null;
+      final path = await meta.cacheCover(
+        cacheKey,
+        bytes,
+        contentType: response.headers['content-type'],
+      );
+      if (path != null) {
+        _log.debug(
+          ClientLogCategory.cache,
+          '封面已缓存',
+          fields: <String, Object?>{
+            'size': bytes.length,
+            'cover': rawUrl.startsWith('/') ? rawUrl : 'remote',
+          },
+        );
+        _notifyCacheStatsSoon();
+      }
+      return path;
+    } catch (e) {
+      _log.debug(
+        ClientLogCategory.cache,
+        '缓存封面失败: $e',
+        fields: <String, Object?>{
+          'cover': rawUrl.startsWith('/') ? rawUrl : 'remote',
+        },
+      );
+      return null;
+    }
+  }
+
+  String? cachedLyrics(String trackId) => _metaCache?.lyricsFor(trackId);
+
+  Future<String> fetchLibraryLyrics(String trackId) async {
+    final meta = _metaCache;
+    final cached = meta?.lyricsFor(trackId);
+    final api = _api;
+    if (api == null || (_offlineMode && cached != null)) {
+      if (cached != null) return cached;
+      throw ApiError('当前离线，无法加载歌词', 0);
+    }
+    try {
+      final text = (await api.libraryLyrics(trackId)).trim();
+      if (text.isNotEmpty) {
+        await meta?.saveLyrics(trackId, text);
+        _notifyCacheStatsSoon();
+        return text;
+      }
+      return cached ?? '';
+    } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+      }
+      if (cached != null && cached.isNotEmpty) {
+        _log.debug(
+          ClientLogCategory.library,
+          '获取歌词失败，使用本地缓存歌词: $e',
+          fields: <String, Object?>{'track_id': trackId},
+        );
+        return cached;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> cacheLibraryLyrics(String trackId, String lyrics) async {
+    final meta = _metaCache;
+    if (meta == null || trackId.trim().isEmpty) return;
+    await meta.saveLyrics(trackId, lyrics.trim());
+    _notifyCacheStatsSoon();
+  }
+
+  void _prefetchTrackMetadata(Track track) {
+    if (track.cover.trim().isNotEmpty) {
+      unawaited(ensureCoverCached(track.cover));
+    }
+    if (track.isLocal) {
+      unawaited(() async {
+        try {
+          await fetchLibraryLyrics(track.id);
+        } catch (_) {
+          // Lyrics are optional; ignore lookup failures during playback.
+        }
+      }());
+    }
   }
 
   bool isFavorite(Track track) => _favorites.any((item) => item.id == track.id);
@@ -380,6 +567,10 @@ class AppController extends ChangeNotifier {
       if (_cacheLimitBytes < 64 * mib) {
         _cacheLimitBytes = defaultCacheLimitBytes();
       }
+      final storedPlaylist = _prefs?.getString(_kSelectedPlaylist) ?? '';
+      if (storedPlaylist.trim().isNotEmpty) {
+        _selectedPlaylistId = storedPlaylist.trim();
+      }
       final storedTheme = AppThemeId.fromStorage(_prefs?.getString(_kTheme));
       if (storedTheme != _themeId) {
         _themeId = storedTheme;
@@ -397,6 +588,7 @@ class AppController extends ChangeNotifier {
       );
 
       await _initializeAudioServices();
+      _applyLocalSnapshot();
 
       if (_savedServerUrl.isEmpty) {
         _log.info(ClientLogCategory.lifecycle, '尚未配置服务器地址，等待用户连接');
@@ -478,6 +670,21 @@ class AppController extends ChangeNotifier {
         _log.error(
           ClientLogCategory.cache,
           '音频缓存初始化失败: $_cacheError',
+          fields: <String, Object?>{'stack': stackTrace.toString()},
+        );
+      }
+    }
+    if (_metaCache == null) {
+      try {
+        final dir = await _cacheDirectoryProvider();
+        _metaCache = await OfflineMetadataCache.open(
+          directoryPath: p.join(dir.path, 'metadata'),
+          logger: _log,
+        );
+      } catch (e, stackTrace) {
+        _log.warn(
+          ClientLogCategory.cache,
+          '本地元数据缓存初始化失败: $e',
           fields: <String, Object?>{'stack': stackTrace.toString()},
         );
       }
@@ -658,10 +865,35 @@ class AppController extends ChangeNotifier {
   Future<void> _enterApp() async {
     final api = _api;
     if (api == null) return;
-    final boot = await api.bootstrap();
-    _applyBootstrapData(boot);
+    final previousStage = _stage;
+    _applyLocalSnapshot();
     _stage = AppStage.ready;
     _bootError = null;
+    notifyListeners();
+
+    Bootstrap boot;
+    try {
+      boot = await api.bootstrap();
+    } catch (e) {
+      if (!_disposed && _isNetworkError(e) && _hasLocalSnapshot) {
+        _log.warn(
+          ClientLogCategory.network,
+          '启动时无法连接服务器，使用本地缓存进入离线模式: ${_errorMessage(e, '网络不可用')}',
+        );
+        _enterOfflineMode('无法连接服务器，已使用本地缓存进入离线模式');
+        _startEvents();
+        unawaited(_loadTracks(_selectedPlaylistId, silent: true));
+        return;
+      }
+      if (!_disposed) {
+        _stage = previousStage;
+        notifyListeners();
+      }
+      rethrow;
+    }
+    if (_disposed) return;
+    final keptLocalPlayback = _player.track != null || _offlineMode;
+    _applyBootstrapData(boot);
     _log.info(
       ClientLogCategory.lifecycle,
       '进入主界面',
@@ -675,28 +907,120 @@ class AppController extends ChangeNotifier {
       },
     );
 
-    _applyPlayerState(boot.player, notify: false);
-    if (boot.player.target == OutputTarget.speaker &&
-        !boot.player.playing &&
-        isLan &&
-        bound) {
-      try {
-        final state = await api.setTarget(OutputTarget.local);
-        _applyPlayerState(state, notify: false);
-      } catch (e) {
-        // Keep the server state when the reset cannot be performed.
-        _log.debug(
-          ClientLogCategory.playback,
-          '启动时将输出目标重置为本机播放失败: $e',
-        );
+    if (!keptLocalPlayback) {
+      _applyPlayerState(boot.player, notify: false);
+      if (boot.player.target == OutputTarget.speaker &&
+          !boot.player.playing &&
+          isLan &&
+          bound) {
+        try {
+          final state = await api.setTarget(OutputTarget.local);
+          _applyPlayerState(state, notify: false);
+        } catch (e) {
+          // Keep the server state when the reset cannot be performed.
+          _log.debug(
+            ClientLogCategory.playback,
+            '启动时将输出目标重置为本机播放失败: $e',
+          );
+        }
       }
     }
     notifyListeners();
 
-    unawaited(_loadTracks(_selectedPlaylistId));
+    unawaited(_loadTracks(_selectedPlaylistId, silent: _tracks.isNotEmpty));
     unawaited(loadPlugins());
     unawaited(_requestNotificationPermission());
     _startEvents();
+  }
+
+  bool get _hasLocalSnapshot =>
+      _playlists.isNotEmpty ||
+      _favorites.isNotEmpty ||
+      _tracks.isNotEmpty ||
+      (_metaCache?.playlistTrackListCount ?? 0) > 0 ||
+      cachedCoverCount > 0 ||
+      cachedLyricCount > 0;
+
+  List<Track>? _localTracksForPlaylist(String playlistId) {
+    final meta = _metaCache;
+    if (meta == null) return null;
+    if (meta.hasPlaylistTracks(playlistId)) {
+      return meta.tracksForPlaylist(playlistId);
+    }
+    if (playlistId == 'favorites' && meta.favorites.isNotEmpty) {
+      return meta.favorites;
+    }
+    return null;
+  }
+
+  void _applyLocalSnapshot() {
+    final meta = _metaCache;
+    if (meta == null) return;
+    if (meta.playlists.isNotEmpty) {
+      _playlists = List<Playlist>.unmodifiable(meta.playlists);
+    }
+    if (meta.favorites.isNotEmpty) {
+      _favorites = List<Track>.unmodifiable(meta.favorites);
+    }
+    if (_playlists.isNotEmpty &&
+        !_playlists.any((playlist) => playlist.id == _selectedPlaylistId)) {
+      _selectedPlaylistId = _playlists.any((playlist) => playlist.id == 'all')
+          ? 'all'
+          : _playlists.first.id;
+    }
+    final cachedTracks = _localTracksForPlaylist(_selectedPlaylistId);
+    if (cachedTracks != null) {
+      _tracks = cachedTracks;
+      _tracksTotal = cachedTracks.length;
+      _tracksLoading = false;
+      _tracksError = null;
+    }
+  }
+
+  Future<void> _persistPlaylists() async {
+    final meta = _metaCache;
+    if (meta == null) return;
+    try {
+      await meta.savePlaylists(_playlists);
+      _notifyCacheStatsSoon();
+    } catch (e) {
+      _log.debug(ClientLogCategory.cache, '保存本地歌单缓存失败: $e');
+    }
+  }
+
+  Future<void> _persistFavorites() async {
+    final meta = _metaCache;
+    if (meta == null) return;
+    try {
+      await meta.saveFavorites(_favorites);
+      _notifyCacheStatsSoon();
+    } catch (e) {
+      _log.debug(ClientLogCategory.cache, '保存本地收藏缓存失败: $e');
+    }
+  }
+
+  Future<void> _persistPlaylistTracks(String playlistId, List<Track> tracks) async {
+    final meta = _metaCache;
+    if (meta == null) return;
+    try {
+      await meta.savePlaylistTracks(playlistId, tracks);
+      _notifyCacheStatsSoon();
+    } catch (e) {
+      _log.debug(ClientLogCategory.cache, '保存歌单曲目缓存失败: $e');
+    }
+  }
+
+  void _notifyCacheStatsSoon() {
+    if (_disposed) return;
+    _cacheStatsNotifyTimer?.cancel();
+    _cacheStatsNotifyTimer = Timer(const Duration(milliseconds: 120), () {
+      _cacheStatsNotifyTimer = null;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  Future<void> flushLocalCache() async {
+    await _metaCache?.flush();
   }
 
   void _applyBootstrapData(Bootstrap boot) {
@@ -710,8 +1034,8 @@ class AppController extends ChangeNotifier {
         ? const <String>['netease']
         : boot.onlineSources;
     _libraryStatus = boot.library.status;
-    _playlists = boot.library.playlists;
-    _favorites = boot.favorites;
+    _playlists = List<Playlist>.unmodifiable(boot.library.playlists);
+    _favorites = List<Track>.unmodifiable(boot.favorites);
     _devices = boot.devices;
     if (_playlists.isNotEmpty &&
         !_playlists.any((playlist) => playlist.id == _selectedPlaylistId)) {
@@ -719,6 +1043,8 @@ class AppController extends ChangeNotifier {
           ? 'all'
           : _playlists.first.id;
     }
+    unawaited(_persistPlaylists());
+    unawaited(_persistFavorites());
   }
 
   Future<AuthStatus?> refreshAuthStatus() async {
@@ -886,6 +1212,8 @@ class AppController extends ChangeNotifier {
     _searching = false;
     _realtimeConnected = false;
     _realtimeEverConnected = false;
+    _offlineMode = false;
+    _offlineResyncPending = false;
     _volumeOverride = null;
     _failedKey = null;
     _resetFailureTracking();
@@ -980,6 +1308,13 @@ class AppController extends ChangeNotifier {
       _realtimeConnected = true;
       _realtimeEverConnected = true;
       _log.info(ClientLogCategory.sse, '实时同步已连接');
+      if (_offlineMode) {
+        _offlineMode = false;
+        _offlineResyncPending = true;
+        _log.info(ClientLogCategory.network, '网络连接已恢复');
+        _emitToast('网络已恢复');
+        unawaited(_resyncPlayerToServer());
+      }
       notifyListeners();
     }
   }
@@ -988,6 +1323,14 @@ class AppController extends ChangeNotifier {
     if (generation != _eventsGeneration || _stage != AppStage.ready) return;
     if (_realtimeConnected) {
       _realtimeConnected = false;
+      notifyListeners();
+    }
+    if (!_offlineMode && !_disposed) {
+      _offlineMode = true;
+      _log.warn(
+        ClientLogCategory.network,
+        '实时连接已断开，切换到离线播放模式（仅可播放已完整缓存的歌曲）',
+      );
       notifyListeners();
     }
     if (_reconnectTimer != null) return;
@@ -1018,6 +1361,9 @@ class AppController extends ChangeNotifier {
       );
       return;
     }
+    if (event.event == 'player' && _offlineResyncPending) {
+      return;
+    }
     switch (event.event) {
       case 'player':
         _applyPlayerState(PlayerState.fromJson(json));
@@ -1032,7 +1378,8 @@ class AppController extends ChangeNotifier {
       case 'library':
         final library = LibraryEvent.fromJson(json);
         _libraryStatus = library.status;
-        _playlists = library.playlists;
+        _playlists = List<Playlist>.unmodifiable(library.playlists);
+        unawaited(_persistPlaylists());
         if (_playlists.isNotEmpty &&
             !_playlists.any((playlist) => playlist.id == _selectedPlaylistId)) {
           _selectedPlaylistId =
@@ -1088,6 +1435,12 @@ class AppController extends ChangeNotifier {
     if (changed) {
       _tracks = nextTracks;
       _favorites = nextFavorites;
+      if (_tracks.isNotEmpty) {
+        unawaited(_persistPlaylistTracks(_selectedPlaylistId, _tracks));
+      }
+      if (_favorites.isNotEmpty) {
+        unawaited(_persistFavorites());
+      }
     }
     final player = _player;
     if (player.track != null) {
@@ -1104,7 +1457,8 @@ class AppController extends ChangeNotifier {
     if (api == null) return;
     try {
       final favs = await api.favorites();
-      _favorites = favs;
+      _favorites = List<Track>.unmodifiable(favs);
+      unawaited(_persistFavorites());
     } catch (e) {
       // Keep the previous favorites if the refresh fails.
       _log.debug(ClientLogCategory.library, '刷新收藏列表失败，保留原数据: $e');
@@ -1123,11 +1477,29 @@ class AppController extends ChangeNotifier {
     if (playlistId == _selectedPlaylistId && _tracks.isNotEmpty) return;
     _selectedPlaylistId = playlistId;
     _libraryFilter = '';
-    _tracks = const <Track>[];
-    _tracksError = null;
-    _tracksLoading = true;
+    final cached = _localTracksForPlaylist(playlistId);
+    final cachedHas = cached != null;
+    if (cachedHas) {
+      _tracks = cached;
+      _tracksTotal = cached.length;
+      _tracksLoading = false;
+      _tracksError = null;
+    } else {
+      _tracks = const <Track>[];
+      _tracksTotal = 0;
+      _tracksError = null;
+      _tracksLoading = !_offlineMode;
+    }
+    unawaited(_prefs?.setString(_kSelectedPlaylist, playlistId));
+    if (_offlineMode) {
+      if (!cachedHas) {
+        _tracksError = '当前离线，这个歌单还没有本地缓存';
+      }
+      notifyListeners();
+      return;
+    }
     notifyListeners();
-    unawaited(_loadTracks(playlistId));
+    unawaited(_loadTracks(playlistId, silent: cachedHas));
   }
 
   void setLibraryFilter(String value) {
@@ -1139,6 +1511,19 @@ class AppController extends ChangeNotifier {
   Future<void> _loadTracks(String playlistId, {bool silent = false}) async {
     final api = _api;
     if (api == null) return;
+    if (_offlineMode) {
+      if (!silent) {
+        final cached = _localTracksForPlaylist(playlistId);
+        if (cached != null) {
+          _tracks = cached;
+          _tracksTotal = cached.length;
+          _tracksError = null;
+          _tracksLoading = false;
+          notifyListeners();
+        }
+      }
+      return;
+    }
     final seq = ++_tracksRequestSeq;
     if (!silent) {
       _tracksLoading = true;
@@ -1148,12 +1533,13 @@ class AppController extends ChangeNotifier {
     try {
       final response = await api.libraryTracks(playlistId);
       if (seq != _tracksRequestSeq || _disposed) return;
-      _tracks = response.tracks;
+      _tracks = List<Track>.unmodifiable(response.tracks);
       _tracksTotal = response.total > 0
           ? response.total
           : response.tracks.length;
       _tracksError = null;
       _syncTrackMediaMetadata();
+      unawaited(_persistPlaylistTracks(playlistId, _tracks));
       _log.debug(
         ClientLogCategory.library,
         '曲库歌曲列表已加载',
@@ -1165,6 +1551,30 @@ class AppController extends ChangeNotifier {
       );
     } catch (e) {
       if (seq != _tracksRequestSeq || _disposed) return;
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        final cached = _localTracksForPlaylist(playlistId);
+        _log.warn(
+          ClientLogCategory.library,
+          '网络不可用，加载曲库歌曲失败',
+          fields: <String, Object?>{
+            'playlist_id': playlistId,
+            'has_local_cache': cached != null,
+          },
+        );
+        if (!silent) {
+          if (cached != null) {
+            _tracks = cached;
+            _tracksTotal = cached.length;
+            _tracksError = null;
+          } else {
+            _tracks = const <Track>[];
+            _tracksTotal = 0;
+            _tracksError = '当前离线，且这个歌单没有本地缓存';
+          }
+        }
+        return;
+      }
       if (silent) {
         _log.debug(
           ClientLogCategory.library,
@@ -1225,6 +1635,7 @@ class AppController extends ChangeNotifier {
   /// currently selected playlist no longer exists.
   void _replacePlaylists(List<Playlist> next, {bool notify = true}) {
     _playlists = List<Playlist>.unmodifiable(next);
+    unawaited(_persistPlaylists());
     if (_playlists.isNotEmpty &&
         !_playlists.any((playlist) => playlist.id == _selectedPlaylistId)) {
       _selectedPlaylistId = _playlists.any((playlist) => playlist.id == 'all')
@@ -1310,6 +1721,7 @@ class AppController extends ChangeNotifier {
     if (api == null) throw ApiError('尚未连接服务器', 0);
     final playlists = await api.deleteFolderPlaylist(id);
     if (_disposed) return;
+    unawaited(_metaCache?.removePlaylistTracks(id));
     final removedSelected = _selectedPlaylistId == id;
     if (removedSelected) {
       _selectedPlaylistId = playlists.any((playlist) => playlist.id == 'all')
@@ -1416,7 +1828,8 @@ class AppController extends ChangeNotifier {
     final adding = !isFavorite(track);
     try {
       final list = await api.toggleFavorite(track, adding);
-      _favorites = list;
+      _favorites = List<Track>.unmodifiable(list);
+      unawaited(_persistFavorites());
       if (_selectedPlaylistId == 'favorites') {
         unawaited(_loadTracks('favorites', silent: true));
       }
@@ -1648,7 +2061,7 @@ class AppController extends ChangeNotifier {
   void _prefetchNextTrack(PlayerState state) {
     final cache = _cache;
     final api = _api;
-    if (cache == null || api == null || !state.playing) return;
+    if (cache == null || api == null || _offlineMode || !state.playing) return;
     final queue = state.queue;
     if (queue.isEmpty) return;
     var nextIndex = state.index + 1;
@@ -1745,6 +2158,12 @@ class AppController extends ChangeNotifier {
       if (engine == null) {
         throw CacheDownloadException('当前设备不支持音频播放');
       }
+      if (_offlineMode && !cache.isCached(track)) {
+        throw CacheDownloadException(
+          '当前网络不可用，只能播放已完整缓存的歌曲',
+          network: true,
+        );
+      }
       var streamStarted = false;
 
       Future<bool> startStream(
@@ -1802,6 +2221,7 @@ class AppController extends ChangeNotifier {
           _lastSyncAt = DateTime.now();
           streamStarted = true;
           _failedTrackIds.clear();
+          _prefetchTrackMetadata(track);
           final latest = _player;
           if (latest.target == OutputTarget.local &&
               _playbackKey(latest) == key &&
@@ -1949,6 +2369,7 @@ class AppController extends ChangeNotifier {
         );
         await cache.remove(result.entry.key);
         if (generation != _prepareGeneration || _preparingKey != key) return;
+        if (_offlineMode) rethrow;
         if (_player.target != OutputTarget.local ||
             _player.track == null ||
             _playbackKey(_player) != key) {
@@ -1994,6 +2415,7 @@ class AppController extends ChangeNotifier {
           : result.entry.contentType;
       _loadedFromCache = result.cacheHit;
       _failedTrackIds.clear();
+      _prefetchTrackMetadata(track);
       _preparingKey = null;
       _preparingTrack = null;
       _preparingReceived = 0;
@@ -2051,6 +2473,9 @@ class AppController extends ChangeNotifier {
         _api?.clearSession();
         _handleUnauthorized();
         return;
+      }
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
       }
       _handlePlaybackFailure(
         key,
@@ -2185,6 +2610,7 @@ class AppController extends ChangeNotifier {
     int intent,
   ) async {
     if (_failedTrackIds.isEmpty) return _FailureSkipOutcome.invalidated;
+    if (_offlineMode) return _advanceOfflineAfterFailure(intent);
     final uniqueQueueIds = _player.queue.map((entry) => entry.id).toSet();
     final attempts = max(3, uniqueQueueIds.length * 2 + 1);
     for (var attempt = 0; attempt < attempts; attempt++) {
@@ -2194,7 +2620,16 @@ class AppController extends ChangeNotifier {
           !identical(_api, api)) {
         return _FailureSkipOutcome.invalidated;
       }
-      final state = await api.next(auto: false);
+      PlayerState state;
+      try {
+        state = await api.next(auto: false);
+      } catch (e) {
+        if (_isNetworkError(e)) {
+          _enterOfflineMode();
+          return _advanceOfflineAfterFailure(intent);
+        }
+        rethrow;
+      }
       if (_disposed ||
           intent != _playbackIntent ||
           _stage != AppStage.ready ||
@@ -2242,11 +2677,70 @@ class AppController extends ChangeNotifier {
     return _FailureSkipOutcome.stopped;
   }
 
+  _FailureSkipOutcome _advanceOfflineAfterFailure(int intent) {
+    if (_disposed || intent != _playbackIntent) {
+      return _FailureSkipOutcome.invalidated;
+    }
+    final queue = _player.queue;
+    if (queue.isEmpty) {
+      _applyPlayerState(
+        _player.copyWith(playing: false, position: 0, updatedAt: _nowIso()),
+      );
+      return _FailureSkipOutcome.stopped;
+    }
+    final allowWrap = _player.mode != PlayMode.sequence;
+    final length = queue.length;
+    final start = _player.index.clamp(0, length - 1);
+    for (var step = 1; step <= length; step++) {
+      var index = start + step;
+      if (allowWrap) {
+        index = index % length;
+      } else if (index >= length) {
+        break;
+      }
+      final candidate = queue[index];
+      if (_failedTrackIds.contains(candidate.id)) continue;
+      if (!isTrackCached(candidate)) continue;
+      _applyLocalPlayingTrack(candidate, queue, index);
+      _lastAppliedSkipTrackId = candidate.id;
+      _log.info(
+        ClientLogCategory.playback,
+        '离线模式下跳过失败歌曲，继续播放已缓存歌曲',
+        fields: <String, Object?>{
+          'track_id': candidate.id,
+          'title': candidate.title,
+        },
+      );
+      return _FailureSkipOutcome.applied;
+    }
+    _log.info(
+      ClientLogCategory.playback,
+      '离线模式下没有其他已完整缓存的歌曲，停止播放',
+    );
+    _applyPlayerState(
+      _player.copyWith(playing: false, position: 0, updatedAt: _nowIso()),
+    );
+    return _FailureSkipOutcome.stopped;
+  }
+
   Future<void> _pauseServerAfterFailure() async {
+    if (_offlineMode) {
+      _applyPlayerState(
+        _player.copyWith(playing: false, updatedAt: _nowIso()),
+      );
+      return;
+    }
     try {
       final state = await _api?.pause();
       if (state != null && !_disposed) _applyPlayerState(state);
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _applyPlayerState(
+          _player.copyWith(playing: false, updatedAt: _nowIso()),
+        );
+        return;
+      }
       // Ignore; the failure toast is already visible.
       _log.debug(ClientLogCategory.playback, '播放失败后暂停服务端状态失败: $e');
     }
@@ -2366,15 +2860,296 @@ class AppController extends ChangeNotifier {
     unawaited(_handleAutoNext());
   }
 
+  bool _isNetworkError(Object error) {
+    if (error is ApiError) return error.status == 0;
+    if (error is CacheDownloadException) return error.network;
+    if (error is SocketException ||
+        error is TimeoutException ||
+        error is http.ClientException) {
+      return true;
+    }
+    return false;
+  }
+
+  String _nowIso() => DateTime.now().toIso8601String();
+
+  void _enterOfflineMode([String? message]) {
+    if (_offlineMode || _disposed) return;
+    _offlineMode = true;
+    _log.warn(
+      ClientLogCategory.network,
+      message ?? '网络不可用，切换到离线播放模式（仅可播放已完整缓存的歌曲）',
+    );
+    _emitToast(message ?? '网络不可用，仅可播放已完整缓存的歌曲');
+    notifyListeners();
+  }
+
+  void _applyLocalPlayingTrack(
+    Track track,
+    List<Track> queue,
+    int index, {
+    bool playing = true,
+    double? position,
+  }) {
+    final current = _player;
+    _applyPlayerState(
+      PlayerState(
+        target: OutputTarget.local,
+        deviceDid: current.deviceDid,
+        playing: playing,
+        track: track,
+        queue: queue,
+        index: index,
+        mode: current.mode,
+        volume: displayVolume,
+        position: position ?? 0,
+        duration: track.duration,
+        playToken: current.playToken + 1,
+        updatedAt: _nowIso(),
+      ),
+    );
+  }
+
+  int? _nextOfflinePlayableIndex({
+    required int fromIndex,
+    required int direction,
+    required bool allowWrap,
+    bool allowCurrentWhenOnly = true,
+  }) {
+    final queue = _player.queue;
+    final length = queue.length;
+    if (length == 0) return null;
+    final start = fromIndex.clamp(0, length - 1);
+    for (var step = 1; step <= length; step++) {
+      var index = start + direction * step;
+      if (allowWrap) {
+        index = ((index % length) + length) % length;
+      } else if (index < 0 || index >= length) {
+        return null;
+      }
+      if (index == start) {
+        if (step < length) continue;
+        if (!allowCurrentWhenOnly) return null;
+      }
+      final candidate = queue[index];
+      if (_failedTrackIds.contains(candidate.id)) continue;
+      if (!isTrackCached(candidate)) continue;
+      return index;
+    }
+    return null;
+  }
+
+  int? _selectOfflineAutoNextIndex() {
+    final queue = _player.queue;
+    if (queue.isEmpty) return null;
+    final current = _player.track;
+    if (_player.mode == PlayMode.repeatOne) {
+      if (current == null ||
+          _failedTrackIds.contains(current.id) ||
+          !isTrackCached(current)) {
+        return null;
+      }
+      return _player.index.clamp(0, queue.length - 1);
+    }
+    if (_player.mode == PlayMode.shuffle) {
+      final candidates = <int>[];
+      for (var i = 0; i < queue.length; i++) {
+        final track = queue[i];
+        if (track.id == current?.id) continue;
+        if (_failedTrackIds.contains(track.id)) continue;
+        if (!isTrackCached(track)) continue;
+        candidates.add(i);
+      }
+      if (candidates.isEmpty) return null;
+      return candidates[Random().nextInt(candidates.length)];
+    }
+    return _nextOfflinePlayableIndex(
+      fromIndex: _player.index,
+      direction: 1,
+      allowWrap: _player.mode == PlayMode.repeatAll,
+      allowCurrentWhenOnly: _player.mode == PlayMode.repeatAll,
+    );
+  }
+
+  bool _playOfflineIndex(int index, {bool notifyError = true}) {
+    final queue = _player.queue;
+    if (index < 0 || index >= queue.length) return false;
+    final track = queue[index];
+    if (_failedTrackIds.contains(track.id) || !isTrackCached(track)) {
+      if (notifyError) {
+        _emitToast('当前网络不可用，只能播放已完整缓存的歌曲', error: true);
+      }
+      return false;
+    }
+    _applyLocalPlayingTrack(track, queue, index);
+    return true;
+  }
+
+  void _playTrackOffline(
+    Track track,
+    List<Track> queue,
+    int index,
+    OutputTarget requestedTarget,
+  ) {
+    if (requestedTarget == OutputTarget.speaker) {
+      _log.warn(
+        ClientLogCategory.playback,
+        '离线模式下无法控制小爱音箱，已切换为本机播放',
+      );
+    }
+    if (!isTrackCached(track)) {
+      _emitToast('当前网络不可用，只能播放已完整缓存的歌曲', error: true);
+      return;
+    }
+    _applyLocalPlayingTrack(track, queue, index);
+  }
+
+  bool _offlineAutoNext() {
+    final index = _selectOfflineAutoNextIndex();
+    if (index != null) {
+      _log.info(
+        ClientLogCategory.playback,
+        '离线模式自动切换到下一首已缓存歌曲',
+        fields: <String, Object?>{
+          'track_id': _player.queue[index].id,
+          'title': _player.queue[index].title,
+        },
+      );
+      _playOfflineIndex(index, notifyError: false);
+      return true;
+    }
+    _log.info(ClientLogCategory.playback, '离线模式下没有可继续播放的已缓存歌曲，停止播放');
+    _applyPlayerState(
+      _player.copyWith(
+        playing: false,
+        position: 0,
+        updatedAt: _nowIso(),
+      ),
+    );
+    return false;
+  }
+
+  Future<void> _resumeLocalOffline() async {
+    final track = _player.track;
+    if (track == null || !isTrackCached(track)) {
+      _emitToast('当前网络不可用，只能播放已完整缓存的歌曲', error: true);
+      return;
+    }
+    _backgroundPlaybackStopped = false;
+    _failedKey = null;
+    final duration = displayDuration;
+    var position = _loadedKey != null ? _localPosition : _player.position;
+    if (duration > 0 && position >= duration - 0.5) {
+      position = 0;
+      _localPosition = 0;
+      if (_loadedKey != null) {
+        await _seekEngine(Duration.zero);
+      }
+    }
+    _applyPlayerState(
+      _player.copyWith(
+        target: OutputTarget.local,
+        playing: true,
+        position: position,
+        updatedAt: _nowIso(),
+      ),
+    );
+  }
+
+  void _pauseLocalOffline() {
+    final track = _player.track;
+    if (track == null ||
+        _player.target != OutputTarget.local ||
+        (_loadedKey == null && !isTrackCached(track))) {
+      _emitToast('当前网络不可用，只能播放已完整缓存的歌曲', error: true);
+      return;
+    }
+    _applyPlayerState(
+      _player.copyWith(playing: false, updatedAt: _nowIso()),
+    );
+  }
+
+  void _stopLocalOffline() {
+    _applyPlayerState(
+      _player.copyWith(
+        playing: false,
+        position: 0,
+        updatedAt: _nowIso(),
+      ),
+    );
+  }
+
+  Future<void> _resyncPlayerToServer() async {
+    final api = _api;
+    if (api == null || _disposed) {
+      _offlineResyncPending = false;
+      return;
+    }
+    final player = _player;
+    final track = player.track;
+    try {
+      if (track != null && player.target == OutputTarget.local) {
+        var state = await api.play(
+          track: track,
+          queue: player.queue,
+          index: player.index,
+          target: OutputTarget.local,
+          deviceDid: '',
+        );
+        if (!player.playing) {
+          state = await api.pause();
+        } else {
+          final position = _loadedKey != null ? _localPosition : player.position;
+          if (position > 0.5) {
+            state = await api.seek(position);
+          }
+        }
+        if (displayVolume != player.volume) {
+          state = await api.setVolume(displayVolume);
+        }
+        if (state.mode != player.mode) {
+          await api.setMode(player.mode);
+        }
+      }
+    } catch (e) {
+      if (_isNetworkError(e)) {
+        _offlineMode = true;
+      }
+      _log.debug(ClientLogCategory.playback, '网络恢复后同步播放状态失败: $e');
+    } finally {
+      _offlineResyncPending = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> _handleAutoNext() async {
     if (_autoNextPending) return;
     _autoNextPending = true;
     notifyListeners();
     try {
-      final state = await _api?.next(auto: true);
-      if (state != null && !_disposed) {
-        _applyPlayerState(state);
-        _log.debug(ClientLogCategory.playback, '自动切歌成功');
+      if (_offlineMode) {
+        _offlineAutoNext();
+        return;
+      }
+      final api = _api;
+      if (api == null) {
+        _enterOfflineMode();
+        _offlineAutoNext();
+        return;
+      }
+      try {
+        final state = await api.next(auto: true);
+        if (!_disposed) {
+          _applyPlayerState(state);
+          _log.debug(ClientLogCategory.playback, '自动切歌成功');
+        }
+      } catch (e) {
+        if (_isNetworkError(e)) {
+          _enterOfflineMode();
+          _offlineAutoNext();
+          return;
+        }
+        rethrow;
       }
     } catch (e) {
       if (!_disposed) {
@@ -2424,6 +3199,10 @@ class AppController extends ChangeNotifier {
       },
     );
     try {
+      if (_offlineMode) {
+        _playTrackOffline(requestedTrack, queue, safeIndex, target);
+        return;
+      }
       final state = await api.play(
         track: requestedTrack,
         queue: queue,
@@ -2433,6 +3212,19 @@ class AppController extends ChangeNotifier {
       );
       _applyPlayerState(state);
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _log.warn(
+          ClientLogCategory.playback,
+          '播放请求网络不可用，尝试离线播放已缓存歌曲',
+          fields: <String, Object?>{
+            'track_id': requestedTrack.id,
+            'title': requestedTrack.title,
+          },
+        );
+        _playTrackOffline(requestedTrack, queue, safeIndex, target);
+        return;
+      }
       _log.error(
         ClientLogCategory.playback,
         '播放请求失败: ${_errorMessage(e, '播放失败')}',
@@ -2457,15 +3249,34 @@ class AppController extends ChangeNotifier {
         : (_settings.playlistPlayMode == 'repeat_all'
               ? PlayMode.repeatAll
               : PlayMode.shuffle);
+    final randomStart = shuffle || _settings.playlistStartMode != 'first';
+    final startIndex = randomStart ? Random().nextInt(list.length) : 0;
+    if (_offlineMode) {
+      if (_player.mode != desiredMode) {
+        _applyPlayerState(
+          _player.copyWith(mode: desiredMode, updatedAt: _nowIso()),
+        );
+      }
+      await playTrack(list, startIndex);
+      return;
+    }
     try {
       if (_player.mode != desiredMode) {
         final state = await api.setMode(desiredMode);
         _applyPlayerState(state);
       }
-      final randomStart = shuffle || _settings.playlistStartMode != 'first';
-      final startIndex = randomStart ? Random().nextInt(list.length) : 0;
       await playTrack(list, startIndex);
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        if (_player.mode != desiredMode) {
+          _applyPlayerState(
+            _player.copyWith(mode: desiredMode, updatedAt: _nowIso()),
+          );
+        }
+        await playTrack(list, startIndex);
+        return;
+      }
       _log.error(ClientLogCategory.playback, '播放列表失败: $e');
       _emitToast(_errorMessage(e, '播放失败'), error: true);
     }
@@ -2494,9 +3305,18 @@ class AppController extends ChangeNotifier {
     final api = _api;
     if (api == null) return;
     _resetFailureTracking();
+    if (_offlineMode) {
+      _pauseLocalOffline();
+      return;
+    }
     try {
       _applyPlayerState(await api.pause());
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _pauseLocalOffline();
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '暂停播放失败: $e');
       _emitToast(_errorMessage(e, '播放控制失败'), error: true);
     }
@@ -2506,6 +3326,10 @@ class AppController extends ChangeNotifier {
     final api = _api;
     if (api == null) return;
     _resetFailureTracking();
+    if (_offlineMode) {
+      await _resumeLocalOffline();
+      return;
+    }
     try {
       _backgroundPlaybackStopped = false;
       _failedKey = null;
@@ -2528,6 +3352,11 @@ class AppController extends ChangeNotifier {
       }
       _applyPlayerState(await api.resume());
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        await _resumeLocalOffline();
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '恢复播放失败: $e');
       _emitToast(_errorMessage(e, '播放控制失败'), error: true);
     }
@@ -2537,9 +3366,38 @@ class AppController extends ChangeNotifier {
     final api = _api;
     if (api == null) return;
     _resetFailureTracking();
+    if (_offlineMode) {
+      final index = _nextOfflinePlayableIndex(
+        fromIndex: _player.index,
+        direction: 1,
+        allowWrap: _player.mode != PlayMode.sequence,
+        allowCurrentWhenOnly: _player.mode == PlayMode.repeatAll,
+      );
+      if (index == null) {
+        _emitToast('当前没有更多已完整缓存的歌曲', error: true);
+        return;
+      }
+      _playOfflineIndex(index);
+      return;
+    }
     try {
       _applyPlayerState(await api.next(auto: false));
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        final index = _nextOfflinePlayableIndex(
+          fromIndex: _player.index,
+          direction: 1,
+          allowWrap: _player.mode != PlayMode.sequence,
+          allowCurrentWhenOnly: _player.mode == PlayMode.repeatAll,
+        );
+        if (index != null) {
+          _playOfflineIndex(index);
+        } else {
+          _emitToast('当前没有更多已完整缓存的歌曲', error: true);
+        }
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '切到下一首失败: $e');
       _emitToast(_errorMessage(e, '切歌失败'), error: true);
     }
@@ -2549,12 +3407,52 @@ class AppController extends ChangeNotifier {
     final api = _api;
     if (api == null) return;
     _resetFailureTracking();
+    if (_offlineMode) {
+      _offlinePrevious();
+      return;
+    }
     try {
       _applyPlayerState(await api.prev());
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _offlinePrevious();
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '切到上一首失败: $e');
       _emitToast(_errorMessage(e, '切歌失败'), error: true);
     }
+  }
+
+  void _offlinePrevious() {
+    final current = _player.track;
+    if (current != null && _localPosition > 3 && isTrackCached(current)) {
+      _applyLocalPlayingTrack(
+        current,
+        _player.queue,
+        _player.index.clamp(0, max(0, _player.queue.length - 1)),
+      );
+      return;
+    }
+    final index = _nextOfflinePlayableIndex(
+      fromIndex: _player.index,
+      direction: -1,
+      allowWrap: _player.mode != PlayMode.sequence,
+      allowCurrentWhenOnly: false,
+    );
+    if (index == null) {
+      if (current != null && isTrackCached(current)) {
+        _applyLocalPlayingTrack(
+          current,
+          _player.queue,
+          _player.index.clamp(0, max(0, _player.queue.length - 1)),
+        );
+      } else {
+        _emitToast('当前没有可播放的已完整缓存歌曲', error: true);
+      }
+      return;
+    }
+    _playOfflineIndex(index);
   }
 
   Future<void> stop() async {
@@ -2562,9 +3460,18 @@ class AppController extends ChangeNotifier {
     if (api == null) return;
     _resetFailureTracking();
     _backgroundPlaybackStopped = true;
+    if (_offlineMode) {
+      _stopLocalOffline();
+      return;
+    }
     try {
       _applyPlayerState(await api.stop());
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _stopLocalOffline();
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '停止播放失败: $e');
       _backgroundPlaybackStopped = false;
       _syncBackgroundPlayback(force: true);
@@ -2575,9 +3482,21 @@ class AppController extends ChangeNotifier {
   Future<void> cycleMode() async {
     final api = _api;
     if (api == null) return;
+    final nextMode = _player.mode.next;
+    if (_offlineMode) {
+      _applyPlayerState(_player.copyWith(mode: nextMode, updatedAt: _nowIso()));
+      return;
+    }
     try {
-      _applyPlayerState(await api.setMode(_player.mode.next));
+      _applyPlayerState(await api.setMode(nextMode));
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _applyPlayerState(
+          _player.copyWith(mode: nextMode, updatedAt: _nowIso()),
+        );
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '切换播放模式失败: $e');
       _emitToast(_errorMessage(e, '切换播放模式失败'), error: true);
     }
@@ -2602,9 +3521,22 @@ class AppController extends ChangeNotifier {
       await _seekEngine(Duration(milliseconds: (clamped * 1000).round()));
     }
     _lastSyncAt = DateTime.now();
+    if (_offlineMode) {
+      _applyPlayerState(
+        _player.copyWith(position: clamped, updatedAt: _nowIso()),
+      );
+      return;
+    }
     try {
       _applyPlayerState(await api.seek(clamped));
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _applyPlayerState(
+          _player.copyWith(position: clamped, updatedAt: _nowIso()),
+        );
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '调整播放进度失败: $e');
       _emitToast(_errorMessage(e, '调整进度失败'), error: true);
     }
@@ -2622,6 +3554,13 @@ class AppController extends ChangeNotifier {
     _volumeDebounce = Timer(const Duration(milliseconds: 240), () async {
       final pending = _volumeOverride;
       if (pending == null) return;
+      if (_offlineMode) {
+        _volumeOverride = null;
+        _applyPlayerState(
+          _player.copyWith(volume: pending, updatedAt: _nowIso()),
+        );
+        return;
+      }
       try {
         final state = await _api?.setVolume(pending);
         if (seq != _volumeSeq || state == null) return;
@@ -2630,6 +3569,13 @@ class AppController extends ChangeNotifier {
       } catch (e) {
         if (seq != _volumeSeq) return;
         _volumeOverride = null;
+        if (_isNetworkError(e)) {
+          _enterOfflineMode();
+          _applyPlayerState(
+            _player.copyWith(volume: pending, updatedAt: _nowIso()),
+          );
+          return;
+        }
         notifyListeners();
         _log.warn(ClientLogCategory.playback, '设置音量失败: $e');
         _emitToast(_errorMessage(e, '设置音量失败'), error: true);
@@ -2673,6 +3619,16 @@ class AppController extends ChangeNotifier {
       return;
     }
     _resetFailureTracking();
+    if (_offlineMode) {
+      if (target == OutputTarget.speaker) {
+        _emitToast('离线模式下无法控制小爱音箱', error: true);
+        return;
+      }
+      _applyPlayerState(
+        _player.copyWith(target: OutputTarget.local, updatedAt: _nowIso()),
+      );
+      return;
+    }
     try {
       final state = await api.setTarget(
         target,
@@ -2700,6 +3656,13 @@ class AppController extends ChangeNotifier {
         _emitToast('已切换为本机播放');
       }
     } catch (e) {
+      if (_isNetworkError(e) && target == OutputTarget.local) {
+        _enterOfflineMode();
+        _applyPlayerState(
+          _player.copyWith(target: OutputTarget.local, updatedAt: _nowIso()),
+        );
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '切换输出设备失败: $e');
       _emitToast(_errorMessage(e, '切换输出设备失败'), error: true);
     }
@@ -2707,24 +3670,133 @@ class AppController extends ChangeNotifier {
 
   Future<void> removeFromQueue(int index) async {
     _resetFailureTracking();
+    if (_offlineMode) {
+      _removeFromQueueOffline(index);
+      return;
+    }
     try {
       final state = await _api?.removeFromQueue(index);
       if (state != null) _applyPlayerState(state);
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _removeFromQueueOffline(index);
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '移除队列歌曲失败: $e');
       _emitToast(_errorMessage(e, '移除队列歌曲失败'), error: true);
     }
   }
 
+  void _removeFromQueueOffline(int index) {
+    final current = _player;
+    if (index < 0 || index >= current.queue.length) {
+      _applyPlayerState(
+        current.copyWith(queue: const <Track>[], index: 0, updatedAt: _nowIso()),
+      );
+      return;
+    }
+    final queue = List<Track>.from(current.queue)..removeAt(index);
+    if (queue.isEmpty) {
+      _applyPlayerState(
+        PlayerState(
+          target: OutputTarget.local,
+          deviceDid: current.deviceDid,
+          playing: false,
+          track: null,
+          queue: const <Track>[],
+          index: 0,
+          mode: current.mode,
+          volume: displayVolume,
+          position: 0,
+          duration: 0,
+          playToken: current.playToken + 1,
+          updatedAt: _nowIso(),
+        ),
+      );
+      return;
+    }
+    if (index == current.index) {
+      final nextIndex = index.clamp(0, queue.length - 1);
+      final nextTrack = queue[nextIndex];
+      if (nextTrack.id == current.track?.id) {
+        _applyPlayerState(
+          current.copyWith(
+            queue: queue,
+            index: nextIndex,
+            updatedAt: _nowIso(),
+          ),
+        );
+      } else if (isTrackCached(nextTrack)) {
+        _applyLocalPlayingTrack(
+          nextTrack,
+          queue,
+          nextIndex,
+          playing: current.playing,
+        );
+      } else {
+        _applyPlayerState(
+          current.copyWith(
+            queue: queue,
+            index: nextIndex,
+            track: nextTrack,
+            playing: false,
+            position: 0,
+            duration: nextTrack.duration,
+            playToken: current.playToken + 1,
+            updatedAt: _nowIso(),
+          ),
+        );
+      }
+      return;
+    }
+    _applyPlayerState(
+      current.copyWith(
+        queue: queue,
+        index: index < current.index ? current.index - 1 : current.index,
+        updatedAt: _nowIso(),
+      ),
+    );
+  }
+
   Future<void> clearQueue() async {
     _resetFailureTracking();
+    if (_offlineMode) {
+      _clearQueueOffline();
+      return;
+    }
     try {
       final state = await _api?.clearQueue();
       if (state != null) _applyPlayerState(state);
     } catch (e) {
+      if (_isNetworkError(e)) {
+        _enterOfflineMode();
+        _clearQueueOffline();
+        return;
+      }
       _log.warn(ClientLogCategory.playback, '清空队列失败: $e');
       _emitToast(_errorMessage(e, '清空队列失败'), error: true);
     }
+  }
+
+  void _clearQueueOffline() {
+    final current = _player;
+    _applyPlayerState(
+      PlayerState(
+        target: OutputTarget.local,
+        deviceDid: current.deviceDid,
+        playing: false,
+        track: null,
+        queue: const <Track>[],
+        index: 0,
+        mode: current.mode,
+        volume: displayVolume,
+        position: 0,
+        duration: 0,
+        playToken: current.playToken + 1,
+        updatedAt: _nowIso(),
+      ),
+    );
   }
 
   // --- Progress / cache management -----------------------------------------
@@ -2907,22 +3979,31 @@ class AppController extends ChangeNotifier {
 
   Future<void> clearCache() async {
     final cache = _cache;
-    if (cache == null || _cacheClearing) return;
+    final meta = _metaCache;
+    if ((cache == null && meta == null) || _cacheClearing) return;
     _cacheClearing = true;
+    _cacheStatsNotifyTimer?.cancel();
+    _cacheStatsNotifyTimer = null;
     notifyListeners();
     _log.info(
       ClientLogCategory.cache,
-      '用户清理本机音频缓存',
-      fields: <String, Object?>{'entries': cache.count},
+      '用户清理本机缓存',
+      fields: <String, Object?>{
+        'entries': cache?.count ?? 0,
+        'covers': meta?.coverCount ?? 0,
+        'lyrics': meta?.lyricCount ?? 0,
+        'playlists': meta?.playlistCount ?? 0,
+      },
     );
     try {
-      await cache.clear();
+      await cache?.clear();
+      await meta?.clearAll();
       _loadedFromCache = false;
-      _emitToast('本机音频缓存已清理');
+      _emitToast('本机缓存已清理');
     } catch (e, stackTrace) {
       _log.error(
         ClientLogCategory.cache,
-        '清理本机音频缓存失败: $e',
+        '清理本机缓存失败: $e',
         fields: <String, Object?>{'stack': stackTrace.toString()},
       );
       rethrow;
@@ -3006,6 +4087,8 @@ class AppController extends ChangeNotifier {
     _progressTicker = null;
     _libraryReloadTimer?.cancel();
     _volumeDebounce?.cancel();
+    _cacheStatsNotifyTimer?.cancel();
+    _cacheStatsNotifyTimer = null;
     _eventsSub?.cancel();
     _enginePositionSub?.cancel();
     _engineDurationSub?.cancel();
@@ -3030,8 +4113,11 @@ class AppController extends ChangeNotifier {
     unawaited(_backgroundPlayback.stop());
     _reconnectTimer?.cancel();
     _progressTicker?.cancel();
+    _progressTicker = null;
     _libraryReloadTimer?.cancel();
     _volumeDebounce?.cancel();
+    _cacheStatsNotifyTimer?.cancel();
+    _cacheStatsNotifyTimer = null;
     _eventsSub?.cancel();
     _enginePositionSub?.cancel();
     _engineDurationSub?.cancel();
@@ -3039,6 +4125,7 @@ class AppController extends ChangeNotifier {
     _engineSpectrumSub?.cancel();
     _api?.close();
     _cacheClient?.close();
+    unawaited(_metaCache?.flush());
     unawaited(_engine?.dispose());
     progressNotifier.dispose();
     spectrumNotifier.dispose();

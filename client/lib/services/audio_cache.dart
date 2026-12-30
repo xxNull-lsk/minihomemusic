@@ -18,11 +18,17 @@ typedef CacheUriResolver = Uri? Function(String raw);
 typedef CacheHeadersProvider = Map<String, String> Function();
 
 class CacheDownloadException implements Exception {
-  CacheDownloadException(this.message, {this.statusCode, this.aborted = false});
+  CacheDownloadException(
+    this.message, {
+    this.statusCode,
+    this.aborted = false,
+    this.network = false,
+  });
 
   final String message;
   final int? statusCode;
   final bool aborted;
+  final bool network;
 
   @override
   String toString() => message;
@@ -524,11 +530,17 @@ class AudioCache {
           .send(request)
           .timeout(const Duration(seconds: 45));
     } on TimeoutException {
-      throw CacheDownloadException('连接音频服务器超时，请稍后重试');
+      throw CacheDownloadException(
+        '连接音频服务器超时，请稍后重试',
+        network: true,
+      );
     } on SocketException {
-      throw CacheDownloadException('无法连接音频服务器，请检查网络');
+      throw CacheDownloadException(
+        '无法连接音频服务器，请检查网络',
+        network: true,
+      );
     } on http.ClientException {
-      throw CacheDownloadException('音频下载失败，请检查网络');
+      throw CacheDownloadException('音频下载失败，请检查网络', network: true);
     }
 
     var contentType =

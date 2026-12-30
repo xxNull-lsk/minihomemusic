@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minihomemusic_client/models/models.dart';
 import 'package:minihomemusic_client/services/background_playback.dart';
+import 'package:minihomemusic_client/services/offline_cache.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
 
@@ -609,4 +612,220 @@ void main() {
     );
     expect(controller.playlists.first.count, 3);
   });
+
+  test('caches covers, lyrics and playlists and clears them together', () async {
+    final server = FakeServer();
+    server.lyricsText = '[00:00.00]缓存歌词';
+    final harness = await TestHarness.create(server: server);
+    addTearDown(harness.dispose);
+    final controller = harness.controller;
+
+    await controller.flushLocalCache();
+    expect(controller.cachedPlaylistCount, greaterThan(0));
+    expect(controller.cachedPlaylistBytes, greaterThan(0));
+
+    final coverPath = await controller.ensureCoverCached(
+      '/api/library/cover?id=local:a',
+    );
+    expect(coverPath, isNotNull);
+    expect(File(coverPath!).existsSync(), isTrue);
+    expect(controller.cachedCoverCount, 1);
+    expect(controller.cachedCoverBytes, FakeServer.defaultCoverBytes.length);
+    final secondCoverPath = await controller.ensureCoverCached(
+      '/api/library/cover?id=local:a',
+    );
+    expect(secondCoverPath, coverPath);
+    expect(server.coverFetches, 1);
+
+    final lyrics = await controller.fetchLibraryLyrics('local:a');
+    expect(lyrics, contains('缓存歌词'));
+    expect(controller.cachedLyrics('local:a'), contains('缓存歌词'));
+    expect(controller.cachedLyricCount, 1);
+    expect(controller.cachedLyricBytes, greaterThan(0));
+
+    server.offline = true;
+    expect(
+      await controller.fetchLibraryLyrics('local:a'),
+      contains('缓存歌词'),
+    );
+    expect(controller.offlineMode, isTrue);
+    server.offline = false;
+
+    await controller.clearCache();
+    expect(controller.cacheEntries, isEmpty);
+    expect(controller.cachedCoverCount, 0);
+    expect(controller.cachedCoverBytes, 0);
+    expect(controller.cachedLyricCount, 0);
+    expect(controller.cachedLyricBytes, 0);
+    expect(controller.cachedPlaylistCount, 0);
+    expect(controller.cachedPlaylistBytes, 0);
+    expect(controller.hasLocalCache, isFalse);
+  });
+
+  test('user playlists render from local cache before backend updates', () async {
+    final sharedDir = await Directory.systemTemp.createTemp(
+      'mhm_local_first_',
+    );
+    addTearDown(() async {
+      if (await sharedDir.exists()) await sharedDir.delete(recursive: true);
+    });
+    final server1 = FakeServer();
+    server1.playlistOverrides = <Playlist>[
+      const Playlist(id: 'all', name: '全部歌曲', kind: 'system', count: 2),
+      const Playlist(id: 'folder:custom', name: '本地旧名称', kind: 'folder', count: 1),
+    ];
+    final harness1 = await TestHarness.create(
+      server: server1,
+      cacheDir: sharedDir,
+    );
+    await harness1.controller.flushLocalCache();
+    harness1.dispose();
+
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'mhm_server_url': 'http://music.test:8090',
+      'mhm_session_cookie': FakeServer.cookieValue,
+      'mhm_csrf_token': FakeServer.csrfValue,
+      'mhm_cache_limit_bytes': 8 * 1024 * 1024,
+    });
+    final server2 = FakeServer();
+    server2.playlistOverrides = <Playlist>[
+      const Playlist(id: 'all', name: '全部歌曲', kind: 'system', count: 2),
+      const Playlist(id: 'folder:custom', name: '后端新名称', kind: 'folder', count: 2),
+    ];
+    final gate = Completer<void>();
+    server2.bootstrapGate = gate;
+    final engine2 = FakeAudioEngine();
+    final controller2 = AppController(
+      apiClientFactory: server2.client,
+      sseClientFactory: server2.sseClient,
+      cacheClient: server2.client(),
+      audioEngineFactory: () async => engine2,
+      cacheDirectoryProvider: () async => sharedDir,
+    );
+    addTearDown(() async {
+      controller2.dispose();
+      await engine2.dispose();
+      await server2.closeSse();
+    });
+
+    final initFuture = controller2.initialize();
+    await waitFor(
+      () => controller2.stage == AppStage.ready,
+      description: 'local snapshot shows before bootstrap returns',
+    );
+    expect(
+      controller2.playlists.any(
+        (playlist) => playlist.id == 'folder:custom' && playlist.name == '本地旧名称',
+      ),
+      isTrue,
+    );
+    expect(
+      controller2.tracks.map((track) => track.id),
+      containsAll(<String>['local:a', 'local:b']),
+    );
+
+    gate.complete();
+    await initFuture;
+    await waitFor(
+      () => controller2.playlists.any(
+        (playlist) => playlist.id == 'folder:custom' && playlist.name == '后端新名称',
+      ),
+      description: 'playlists updated from backend',
+    );
+    await controller2.flushLocalCache();
+    final meta = await OfflineMetadataCache.open(
+      directoryPath: '${sharedDir.path}/metadata',
+    );
+    expect(
+      meta.playlists.any(
+        (playlist) => playlist.id == 'folder:custom' && playlist.name == '后端新名称',
+      ),
+      isTrue,
+    );
+  });
+
+  test(
+    'offline playback keeps cached tracks playing and rejects uncached ones',
+    () async {
+      final server = FakeServer(
+        tracks: <Track>[
+          makeLocalTrack('local:a', '晚风'),
+          makeLocalTrack('local:b', '星河'),
+          makeLocalTrack('local:c', '未缓存'),
+        ],
+      );
+      server.streamErrors['local:c'] = 404;
+      final harness = await TestHarness.create(server: server);
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final engine = harness.engine;
+      final toasts = <ToastEvent>[];
+      final toastSub = controller.toasts.listen(toasts.add);
+      addTearDown(toastSub.cancel);
+      final trackA = controller.tracks[0];
+      final trackB = controller.tracks[1];
+      final trackC = controller.tracks[2];
+
+      await controller.playTrack(controller.tracks, 0);
+      await waitFor(
+        () =>
+            controller.player.track?.id == trackA.id &&
+            controller.player.playing &&
+            !controller.isPreparingCurrent &&
+            controller.isTrackCached(trackA) &&
+            engine.resumeCalls >= 1,
+        description: 'cached track playing',
+      );
+      await waitFor(
+        () => controller.isTrackCached(trackB),
+        description: 'next track prefetched into cache',
+      );
+      expect(controller.isTrackCached(trackC), isFalse);
+
+      server.offline = true;
+      await controller.playPause();
+      await waitFor(
+        () => !controller.player.playing,
+        description: 'paused locally while offline',
+      );
+      expect(controller.offlineMode, isTrue);
+
+      await controller.playPause();
+      await waitFor(
+        () => controller.player.playing && engine.resumeCalls >= 2,
+        description: 'resumed cached track while offline',
+      );
+
+      await controller.seek(30);
+      expect(engine.seekCalls.last, const Duration(seconds: 30));
+      expect(toasts.where((toast) => toast.error), isEmpty);
+
+      engine.emitComplete();
+      await waitFor(
+        () =>
+            controller.player.track?.id == trackB.id &&
+            controller.player.playing &&
+            !controller.isPreparingCurrent,
+        description: 'offline auto-next plays cached track',
+      );
+      expect(controller.player.index, 1);
+
+      engine.emitComplete();
+      await waitFor(
+        () => !controller.player.playing,
+        description: 'offline playback stops at uncached track',
+      );
+      expect(controller.player.track?.id, trackB.id);
+
+      await controller.playTrack(controller.tracks, 2);
+      expect(controller.player.track?.id, trackB.id);
+      expect(
+        toasts.any(
+          (toast) =>
+              toast.error && toast.message.contains('只能播放已完整缓存的歌曲'),
+        ),
+        isTrue,
+      );
+    },
+  );
 }

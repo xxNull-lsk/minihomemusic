@@ -248,6 +248,13 @@ class Playlist {
     );
   }
 
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'kind': kind,
+    'count': count,
+  };
+
   bool get isFolder => kind == 'folder';
   String get kindLabel {
     switch (kind) {

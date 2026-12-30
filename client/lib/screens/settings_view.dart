@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../app_info.dart';
 import '../models/models.dart';
-import '../services/audio_cache.dart';
 import '../services/client_log.dart';
 import '../state/app_controller.dart';
 import '../theme.dart';
@@ -25,14 +24,15 @@ class SettingsView extends StatelessWidget {
   final AppController controller;
 
   Future<void> _confirmClearCache(BuildContext context) async {
+    if (!controller.hasLocalCache) return;
     final entries = controller.cacheEntries;
-    if (entries.isEmpty) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('清理本机音频缓存？'),
+        title: const Text('清理本机缓存？'),
         content: Text(
-          '将删除本机缓存的 ${entries.length} 首音频，共 ${formatBytes(controller.cacheTotalBytes)}。'
+          '将删除本机缓存的 ${entries.length} 首音频、${controller.cachedCoverCount} 张封面、'
+          '${controller.cachedLyricCount} 首歌词和 ${controller.cachedPlaylistCount} 个歌单信息。'
           '正在播放的歌曲不受影响，但下次播放已删除的歌曲时需要重新下载。',
         ),
         actions: <Widget>[
@@ -172,12 +172,18 @@ class SettingsView extends StatelessWidget {
       ...AppController.cacheLimitChoicesBytes,
       limit,
     }.toList()..sort();
-    final visibleEntries = entries.take(24).toList(growable: false);
+    final coverCount = controller.cachedCoverCount;
+    final coverBytes = controller.cachedCoverBytes;
+    final lyricCount = controller.cachedLyricCount;
+    final lyricBytes = controller.cachedLyricBytes;
+    final playlistCount = controller.cachedPlaylistCount;
+    final playlistBytes = controller.cachedPlaylistBytes;
+    final hasCache = controller.hasLocalCache;
 
     return SectionCard(
       icon: Icons.offline_pin_rounded,
-      title: '本机音频缓存',
-      subtitle: '播放过的歌曲会保存在当前设备，重复播放直接读取本地文件，节省带宽。',
+      title: '本机缓存',
+      subtitle: '音频、封面、歌词和歌单信息会保存在当前设备，断网时也能继续播放已缓存的歌曲。',
       trailing: IconButton(
         onPressed: controller.refreshBootstrap,
         tooltip: '刷新状态',
@@ -207,7 +213,7 @@ class SettingsView extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            '已用缓存',
+                            '已用音频缓存',
                             style: TextStyle(
                               fontSize: 12,
                               color: context.appColors.muted,
@@ -235,14 +241,16 @@ class SettingsView extends StatelessWidget {
                     value: ratio,
                     minHeight: 8,
                     backgroundColor: context.appColors.line,
-                    color: ratio >= 1 ? context.appColors.clay : context.appColors.amber,
+                    color: ratio >= 1
+                        ? context.appColors.clay
+                        : context.appColors.amber,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  total == 0
-                      ? '还没有缓存歌曲。播放任意在线或本地曲目后，会自动出现在这里。'
-                      : '缓存达到上限后会按最近使用时间自动清理较旧的歌曲；当前正在播放的歌曲不会被立刻删除。',
+                  hasCache
+                      ? '音频缓存达到上限后会按最近使用时间清理较旧的歌曲；当前正在播放的歌曲不会被立刻删除。'
+                      : '暂无缓存。播放歌曲时会自动缓存音频、封面、歌词和歌单信息。',
                   style: TextStyle(
                     fontSize: 12,
                     color: context.appColors.muted,
@@ -253,8 +261,47 @@ class SettingsView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
+          Container(
+            decoration: BoxDecoration(
+              color: context.appColors.fog,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: <Widget>[
+                _CacheStatRow(
+                  icon: Icons.music_note_rounded,
+                  label: '音频',
+                  value: '${entries.length} 首',
+                  size: formatBytes(total),
+                ),
+                const Divider(height: 1, indent: 48),
+                _CacheStatRow(
+                  icon: Icons.image_outlined,
+                  label: '封面',
+                  value: '$coverCount 张',
+                  size: formatBytes(coverBytes),
+                ),
+                const Divider(height: 1, indent: 48),
+                _CacheStatRow(
+                  icon: Icons.lyrics_outlined,
+                  label: '歌词',
+                  value: '$lyricCount 首',
+                  size: formatBytes(lyricBytes),
+                ),
+                const Divider(height: 1, indent: 48),
+                _CacheStatRow(
+                  icon: Icons.queue_music_rounded,
+                  label: '歌单与收藏',
+                  value: '$playlistCount 个歌单',
+                  size: formatBytes(playlistBytes),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
           Text(
-            '缓存空间上限',
+            '音频缓存空间上限',
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w700,
@@ -306,14 +353,14 @@ class SettingsView extends StatelessWidget {
           Row(
             children: <Widget>[
               OutlinedButton.icon(
-                onPressed: entries.isEmpty || controller.cacheClearing
+                onPressed: !hasCache || controller.cacheClearing
                     ? null
                     : () => _confirmClearCache(context),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: context.appColors.clay,
                   side: BorderSide(
                     color: context.appColors.clay.withValues(
-                      alpha: entries.isEmpty ? 0.15 : 0.35,
+                      alpha: !hasCache ? 0.15 : 0.35,
                     ),
                   ),
                 ),
@@ -322,81 +369,6 @@ class SettingsView extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 18),
-          const Divider(),
-          const SizedBox(height: 14),
-          Row(
-            children: <Widget>[
-              Text(
-                '已缓存的歌曲',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: context.appColors.inkSoft,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                entries.length > visibleEntries.length
-                    ? '最近使用的 ${visibleEntries.length} 首（共 ${entries.length} 首）'
-                    : '${entries.length} 首',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: context.appColors.mutedLight,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (visibleEntries.isEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-              decoration: BoxDecoration(
-                color: context.appColors.fog,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.cloud_download_outlined,
-                    size: 20,
-                    color: context.appColors.mutedLight,
-                  ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '暂无缓存。播放歌曲时会自动下载并缓存到本机，下次播放不再重复下载。',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: context.appColors.muted,
-                        height: 1.45,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            Container(
-              decoration: BoxDecoration(
-                color: context.appColors.fog,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: <Widget>[
-                  for (var i = 0; i < visibleEntries.length; i++) ...<Widget>[
-                    _CachedEntryRow(
-                      entry: visibleEntries[i],
-                      onRemove: () =>
-                          controller.removeCachedEntry(visibleEntries[i].key),
-                    ),
-                    if (i != visibleEntries.length - 1)
-                      const Divider(height: 1, indent: 52),
-                  ],
-                ],
-              ),
-            ),
         ],
       ),
     );
@@ -546,7 +518,11 @@ class SettingsView extends StatelessWidget {
                 const Divider(height: 1, indent: 14, endIndent: 14),
                 _InfoRow(
                   label: '实时同步',
-                  value: controller.realtimeConnected ? '已连接（SSE）' : '重连中…',
+                  value: controller.offlineMode
+                      ? '离线（仅播放已缓存歌曲）'
+                      : controller.realtimeConnected
+                      ? '已连接（SSE）'
+                      : '重连中…',
                 ),
                 if (expiresAt != null) ...<Widget>[
                   const Divider(height: 1, indent: 14, endIndent: 14),
@@ -868,84 +844,63 @@ class SettingsView extends StatelessWidget {
   }
 }
 
-class _CachedEntryRow extends StatelessWidget {
-  const _CachedEntryRow({required this.entry, required this.onRemove});
+class _CacheStatRow extends StatelessWidget {
+  const _CacheStatRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.size,
+  });
 
-  final CacheEntry entry;
-  final VoidCallback onRemove;
+  final IconData icon;
+  final String label;
+  final String value;
+  final String size;
 
   @override
   Widget build(BuildContext context) {
-    final title = entry.title.isEmpty ? '未知歌曲' : entry.title;
-    final artist = entry.artist;
-    final size = entry.size;
-    final lastAccessed = entry.lastAccessedMs;
-    final accessedText = lastAccessed > 0
-        ? formatDateTime(
-            DateTime.fromMillisecondsSinceEpoch(lastAccessed).toIso8601String(),
-          )
-        : '—';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+      padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
       child: Row(
         children: <Widget>[
           Container(
-            width: 34,
-            height: 34,
+            width: 32,
+            height: 32,
             decoration: BoxDecoration(
               color: context.appColors.amberSoft,
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              Icons.music_note_rounded,
-              size: 18,
-              color: context.appColors.amberDeep,
-            ),
+            child: Icon(icon, size: 17, color: context.appColors.amberDeep),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: context.appColors.ink,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${artist.trim().isEmpty ? '未知歌手' : artist} · 最近使用 $accessedText',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: context.appColors.muted,
-                  ),
-                ),
-              ],
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: context.appColors.inkSoft,
+              ),
             ),
           ),
-          const SizedBox(width: 8),
           Text(
-            formatBytes(size),
-            style: TextStyle(fontSize: 11.5, color: context.appColors.muted),
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: context.appColors.ink,
+            ),
           ),
-          IconButton(
-            onPressed: onRemove,
-            tooltip: '删除这条缓存',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-            padding: EdgeInsets.zero,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 17,
-              color: context.appColors.muted,
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 64,
+            child: Text(
+              size,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: context.appColors.muted,
+              ),
             ),
           ),
         ],

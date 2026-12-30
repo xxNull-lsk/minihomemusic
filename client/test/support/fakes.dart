@@ -220,7 +220,13 @@ class FakeServer {
   bool enforceCsrf = true;
   String csrf = csrfValue;
   bool streamUnauthorized = false;
+  bool offline = false;
+  Completer<void>? bootstrapGate;
+  int coverFetches = 0;
   final Map<String, int> streamErrors = <String, int>{};
+  static final Uint8List defaultCoverBytes = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  );
 
   List<Track> tracks;
   List<Track> favorites;
@@ -916,6 +922,9 @@ class FakeServer {
   }
 
   Future<http.Response> _handle(http.Request request) async {
+    if (offline) {
+      throw const SocketException('模拟网络不可用');
+    }
     final bodyText = request.body;
     requests.add(
       RecordedRequest(
@@ -1053,6 +1062,8 @@ class FakeServer {
     if (adminResponse != null) return adminResponse;
 
     if (path == '/api/bootstrap' && method == 'GET') {
+      final gate = bootstrapGate;
+      if (gate != null) await gate.future;
       return _json(bootstrapJson());
     }
     if (path == '/api/library/tracks' && method == 'GET') {
@@ -1169,6 +1180,17 @@ class FakeServer {
       final lyrics = previewLyrics[key] ?? lyricsText;
       savedLyrics[trackId] = lyrics;
       return _json(<String, dynamic>{'ok': true, 'lyrics': lyrics});
+    }
+    if (path == '/api/library/cover' && method == 'GET') {
+      coverFetches += 1;
+      return http.Response.bytes(
+        defaultCoverBytes,
+        200,
+        headers: <String, String>{
+          'content-type': 'image/png',
+          'content-length': '${defaultCoverBytes.length}',
+        },
+      );
     }
     if (path == '/api/library/cover' && method == 'POST') {
       final body = asJsonMap(jsonDecode(bodyText));
@@ -1642,6 +1664,7 @@ class TestHarness {
     required this.cacheDir,
     required this.controller,
     required this.log,
+    this.ownsCacheDir = true,
   });
 
   final FakeServer server;
@@ -1649,6 +1672,7 @@ class TestHarness {
   final Directory cacheDir;
   final AppController controller;
   final ClientLogService log;
+  final bool ownsCacheDir;
 
   static Future<TestHarness> create({
     FakeServer? server,
@@ -1656,6 +1680,7 @@ class TestHarness {
     Duration waitAfterReady = const Duration(milliseconds: 20),
     Map<String, Object> extraPreferences = const <String, Object>{},
     ClientLogService? logger,
+    Directory? cacheDir,
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final fake = server ?? FakeServer();
@@ -1667,14 +1692,16 @@ class TestHarness {
       'mhm_cache_limit_bytes': 8 * 1024 * 1024,
       ...extraPreferences,
     });
-    final cacheDir = await Directory.systemTemp.createTemp('mhm_client_test_');
+    final ownsCacheDir = cacheDir == null;
+    final resolvedCacheDir =
+        cacheDir ?? await Directory.systemTemp.createTemp('mhm_client_test_');
     final engine = FakeAudioEngine();
     final controller = AppController(
       apiClientFactory: fake.client,
       sseClientFactory: fake.sseClient,
       cacheClient: fake.client(),
       audioEngineFactory: () async => engine,
-      cacheDirectoryProvider: () async => cacheDir,
+      cacheDirectoryProvider: () async => resolvedCacheDir,
       backgroundPlayback: backgroundPlayback,
       logger: log,
     );
@@ -1695,19 +1722,22 @@ class TestHarness {
     return TestHarness(
       server: fake,
       engine: engine,
-      cacheDir: cacheDir,
+      cacheDir: resolvedCacheDir,
       controller: controller,
       log: log,
+      ownsCacheDir: ownsCacheDir,
     );
   }
 
   void disposeSync() {
     controller.dispose();
     server.closeSseSync();
-    try {
-      if (cacheDir.existsSync()) cacheDir.deleteSync(recursive: true);
-    } catch (_) {
-      // Best-effort temp cleanup.
+    if (ownsCacheDir) {
+      try {
+        if (cacheDir.existsSync()) cacheDir.deleteSync(recursive: true);
+      } catch (_) {
+        // Best-effort temp cleanup.
+      }
     }
   }
 
@@ -1715,10 +1745,12 @@ class TestHarness {
     controller.dispose();
     await server.closeSse();
     await Future<void>.delayed(const Duration(milliseconds: 5));
-    try {
-      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
-    } catch (_) {
-      // Best-effort temp cleanup.
+    if (ownsCacheDir) {
+      try {
+        if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+      } catch (_) {
+        // Best-effort temp cleanup.
+      }
     }
   }
 }

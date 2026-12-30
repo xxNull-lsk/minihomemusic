@@ -1185,10 +1185,14 @@ class _LyricsSearchPanelState extends State<_LyricsSearchPanel> {
       _error = null;
     });
     try {
-      await widget.controller.api!.downloadLibraryLyrics(
+      final lyrics = await widget.controller.api!.downloadLibraryLyrics(
         widget.track.id,
         remoteId: remoteId,
         source: _sourceFor(candidate),
+      );
+      await widget.controller.cacheLibraryLyrics(
+        widget.track.id,
+        lyrics,
       );
       if (!mounted) return;
       widget.controller.markMediaMetaChanged();
@@ -1613,31 +1617,37 @@ class _QueueLyricsViewState extends State<QueueLyricsView> {
     final id = track?.id;
     final isLocal = track?.isLocal == true;
     _loadedMetaRevision = widget.controller.mediaMetaRevision;
+    final cached = isLocal && id != null
+        ? (widget.controller.cachedLyrics(id) ?? '').trim()
+        : '';
+    final cachedLines = cached.isEmpty
+        ? const <_LyricLine>[]
+        : _parseLrc(cached);
+    final cachedActive = cachedLines.isEmpty
+        ? -1
+        : _activeFor(widget.controller.progressNotifier.value);
     setState(() {
       _trackId = id;
-      _loading = track != null && isLocal;
-      _rawLyrics = '';
-      _lines = const <_LyricLine>[];
-      _activeIndex = -1;
+      _loading = track != null && isLocal && cached.isEmpty;
+      _rawLyrics = cached;
+      _lines = cachedLines;
+      _activeIndex = cachedActive;
     });
+    if (cachedLines.isNotEmpty) _scrollToActive();
     if (track == null || !isLocal) return;
-    final api = widget.controller.api;
-    if (api == null) {
-      if (mounted && seq == _requestSeq) {
-        setState(() => _loading = false);
-      }
-      return;
-    }
     try {
-      final text = await api.libraryLyrics(id!);
+      final text = (await widget.controller.fetchLibraryLyrics(id!)).trim();
       if (!mounted || seq != _requestSeq) return;
-      final trimmed = text.trim();
-      final lines = _parseLrc(trimmed);
+      if (text.isEmpty && cached.isNotEmpty) {
+        if (_loading) setState(() => _loading = false);
+        return;
+      }
+      final lines = _parseLrc(text);
       final active = lines.isEmpty
           ? -1
           : _activeFor(widget.controller.progressNotifier.value);
       setState(() {
-        _rawLyrics = trimmed;
+        _rawLyrics = text;
         _lines = lines;
         _activeIndex = active;
         _loading = false;
@@ -1645,6 +1655,10 @@ class _QueueLyricsViewState extends State<QueueLyricsView> {
       _scrollToActive();
     } catch (_) {
       if (!mounted || seq != _requestSeq) return;
+      if (cached.isNotEmpty) {
+        if (_loading) setState(() => _loading = false);
+        return;
+      }
       setState(() {
         _rawLyrics = '';
         _lines = const <_LyricLine>[];

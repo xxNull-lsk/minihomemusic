@@ -88,10 +88,14 @@ void main() {
 
       await tester.tap(find.text('本地设置').first);
       await tester.pump();
-      expect(find.text('本机音频缓存'), findsOneWidget);
+      expect(find.text('本机缓存'), findsOneWidget);
       expect(find.textContaining('1 首已缓存'), findsOneWidget);
-      expect(find.textContaining('在线歌手 · 最近使用'), findsOneWidget);
-      expect(find.text('夜色'), findsWidgets);
+      expect(find.textContaining('在线歌手 · 最近使用'), findsNothing);
+      expect(find.text('音频'), findsOneWidget);
+      expect(find.text('封面'), findsOneWidget);
+      expect(find.text('歌词'), findsOneWidget);
+      expect(find.text('歌单与收藏'), findsOneWidget);
+      expect(find.text('夜色'), findsNothing);
 
       await tester.ensureVisible(find.text('清理全部缓存'));
       await tester.pump();
@@ -102,6 +106,7 @@ void main() {
         tester,
         () =>
             harness.controller.cacheEntries.isEmpty &&
+            !harness.controller.hasLocalCache &&
             !harness.controller.cacheClearing,
         description: 'cache cleared through settings',
       );
