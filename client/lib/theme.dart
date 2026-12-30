@@ -572,6 +572,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       if (a == null || b == null) return t < 0.5 ? a : b;
       return LinearGradient.lerp(a, b, t) ?? b;
     }
+
     return AppPalette(
       id: t < 0.5 ? id : other.id,
       brightness: t < 0.5 ? brightness : other.brightness,
@@ -620,10 +621,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       shadowColor: mix(shadowColor, other.shadowColor),
       shadowBlur: mixDouble(shadowBlur, other.shadowBlur),
       shadowOffsetY: mixDouble(shadowOffsetY, other.shadowOffsetY),
-      glowShadowOpacity: mixDouble(
-        glowShadowOpacity,
-        other.glowShadowOpacity,
-      ),
+      glowShadowOpacity: mixDouble(glowShadowOpacity, other.glowShadowOpacity),
       highlightOpacity: mixDouble(highlightOpacity, other.highlightOpacity),
       glowOpacity: mixDouble(glowOpacity, other.glowOpacity),
       cardRadius: mixDouble(cardRadius, other.cardRadius),
@@ -638,10 +636,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
         displayLetterSpacing,
         other.displayLetterSpacing,
       ),
-      bodyLetterSpacing: mixDouble(
-        bodyLetterSpacing,
-        other.bodyLetterSpacing,
-      ),
+      bodyLetterSpacing: mixDouble(bodyLetterSpacing, other.bodyLetterSpacing),
       bodyHeight: mixDouble(bodyHeight, other.bodyHeight),
     );
   }
@@ -1132,32 +1127,32 @@ class AppThemes {
     palette: AppPalette(
       id: AppThemeId.liquidGlass,
       brightness: Brightness.light,
-      pine950: Color(0xFF0B1220),
-      pine900: Color(0xFF12213A),
-      pine800: Color(0xFF17345A),
+      pine950: Color(0xFF0A1728),
+      pine900: Color(0xFF162B46),
+      pine800: Color(0xFF23415F),
       pine700: Color(0xFF0066CC),
       pine600: Color(0xFF1F86E8),
-      fog: Color(0xFFE9F1FF),
-      fogDeep: Color(0xFFDCE9FD),
-      paper: Color(0xDCFFFFFF),
-      paperStrong: Color(0xF2FFFFFF),
-      ink: Color(0xFF0B1220),
-      inkSoft: Color(0xFF253247),
-      muted: Color(0xFF48566B),
-      mutedLight: Color(0xFF5E6E85),
-      line: Color(0xFFD5E1F2),
-      lineStrong: Color(0xFFBCCDE6),
+      fog: Color(0xFFE8F0F8),
+      fogDeep: Color(0xFFD7E3EF),
+      paper: Color(0xBFFFFFFF),
+      paperStrong: Color(0xD9FFFFFF),
+      ink: Color(0xFF0A1728),
+      inkSoft: Color(0xFF24374C),
+      muted: Color(0xFF465A72),
+      mutedLight: Color(0xFF586D86),
+      line: Color(0x70FFFFFF),
+      lineStrong: Color(0xA6FFFFFF),
       amber: Color(0xFF7C3AED),
       amberDeep: Color(0xFF5B21B6),
       amberSoft: Color(0xFFEDE5FF),
       clay: Color(0xFFB3303F),
-      claySoft: Color(0xFFFBE1E4),
+      claySoft: Color(0xFFFBE1E6),
       jade: Color(0xFF0A7466),
       jadeSoft: Color(0xFFD8F3EE),
       onAmber: Color(0xFFFFFFFF),
-      onDeep: Color(0xFFF4F7FF),
-      onDeepMuted: Color(0xFFCBD9F5),
-      onDeepSubtle: Color(0xFF9AB2DC),
+      onDeep: Color(0xFFF6F9FF),
+      onDeepMuted: Color(0xFFD6E2F6),
+      onDeepSubtle: Color(0xFFA9BBD6),
       selectedTile: Color(0xFF17408A),
       onSelectedTile: Color(0xFFFFFFFF),
       favorite: Color(0xFFE0447A),
@@ -1165,46 +1160,45 @@ class AppThemes {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          Color(0xFF0A2A5E),
-          Color(0xFF16409E),
-          Color(0xFF4C2BA8),
-          Color(0xFF7C3AED),
+          Color(0xCC415E78),
+          Color(0xC24A6781),
+          Color(0xBE55718A),
         ],
-        stops: <double>[0.0, 0.32, 0.68, 1.0],
+        stops: <double>[0.0, 0.52, 1.0],
       ),
       amberGradient: LinearGradient(
         colors: <Color>[
-          Color(0xFF00C2FF),
-          Color(0xFF0071E3),
-          Color(0xFF7C3AED),
+          Color(0xFF8EEBFF),
+          Color(0xFF4F8DFF),
+          Color(0xFF7A5CFF),
         ],
       ),
-      glowA: Color(0xFF0071E3),
-      glowB: Color(0xFF7C3AED),
-      surfaceOpacity: 0.58,
-      surfaceBlur: 28,
+      glowA: Color(0xFF4F93FF),
+      glowB: Color(0xFF8E7BFF),
+      surfaceOpacity: 0.50,
+      surfaceBlur: 32,
       surfaceGradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: <Color>[Color(0xCCFFFFFF), Color(0x66FFFFFF)],
+        colors: <Color>[Color(0xA6FFFFFF), Color(0x59F2F8FF)],
       ),
       buttonGradient: LinearGradient(
         begin: Alignment.centerLeft,
         end: Alignment.centerRight,
         colors: <Color>[
           Color(0xFF0071E3),
-          Color(0xFF4F46E5),
-          Color(0xFF7C3AED),
+          Color(0xFF4B5CE6),
+          Color(0xFF6D4AFF),
         ],
       ),
-      shadowColor: Color(0x24000000),
-      shadowBlur: 26,
-      shadowOffsetY: 12,
-      glowShadowOpacity: 0.22,
-      highlightOpacity: 0.72,
-      glowOpacity: 0.85,
+      shadowColor: Color(0x29233E5C),
+      shadowBlur: 30,
+      shadowOffsetY: 14,
+      glowShadowOpacity: 0.20,
+      highlightOpacity: 0.86,
+      glowOpacity: 1.0,
       cardRadius: 28,
-      controlRadius: 16,
+      controlRadius: 20,
       iconStyle: AppIconStyle.rounded,
       fontFamily: null,
       fontFamilyFallback: <String>[],
@@ -1459,7 +1453,12 @@ class AppThemes {
       controlRadius: 10,
       iconStyle: AppIconStyle.rounded,
       fontFamily: 'sans-serif',
-      fontFamilyFallback: <String>['Roboto', 'Arial', 'Helvetica Neue', 'sans-serif'],
+      fontFamilyFallback: <String>[
+        'Roboto',
+        'Arial',
+        'Helvetica Neue',
+        'sans-serif',
+      ],
       headingWeight: FontWeight.w700,
       displayLetterSpacing: -0.05,
       bodyLetterSpacing: 0.05,
@@ -1542,25 +1541,21 @@ ButtonStyle solidFilledButtonStyle({
     foregroundColor: foreground,
   ).copyWith(
     backgroundBuilder:
-        (
-          BuildContext context,
-          Set<WidgetState> states,
-          Widget? child,
-        ) => child ?? const SizedBox.shrink(),
+        (BuildContext context, Set<WidgetState> states, Widget? child) =>
+            child ?? const SizedBox.shrink(),
   );
 }
 
 TextTheme _buildTextTheme(AppPalette p, Brightness brightness) {
   final typography = Typography.material2021(platform: defaultTargetPlatform);
-  final base = (brightness == Brightness.dark
-          ? typography.white
-          : typography.black)
-      .apply(
-        fontFamily: p.fontFamily,
-        fontFamilyFallback: p.fontFamilyFallback,
-        bodyColor: p.ink,
-        displayColor: p.ink,
-      );
+  final base =
+      (brightness == Brightness.dark ? typography.white : typography.black)
+          .apply(
+            fontFamily: p.fontFamily,
+            fontFamilyFallback: p.fontFamilyFallback,
+            bodyColor: p.ink,
+            displayColor: p.ink,
+          );
   TextStyle? styled(TextStyle? style, {bool display = false}) {
     if (style == null) return null;
     return style.copyWith(
@@ -1594,9 +1589,12 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
   final glass = p.isLiquidGlass;
   final flat = p.isFlat;
   final controlRadius = p.controlRadius;
-  final inputRadius = glass ? 14.0 : (flat ? 12.0 : 10.0);
+  final inputRadius = glass ? 18.0 : (flat ? 12.0 : 10.0);
   final cardRadius = p.cardRadius;
   final controlHeight = flat ? 48.0 : 44.0;
+  final glassInputFill = Colors.white.withValues(alpha: 0.28);
+  final glassControlFill = Colors.white.withValues(alpha: 0.32);
+  final glassBorder = Colors.white.withValues(alpha: 0.72);
   final base = ColorScheme.fromSeed(
     seedColor: p.pine700,
     brightness: spec.brightness,
@@ -1629,7 +1627,10 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
 
   final roundedInput = OutlineInputBorder(
     borderRadius: BorderRadius.circular(inputRadius),
-    borderSide: BorderSide(color: p.lineStrong),
+    borderSide: BorderSide(
+      color: glass ? glassBorder : p.lineStrong,
+      width: glass ? 1.2 : 1,
+    ),
   );
 
   return ThemeData(
@@ -1645,22 +1646,27 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
     iconTheme: IconThemeData(color: p.inkSoft),
     cardTheme: CardThemeData(
       color: p.surfaceFill,
-      elevation: p.shadowBlur > 0 ? (p.glowOpacity > 0.8 ? 4 : 2) : 0,
+      elevation: p.shadowBlur > 0
+          ? (glass ? 0 : (p.glowOpacity > 0.8 ? 4 : 2))
+          : 0,
       shadowColor: p.shadowColor,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(cardRadius),
-        side: BorderSide(color: p.surfaceBorder),
+        side: BorderSide(
+          color: glass ? Colors.white.withValues(alpha: 0.80) : p.surfaceBorder,
+          width: glass ? 1.2 : 1,
+        ),
       ),
     ),
     splashFactory: flat ? NoSplash.splashFactory : InkRipple.splashFactory,
     dividerTheme: DividerThemeData(color: p.line, thickness: 1, space: 1),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: p.paperStrong,
+      fillColor: glass ? glassInputFill : p.paperStrong,
       isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      hintStyle: TextStyle(color: p.mutedLight, fontSize: 13),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      hintStyle: TextStyle(color: glass ? p.muted : p.mutedLight, fontSize: 13),
       labelStyle: TextStyle(color: p.muted, fontSize: 13),
       helperStyle: TextStyle(color: p.muted, fontSize: 11.5),
       errorStyle: TextStyle(color: p.clay, fontSize: 11.5),
@@ -1668,7 +1674,10 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       enabledBorder: roundedInput,
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(inputRadius),
-        borderSide: BorderSide(color: p.pine600, width: 1.5),
+        borderSide: BorderSide(
+          color: glass ? Colors.white.withValues(alpha: 0.96) : p.pine600,
+          width: glass ? 1.6 : 1.5,
+        ),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(inputRadius),
@@ -1683,42 +1692,72 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        backgroundColor: p.amber,
-        foregroundColor: p.onAmber,
-        disabledBackgroundColor: p.line,
-        disabledForegroundColor: p.mutedLight,
-        minimumSize: Size(controlHeight, controlHeight),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(controlRadius),
-        ),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-      ).copyWith(
-        backgroundBuilder: p.buttonGradient == null
-            ? null
-            : (context, states, child) {
-                if (states.contains(WidgetState.disabled)) {
-                  return child ?? const SizedBox.shrink();
-                }
-                return DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: p.buttonGradient,
-                    borderRadius: BorderRadius.circular(controlRadius),
-                  ),
-                  child: child,
-                );
-              },
-      ),
+      style:
+          FilledButton.styleFrom(
+            backgroundColor: p.amber,
+            foregroundColor: p.onAmber,
+            disabledBackgroundColor: glass
+                ? Colors.white.withValues(alpha: 0.32)
+                : p.line,
+            disabledForegroundColor: p.mutedLight,
+            minimumSize: Size(controlHeight, controlHeight),
+            elevation: glass ? 4 : 0,
+            shadowColor: glass
+                ? p.amber.withValues(alpha: 0.34)
+                : Colors.transparent,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(glass ? 999 : controlRadius),
+            ),
+            textStyle: const TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 14,
+            ),
+          ).copyWith(
+            backgroundBuilder: p.buttonGradient == null
+                ? null
+                : (context, states, child) {
+                    if (states.contains(WidgetState.disabled)) {
+                      return child ?? const SizedBox.shrink();
+                    }
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: p.buttonGradient,
+                        borderRadius: BorderRadius.circular(
+                          glass ? 999 : controlRadius,
+                        ),
+                        border: glass
+                            ? Border.all(
+                                color: Colors.white.withValues(alpha: 0.42),
+                              )
+                            : null,
+                        boxShadow: glass
+                            ? <BoxShadow>[
+                                BoxShadow(
+                                  color: p.glowA.withValues(alpha: 0.26),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: child,
+                    );
+                  },
+          ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: p.inkSoft,
-        side: BorderSide(color: p.lineStrong),
+        foregroundColor: glass ? p.ink : p.inkSoft,
+        backgroundColor: glass ? glassControlFill : Colors.transparent,
+        side: BorderSide(
+          color: glass ? glassBorder : p.lineStrong,
+          width: glass ? 1.2 : 1,
+        ),
         minimumSize: Size(controlHeight, controlHeight),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(controlRadius),
+          borderRadius: BorderRadius.circular(glass ? 999 : controlRadius),
         ),
         textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
       ),
@@ -1737,10 +1776,15 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: p.paperStrong,
+      backgroundColor: glass
+          ? Colors.white.withValues(alpha: 0.30)
+          : p.paperStrong,
       selectedColor: p.selectedTile,
       disabledColor: p.fogDeep,
-      side: BorderSide(color: p.line),
+      side: BorderSide(
+        color: glass ? glassBorder : p.line,
+        width: glass ? 1.2 : 1,
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       labelStyle: TextStyle(
         fontSize: 13,
@@ -1781,13 +1825,19 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: glass ? p.paperStrong : p.paper,
+      backgroundColor: glass ? const Color(0xF2F7FBFF) : p.paper,
       surfaceTintColor: Colors.transparent,
-      elevation: flat ? 0 : (p.glowOpacity > 0.8 ? 8 : 5),
+      elevation: flat ? 0 : (glass ? 12 : (p.glowOpacity > 0.8 ? 8 : 5)),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(
           flat ? 16 : math.max(16, p.cardRadius * 0.8),
         ),
+        side: glass
+            ? BorderSide(
+                color: Colors.white.withValues(alpha: 0.82),
+                width: 1.2,
+              )
+            : BorderSide.none,
       ),
       titleTextStyle: TextStyle(
         color: p.ink,
@@ -1801,14 +1851,16 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       surfaceTintColor: Colors.transparent,
     ),
     drawerTheme: DrawerThemeData(
-      backgroundColor: p.paper,
+      backgroundColor: glass ? const Color(0xE8F2F8FF) : p.paper,
       surfaceTintColor: Colors.transparent,
       elevation: flat ? 0 : 16,
     ),
     navigationBarTheme: NavigationBarThemeData(
       height: 60,
       labelPadding: const EdgeInsets.only(top: 2),
-      backgroundColor: p.surfaceFill,
+      backgroundColor: glass
+          ? Colors.white.withValues(alpha: 0.48)
+          : p.surfaceFill,
       surfaceTintColor: Colors.transparent,
       elevation: flat ? 0 : 3,
       indicatorColor: flat ? p.amber : p.amberSoft,
@@ -1831,10 +1883,18 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: p.paperStrong,
+      color: glass ? const Color(0xF2F7FBFF) : p.paperStrong,
       surfaceTintColor: Colors.transparent,
-      elevation: flat ? 0 : 6,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      elevation: flat ? 0 : 8,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: glass
+            ? BorderSide(
+                color: Colors.white.withValues(alpha: 0.82),
+                width: 1.2,
+              )
+            : BorderSide.none,
+      ),
       textStyle: TextStyle(color: p.inkSoft, fontSize: 14),
     ),
     tooltipTheme: TooltipThemeData(

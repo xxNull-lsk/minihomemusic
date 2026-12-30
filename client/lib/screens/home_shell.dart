@@ -154,8 +154,7 @@ class _HomeShellState extends State<HomeShell> {
             ];
             final selectedTabIndex = tabSections.indexOf(_section);
             final showPlaylistDrawer = _section == AppSection.library;
-            final showQueueDrawer =
-                _section == AppSection.queue && !wideLayout;
+            final showQueueDrawer = _section == AppSection.queue && !wideLayout;
             return Scaffold(
               key: _scaffoldKey,
               drawerEnableOpenDragGesture:
@@ -164,8 +163,7 @@ class _HomeShellState extends State<HomeShell> {
                   ? PlaylistDrawer(
                       controller: controller,
                       onSelectPlaylist: _selectPlaylist,
-                      onManagePlaylists: () =>
-                          _openAdmin(AdminSection.library),
+                      onManagePlaylists: () => _openAdmin(AdminSection.library),
                       onManageAiThemes: () => _openAdmin(AdminSection.ai),
                     )
                   : (showQueueDrawer
@@ -304,7 +302,13 @@ class _DesktopSidebar extends StatelessWidget {
     final localFolderPlaylists = folderPlaylists
         .where((playlist) => themesForPlaylist(playlist, themes).isEmpty)
         .toList(growable: false);
+    final glass = context.appColors.isLiquidGlass;
     return HeroBackdrop(
+      border: glass
+          ? Border(
+              right: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+            )
+          : null,
       child: SafeArea(
         right: false,
         bottom: false,
@@ -317,11 +321,11 @@ class _DesktopSidebar extends StatelessWidget {
                 children: <Widget>[
                   const BrandMark(size: 42),
                   const SizedBox(width: 11),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
+                        const Text(
                           'MiniHomeMusic',
                           style: TextStyle(
                             color: Colors.white,
@@ -330,10 +334,13 @@ class _DesktopSidebar extends StatelessWidget {
                             letterSpacing: -0.2,
                           ),
                         ),
-                        SizedBox(height: 1),
+                        const SizedBox(height: 1),
                         Text(
                           '小家音乐台',
-                          style: TextStyle(color: Colors.white54, fontSize: 12),
+                          style: TextStyle(
+                            color: glass ? Colors.white70 : Colors.white54,
+                            fontSize: 12,
+                          ),
                         ),
                       ],
                     ),
@@ -396,10 +403,10 @@ class _DesktopSidebar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 0, 12, 6),
               child: Row(
                 children: <Widget>[
-                  const Text(
+                  Text(
                     '歌单',
                     style: TextStyle(
-                      color: Colors.white54,
+                      color: glass ? Colors.white70 : Colors.white54,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.6,
@@ -426,10 +433,10 @@ class _DesktopSidebar extends StatelessWidget {
                               color: context.appColors.amber,
                             ),
                           )
-                        : const Icon(
+                        : Icon(
                             Icons.refresh_rounded,
                             size: 17,
-                            color: Colors.white54,
+                            color: glass ? Colors.white70 : Colors.white54,
                           ),
                   ),
                 ],
@@ -444,17 +451,18 @@ class _DesktopSidebar extends StatelessWidget {
                   if (themes.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 6),
                     _buildGroupHeader(
+                      context,
                       'AI 推荐主题',
                       tooltip: '管理 AI 推荐主题',
                       onManage: onManageAIThemes,
                     ),
                     if (aiPlaylists.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
                         child: Text(
                           '暂无歌单',
                           style: TextStyle(
-                            color: Colors.white38,
+                            color: glass ? Colors.white54 : Colors.white38,
                             fontSize: 11.5,
                           ),
                         ),
@@ -465,16 +473,20 @@ class _DesktopSidebar extends StatelessWidget {
                   ],
                   const SizedBox(height: 6),
                   _buildGroupHeader(
+                    context,
                     '本地文件夹歌单',
                     tooltip: '管理本地文件夹歌单',
                     onManage: onManagePlaylists,
                   ),
                   if (localFolderPlaylists.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
                       child: Text(
                         '暂无歌单',
-                        style: TextStyle(color: Colors.white38, fontSize: 11.5),
+                        style: TextStyle(
+                          color: glass ? Colors.white54 : Colors.white38,
+                          fontSize: 11.5,
+                        ),
                       ),
                     )
                   else
@@ -487,7 +499,9 @@ class _DesktopSidebar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
               decoration: BoxDecoration(
                 border: Border(
-                  top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                  top: BorderSide(
+                    color: Colors.white.withValues(alpha: glass ? 0.18 : 0.08),
+                  ),
                 ),
               ),
               child: Column(
@@ -515,8 +529,8 @@ class _DesktopSidebar extends StatelessWidget {
                               : '${status.tracks} 首歌曲 · ${controller.realtimeConnected ? '实时同步' : '重连中'}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white60,
+                          style: TextStyle(
+                            color: glass ? Colors.white70 : Colors.white60,
                             fontSize: 11.5,
                           ),
                         ),
@@ -529,7 +543,9 @@ class _DesktopSidebar extends StatelessWidget {
                         ? 'MiniHomeMusic'
                         : '服务端 v${controller.version}',
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.32),
+                      color: Colors.white.withValues(
+                        alpha: glass ? 0.54 : 0.32,
+                      ),
                       fontSize: 10.5,
                     ),
                   ),
@@ -543,10 +559,13 @@ class _DesktopSidebar extends StatelessWidget {
   }
 
   Widget _buildGroupHeader(
+    BuildContext context,
     String title, {
     required String tooltip,
     required VoidCallback onManage,
   }) {
+    final glass = context.appColors.isLiquidGlass;
+    final tint = glass ? Colors.white70 : Colors.white54;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 2, 2),
       child: Row(
@@ -554,8 +573,8 @@ class _DesktopSidebar extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: const TextStyle(
-                color: Colors.white54,
+              style: TextStyle(
+                color: tint,
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.4,
@@ -568,11 +587,7 @@ class _DesktopSidebar extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints.tightFor(width: 28, height: 28),
             padding: EdgeInsets.zero,
-            icon: const Icon(
-              Icons.settings_rounded,
-              size: 15,
-              color: Colors.white54,
-            ),
+            icon: Icon(Icons.settings_rounded, size: 15, color: tint),
           ),
         ],
       ),
@@ -584,9 +599,12 @@ class _DesktopSidebar extends StatelessWidget {
     Playlist playlist,
     List<AIRecommendTheme> themes,
   ) {
+    final glass = context.appColors.isLiquidGlass;
     final selected =
         section == AppSection.library &&
         playlist.id == controller.selectedPlaylistId;
+    final radius = glass ? 12.0 : 10.0;
+    final glassPill = glass && selected;
     final badges = playlistThemeBadges(playlist, themes);
     final icon = badges.ai
         ? Icons.auto_awesome_rounded
@@ -596,99 +614,128 @@ class _DesktopSidebar extends StatelessWidget {
             'folder' => Icons.folder_rounded,
             _ => Icons.queue_music_rounded,
           };
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Material(
-        color: selected
-            ? Colors.white.withValues(alpha: 0.10)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          onTap: () => onSelectPlaylist(playlist.id),
-          borderRadius: BorderRadius.circular(10),
-          hoverColor: Colors.white.withValues(alpha: 0.06),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  icon,
-                  size: 16,
-                  color: selected ? context.appColors.amber : Colors.white38,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Row(
-                    children: <Widget>[
-                      Flexible(
+    final content = Material(
+      color: selected && !glass
+          ? Colors.white.withValues(alpha: 0.10)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(radius),
+      child: InkWell(
+        onTap: () => onSelectPlaylist(playlist.id),
+        borderRadius: BorderRadius.circular(radius),
+        hoverColor: Colors.white.withValues(alpha: glass ? 0.10 : 0.06),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                icon,
+                size: 16,
+                color: selected
+                    ? context.appColors.amber
+                    : (glass ? Colors.white54 : Colors.white38),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        playlist.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: selected ? Colors.white : Colors.white70,
+                        ),
+                      ),
+                    ),
+                    if (badges.ai) ...<Widget>[
+                      const SizedBox(width: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: context.appColors.amber,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                         child: Text(
-                          playlist.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          'AI',
                           style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: selected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: selected ? Colors.white : Colors.white70,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                            color: context.appColors.pine950,
                           ),
                         ),
                       ),
-                      if (badges.ai) ...<Widget>[
-                        const SizedBox(width: 5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: context.appColors.amber,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            'AI',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              color: context.appColors.pine950,
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (badges.scheduled) ...<Widget>[
-                        const SizedBox(width: 4),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: const Text(
-                            '定时',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white70,
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
-                  ),
+                    if (badges.scheduled) ...<Widget>[
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          '定时',
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  '${playlist.count}',
-                  style: const TextStyle(fontSize: 11, color: Colors.white38),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${playlist.count}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: glass ? Colors.white54 : Colors.white38,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: glassPill
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    Colors.white.withValues(alpha: 0.24),
+                    Colors.white.withValues(alpha: 0.12),
+                  ],
+                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.42)),
+                borderRadius: BorderRadius.circular(radius),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: content,
+            )
+          : content,
     );
   }
 }
@@ -710,63 +757,92 @@ class _SidebarNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 3),
-      child: Material(
-        color: selected
-            ? Colors.white.withValues(alpha: 0.10)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(11),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(11),
-          hoverColor: Colors.white.withValues(alpha: 0.06),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  icon,
-                  size: 19,
-                  color: selected ? context.appColors.amber : Colors.white54,
+    final glass = context.appColors.isLiquidGlass;
+    final radius = glass ? 12.0 : 11.0;
+    final glassPill = glass && selected;
+    final content = Material(
+      color: selected && !glass
+          ? Colors.white.withValues(alpha: 0.10)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(radius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        hoverColor: Colors.white.withValues(alpha: glass ? 0.10 : 0.06),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                icon,
+                size: 19,
+                color: selected ? context.appColors.amber : Colors.white54,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? Colors.white : Colors.white70,
+                  ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
+              ),
+              if (badge != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? context.appColors.amber
+                        : Colors.white.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                   child: Text(
-                    label,
+                    badge!,
                     style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected ? Colors.white : Colors.white70,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: selected
+                          ? context.appColors.pine950
+                          : Colors.white70,
                     ),
                   ),
                 ),
-                if (badge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? context.appColors.amber
-                          : Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      badge!,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: selected ? context.appColors.pine950 : Colors.white70,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
       ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: glassPill
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    Colors.white.withValues(alpha: 0.24),
+                    Colors.white.withValues(alpha: 0.12),
+                  ],
+                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.42)),
+                borderRadius: BorderRadius.circular(radius),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: content,
+            )
+          : content,
     );
   }
 }
@@ -808,12 +884,12 @@ class _TopBar extends StatelessWidget {
     final bar = Container(
       decoration: BoxDecoration(
         color: glass
-            ? colors.paperStrong.withValues(alpha: 0.68)
+            ? Colors.white.withValues(alpha: 0.20)
             : colors.fog.withValues(alpha: 0.96),
         border: Border(
           bottom: BorderSide(
             color: glass
-                ? Colors.white.withValues(alpha: 0.82)
+                ? Colors.white.withValues(alpha: 0.38)
                 : colors.line.withValues(alpha: 0.8),
           ),
         ),
@@ -875,7 +951,7 @@ class _TopBar extends StatelessWidget {
     if (!glass) return bar;
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
         child: bar,
       ),
     );
@@ -898,13 +974,17 @@ class _RealtimePill extends StatelessWidget {
           width: 28,
           height: 28,
           decoration: BoxDecoration(
-            color: connected ? context.appColors.jadeSoft : context.appColors.amberSoft,
+            color: connected
+                ? context.appColors.jadeSoft
+                : context.appColors.amberSoft,
             shape: BoxShape.circle,
           ),
           child: Icon(
             connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
             size: 15,
-            color: connected ? context.appColors.jade : context.appColors.amberDeep,
+            color: connected
+                ? context.appColors.jade
+                : context.appColors.amberDeep,
           ),
         ),
       );
@@ -914,8 +994,12 @@ class _RealtimePill extends StatelessWidget {
       child: PillBadge(
         label: connected ? '实时同步' : '重连中…',
         icon: connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
-        foreground: connected ? context.appColors.jade : context.appColors.amberDeep,
-        background: connected ? context.appColors.jadeSoft : context.appColors.amberSoft,
+        foreground: connected
+            ? context.appColors.jade
+            : context.appColors.amberDeep,
+        background: connected
+            ? context.appColors.jadeSoft
+            : context.appColors.amberSoft,
         compact: true,
       ),
     );

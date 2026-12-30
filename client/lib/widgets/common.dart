@@ -33,6 +33,9 @@ class PillBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
+        border: colors.isLiquidGlass
+            ? Border.all(color: Colors.white.withValues(alpha: 0.55))
+            : null,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -53,6 +56,107 @@ class PillBadge extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// A reusable frosted-glass panel used by the liquid-glass theme and as a
+/// regular themed surface for the other presets.
+class GlassContainer extends StatelessWidget {
+  const GlassContainer({
+    super.key,
+    required this.child,
+    this.padding,
+    this.margin,
+    this.borderRadius,
+    this.blur,
+    this.gradient,
+    this.color,
+    this.border,
+    this.boxShadow,
+    this.width,
+    this.height,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final EdgeInsetsGeometry? margin;
+  final BorderRadius? borderRadius;
+  final double? blur;
+  final Gradient? gradient;
+  final Color? color;
+  final BoxBorder? border;
+  final List<BoxShadow>? boxShadow;
+  final double? width;
+  final double? height;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final glass = colors.isLiquidGlass;
+    final radius = borderRadius ?? BorderRadius.circular(colors.cardRadius);
+    final resolvedGradient =
+        gradient ??
+        (glass
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[Color(0x70FFFFFF), Color(0x30FFFFFF)],
+              )
+            : null);
+    final resolvedColor =
+        color ??
+        (resolvedGradient == null
+            ? (glass ? Colors.white.withValues(alpha: 0.26) : colors.paper)
+            : null);
+    final resolvedBorder =
+        border ??
+        Border.all(
+          color: glass ? Colors.white.withValues(alpha: 0.74) : colors.line,
+          width: glass ? 1.2 : 1,
+        );
+    final resolvedShadows =
+        boxShadow ?? (glass ? colors.surfaceShadows : const <BoxShadow>[]);
+    final innerDecoration = BoxDecoration(
+      gradient: resolvedGradient,
+      color: resolvedColor,
+      borderRadius: radius,
+      border: resolvedBorder,
+    );
+    if (!glass) {
+      return Container(
+        width: width,
+        height: height,
+        margin: margin,
+        padding: padding,
+        decoration: innerDecoration.copyWith(boxShadow: resolvedShadows),
+        child: child,
+      );
+    }
+    final sigma = blur ?? colors.surfaceBlur;
+    final blurred = Container(
+      width: width,
+      height: height,
+      padding: padding,
+      decoration: innerDecoration,
+      child: child,
+    );
+    final framed = Container(
+      margin: margin,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: resolvedShadows,
+      ),
+      child: sigma > 0
+          ? ClipRRect(
+              borderRadius: radius,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: blurred,
+              ),
+            )
+          : ClipRRect(borderRadius: radius, child: blurred),
+    );
+    return framed;
   }
 }
 
@@ -94,7 +198,12 @@ class SectionCard extends StatelessWidget {
             gradient: colors.surfaceGradient,
             color: colors.surfaceGradient == null ? colors.surfaceFill : null,
             borderRadius: radius,
-            border: Border.all(color: colors.surfaceBorder),
+            border: Border.all(
+              color: colors.isLiquidGlass
+                  ? Colors.white.withValues(alpha: 0.74)
+                  : colors.surfaceBorder,
+              width: colors.isLiquidGlass ? 1.2 : 1,
+            ),
             boxShadow: colors.surfaceShadows,
           ),
           padding: resolvedPadding,
@@ -258,7 +367,9 @@ class ErrorBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: context.appColors.claySoft,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: context.appColors.clay.withValues(alpha: 0.22)),
+        border: Border.all(
+          color: context.appColors.clay.withValues(alpha: 0.22),
+        ),
       ),
       child: Row(
         children: <Widget>[

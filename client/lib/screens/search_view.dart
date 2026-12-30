@@ -167,6 +167,8 @@ class _SearchViewState extends State<SearchView> {
         final sources = _sources(controller);
         final results = controller.searchResults;
         final resultSources = _resultSources(controller, results);
+        final glass = context.appColors.isLiquidGlass;
+        final panelRadius = BorderRadius.circular(glass ? 20 : 16);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -178,19 +180,10 @@ class _SearchViewState extends State<SearchView> {
                 horizontalPadding,
                 10,
               ),
-              child: Container(
+              child: GlassContainer(
                 padding: EdgeInsets.all(wide ? 14 : 10),
-                decoration: BoxDecoration(
-                  color: context.appColors.paper,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: context.appColors.line),
-                ),
-                child: _buildSearchControls(
-                  context,
-                  controller,
-                  sources,
-                  wide,
-                ),
+                borderRadius: panelRadius,
+                child: _buildSearchControls(context, controller, sources, wide),
               ),
             ),
             Expanded(
@@ -231,17 +224,25 @@ class _SearchViewState extends State<SearchView> {
               ),
       ),
     );
+    final glass = context.appColors.isLiquidGlass;
     final sourcePicker = Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: context.appColors.paperStrong,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: context.appColors.line),
+        color: glass
+            ? Colors.white.withValues(alpha: 0.32)
+            : context.appColors.paperStrong,
+        borderRadius: BorderRadius.circular(glass ? 16 : 12),
+        border: Border.all(
+          color: glass
+              ? Colors.white.withValues(alpha: 0.72)
+              : context.appColors.line,
+        ),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
-          value: sources.any((source) => source.value == controller.searchSource)
+          value:
+              sources.any((source) => source.value == controller.searchSource)
               ? controller.searchSource
               : 'all',
           isExpanded: true,
@@ -326,6 +327,7 @@ class _SearchViewState extends State<SearchView> {
     required bool wide,
     required double horizontalPadding,
   }) {
+    final glass = context.appColors.isLiquidGlass;
     if (controller.searching && results.isEmpty) {
       return Center(
         child: Column(
@@ -417,9 +419,15 @@ class _SearchViewState extends State<SearchView> {
                     height: 32,
                     padding: const EdgeInsets.symmetric(horizontal: 9),
                     decoration: BoxDecoration(
-                      color: context.appColors.paperStrong,
+                      color: context.appColors.isLiquidGlass
+                          ? Colors.white.withValues(alpha: 0.32)
+                          : context.appColors.paperStrong,
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: context.appColors.line),
+                      border: Border.all(
+                        color: context.appColors.isLiquidGlass
+                            ? Colors.white.withValues(alpha: 0.72)
+                            : context.appColors.line,
+                      ),
                     ),
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
@@ -469,76 +477,79 @@ class _SearchViewState extends State<SearchView> {
           ),
         ),
         Expanded(
-          child: Container(
+          child: GlassContainer(
             margin: EdgeInsets.fromLTRB(
               horizontalPadding,
               0,
               horizontalPadding,
               20,
             ),
-            decoration: BoxDecoration(
-              color: context.appColors.paper,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: context.appColors.line),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: <Widget>[
-                if (wide)
-                  TrackListHeader(
-                    showAlbum: wide,
-                    hasDetail: true,
-                    hasDownload: true,
-                  ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: filteredResults.length,
-                    itemBuilder: (context, index) {
-                      final track = filteredResults[index];
-                      final active = controller.player.track?.id == track.id;
-                      final preparing = controller.isPreparingCurrent && active;
-                      final row = wide
-                          ? TrackRow(
-                              track: track,
-                              index: index,
-                              controller: controller,
-                              active: active,
-                              playing: active && controller.player.playing,
-                              preparing: preparing,
-                              showAlbum: wide,
-                              onTap: () => controller.playTrack(
-                                filteredResults,
-                                index,
+            borderRadius: BorderRadius.circular(glass ? 20 : 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(glass ? 20 : 16),
+              child: Column(
+                children: <Widget>[
+                  if (wide)
+                    TrackListHeader(
+                      showAlbum: wide,
+                      hasDetail: true,
+                      hasDownload: true,
+                    ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: filteredResults.length,
+                      itemBuilder: (context, index) {
+                        final track = filteredResults[index];
+                        final active = controller.player.track?.id == track.id;
+                        final preparing =
+                            controller.isPreparingCurrent && active;
+                        final row = wide
+                            ? TrackRow(
+                                track: track,
+                                index: index,
+                                controller: controller,
+                                active: active,
+                                playing: active && controller.player.playing,
+                                preparing: preparing,
+                                showAlbum: wide,
+                                onTap: () => controller.playTrack(
+                                  filteredResults,
+                                  index,
+                                ),
+                                onDetail: () => _showTrackDetail(track),
+                                onDownload: () => _openDownload(track),
+                              )
+                            : _SearchResultTile(
+                                track: track,
+                                index: index,
+                                controller: controller,
+                                active: active,
+                                playing: active && controller.player.playing,
+                                preparing: preparing,
+                                onTap: () => controller.playTrack(
+                                  filteredResults,
+                                  index,
+                                ),
+                                onDetail: () => _showTrackDetail(track),
+                                onDownload: () => _openDownload(track),
+                              );
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            row,
+                            if (index != filteredResults.length - 1)
+                              const Divider(
+                                height: 1,
+                                indent: 14,
+                                endIndent: 14,
                               ),
-                              onDetail: () => _showTrackDetail(track),
-                              onDownload: () => _openDownload(track),
-                            )
-                          : _SearchResultTile(
-                              track: track,
-                              index: index,
-                              controller: controller,
-                              active: active,
-                              playing: active && controller.player.playing,
-                              preparing: preparing,
-                              onTap: () => controller.playTrack(
-                                filteredResults,
-                                index,
-                              ),
-                              onDetail: () => _showTrackDetail(track),
-                              onDownload: () => _openDownload(track),
-                            );
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          row,
-                          if (index != filteredResults.length - 1)
-                            const Divider(height: 1, indent: 14, endIndent: 14),
-                        ],
-                      );
-                    },
+                          ],
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -618,9 +629,7 @@ class _SearchResultTile extends StatelessWidget {
                             fontWeight: active
                                 ? FontWeight.w800
                                 : FontWeight.w600,
-                            color: active
-                                ? colors.pine700
-                                : colors.ink,
+                            color: active ? colors.pine700 : colors.ink,
                             height: 1.35,
                           ),
                         ),
@@ -870,7 +879,10 @@ class _TrackDetailDialog extends StatelessWidget {
               _DetailRow(label: '歌手', value: track.artistLabel),
               _DetailRow(label: '专辑', value: track.albumLabel),
               _DetailRow(label: '来源', value: track.providerLabel),
-              _DetailRow(label: '时长', value: formatDurationLabel(track.duration)),
+              _DetailRow(
+                label: '时长',
+                value: formatDurationLabel(track.duration),
+              ),
               if (track.filename.trim().isNotEmpty)
                 _DetailRow(
                   label: '文件',
@@ -1070,7 +1082,10 @@ class _DownloadDialogState extends State<_DownloadDialog> {
                     SizedBox(width: 8),
                     Text(
                       '正在读取目录…',
-                      style: TextStyle(fontSize: 12, color: context.appColors.muted),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.appColors.muted,
+                      ),
                     ),
                   ],
                 ),

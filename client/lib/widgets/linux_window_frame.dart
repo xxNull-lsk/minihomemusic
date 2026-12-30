@@ -206,13 +206,11 @@ class _LinuxTitleBar extends StatelessWidget {
       key: const ValueKey<String>('linux-window-title-bar'),
       height: kLinuxWindowTitleBarHeight,
       decoration: BoxDecoration(
-        color: glass
-            ? colors.paperStrong.withValues(alpha: 0.68)
-            : colors.fog,
+        color: glass ? Colors.white.withValues(alpha: 0.22) : colors.fog,
         border: Border(
           bottom: BorderSide(
             color: glass
-                ? Colors.white.withValues(alpha: 0.82)
+                ? Colors.white.withValues(alpha: 0.46)
                 : colors.line.withValues(alpha: 0.8),
           ),
         ),
@@ -293,7 +291,7 @@ class _LinuxTitleBar extends StatelessWidget {
     if (!glass) return bar;
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
         child: bar,
       ),
     );
@@ -341,9 +339,9 @@ class _WindowControlButtonState extends State<_WindowControlButton> {
     Color background = Colors.transparent;
     Color foreground = colors.inkSoft;
     if (widget.isClose && hovered) {
-      background = const Color(0xFFC42B1C).withValues(
-        alpha: pressed ? 0.86 : 1,
-      );
+      background = const Color(
+        0xFFC42B1C,
+      ).withValues(alpha: pressed ? 0.86 : 1);
       foreground = Colors.white;
     } else if (hovered) {
       background = colors.ink.withValues(alpha: pressed ? 0.12 : 0.07);

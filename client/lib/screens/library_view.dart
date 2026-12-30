@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
@@ -256,6 +257,13 @@ class _LibraryViewState extends State<LibraryView> {
         );
         final cachedCount = allTracks.where(controller.isTrackCached).length;
         final scanning = controller.libraryStatus.scanning;
+        final colors = context.appColors;
+        final glass = colors.isLiquidGlass;
+        const glassRowGradient = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[Color(0x1FFFFFFF), Color(0x0DFFFFFF)],
+        );
 
         return RefreshIndicator(
           color: context.appColors.pine700,
@@ -303,33 +311,38 @@ class _LibraryViewState extends State<LibraryView> {
                         onUploadTracks: _uploadTracks,
                       ),
                       const SizedBox(height: 12),
-                      TextField(
-                        controller: _filterController,
-                        onChanged: controller.setLibraryFilter,
-                        textInputAction: TextInputAction.search,
-                        decoration: InputDecoration(
-                          hintText: wide
-                              ? '筛选当前歌单的歌曲、歌手、专辑或文件名…'
-                              : '筛选歌曲、歌手、专辑…',
-                          prefixIcon: const Icon(
-                            Icons.search_rounded,
-                            size: 20,
-                          ),
-                          suffixIcon: _filterController.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: '清除筛选',
-                                  onPressed: () {
-                                    _filterController.clear();
-                                    controller.setLibraryFilter('');
-                                    setState(() {});
-                                  },
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    size: 18,
+                      _glassBlur(
+                        context,
+                        TextField(
+                          controller: _filterController,
+                          onChanged: controller.setLibraryFilter,
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            hintText: wide
+                                ? '筛选当前歌单的歌曲、歌手、专辑或文件名…'
+                                : '筛选歌曲、歌手、专辑…',
+                            prefixIcon: const Icon(
+                              Icons.search_rounded,
+                              size: 20,
+                            ),
+                            suffixIcon: _filterController.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: '清除筛选',
+                                    onPressed: () {
+                                      _filterController.clear();
+                                      controller.setLibraryFilter('');
+                                      setState(() {});
+                                    },
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                    ),
                                   ),
-                                ),
+                          ),
                         ),
+                        radius: 18,
+                        sigma: 24,
                       ),
                       if (controller.libraryStatus.error != null &&
                           controller
@@ -435,27 +448,58 @@ class _LibraryViewState extends State<LibraryView> {
                     0,
                   ),
                   sliver: SliverToBoxAdapter(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: context.appColors.paper,
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(16),
+                    child: _glassBlur(
+                      context,
+                      Container(
+                        decoration: BoxDecoration(
+                          color: glass ? null : colors.paper,
+                          gradient: glass
+                              ? const LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: <Color>[
+                                    Color(0x66FFFFFF),
+                                    Color(0x30FFFFFF),
+                                  ],
+                                )
+                              : null,
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(glass ? 20 : 16),
+                          ),
+                          border: Border(
+                            top: BorderSide(
+                              color: glass
+                                  ? Colors.white.withValues(alpha: 0.58)
+                                  : colors.line,
+                              width: glass ? 1.2 : 1,
+                            ),
+                            left: BorderSide(
+                              color: glass
+                                  ? Colors.white.withValues(alpha: 0.58)
+                                  : colors.line,
+                              width: glass ? 1.2 : 1,
+                            ),
+                            right: BorderSide(
+                              color: glass
+                                  ? Colors.white.withValues(alpha: 0.58)
+                                  : colors.line,
+                              width: glass ? 1.2 : 1,
+                            ),
+                          ),
                         ),
-                        border: Border(
-                          top: BorderSide(color: context.appColors.line),
-                          left: BorderSide(color: context.appColors.line),
-                          right: BorderSide(color: context.appColors.line),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(glass ? 20 : 16),
+                          ),
+                          child: TrackListHeader(
+                            showAlbum: wide,
+                            hasMenu: showTrackMenu,
+                          ),
                         ),
                       ),
-                      child: ClipRRect(
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(16),
-                        ),
-                        child: TrackListHeader(
-                          showAlbum: wide,
-                          hasMenu: showTrackMenu,
-                        ),
-                      ),
+                      radius: 20,
+                      sigma: 26,
+                      topOnly: true,
                     ),
                   ),
                 ),
@@ -474,19 +518,37 @@ class _LibraryViewState extends State<LibraryView> {
                       final preparing = controller.isPreparingCurrent && active;
                       return Container(
                         decoration: BoxDecoration(
-                          color: context.appColors.paper,
+                          color: glass ? null : colors.paper,
+                          gradient: glass ? glassRowGradient : null,
                           border: Border(
-                            left: BorderSide(color: context.appColors.line),
-                            right: BorderSide(color: context.appColors.line),
+                            left: BorderSide(
+                              color: glass
+                                  ? Colors.white.withValues(alpha: 0.58)
+                                  : colors.line,
+                              width: glass ? 1.2 : 1,
+                            ),
+                            right: BorderSide(
+                              color: glass
+                                  ? Colors.white.withValues(alpha: 0.58)
+                                  : colors.line,
+                              width: glass ? 1.2 : 1,
+                            ),
                             bottom: BorderSide(
-                              color: index == tracks.length - 1
-                                  ? context.appColors.line
-                                  : context.appColors.line.withValues(alpha: 0.55),
+                              color: glass
+                                  ? Colors.white.withValues(
+                                      alpha: index == tracks.length - 1
+                                          ? 0.58
+                                          : 0.28,
+                                    )
+                                  : index == tracks.length - 1
+                                  ? colors.line
+                                  : colors.line.withValues(alpha: 0.55),
+                              width: glass ? 1.2 : 1,
                             ),
                           ),
                           borderRadius: index == tracks.length - 1
-                              ? const BorderRadius.vertical(
-                                  bottom: Radius.circular(16),
+                              ? BorderRadius.vertical(
+                                  bottom: Radius.circular(glass ? 20 : 16),
                                 )
                               : null,
                         ),
@@ -521,6 +583,26 @@ class _LibraryViewState extends State<LibraryView> {
       },
     );
   }
+}
+
+Widget _glassBlur(
+  BuildContext context,
+  Widget child, {
+  double radius = 18,
+  double sigma = 26,
+  bool topOnly = false,
+}) {
+  if (!context.appColors.isLiquidGlass) return child;
+  final borderRadius = topOnly
+      ? BorderRadius.vertical(top: Radius.circular(radius))
+      : BorderRadius.circular(radius);
+  return ClipRRect(
+    borderRadius: borderRadius,
+    child: BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      child: child,
+    ),
+  );
 }
 
 class _LibraryHero extends StatelessWidget {
@@ -574,6 +656,8 @@ class _LibraryHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final glass = colors.isLiquidGlass;
     final filterActive = controller.libraryFilter.trim().isNotEmpty;
     final shownCount = controller.filteredTracks.length;
     final subtitleParts = <String>[
@@ -620,7 +704,7 @@ class _LibraryHero extends StatelessWidget {
       required VoidCallback? onPressed,
       bool danger = false,
     }) {
-      final foreground = danger ? context.appColors.clay : context.appColors.inkSoft;
+      final foreground = danger ? colors.clay : colors.inkSoft;
       return IconButton(
         onPressed: onPressed,
         tooltip: tooltip,
@@ -628,10 +712,12 @@ class _LibraryHero extends StatelessWidget {
         style: IconButton.styleFrom(
           foregroundColor: foreground,
           disabledForegroundColor: foreground.withValues(alpha: 0.4),
+          backgroundColor: glass ? Colors.white.withValues(alpha: 0.30) : null,
           side: BorderSide(
-            color: danger
-                ? context.appColors.clay.withValues(alpha: 0.4)
-                : context.appColors.line,
+            color: glass
+                ? Colors.white.withValues(alpha: 0.72)
+                : (danger ? colors.clay.withValues(alpha: 0.4) : colors.line),
+            width: glass ? 1.2 : 1,
           ),
           shape: const CircleBorder(),
         ),
@@ -836,7 +922,13 @@ class _LibraryHero extends StatelessWidget {
           tooltip: '更多操作',
           icon: const Icon(Icons.more_horiz_rounded),
           style: IconButton.styleFrom(
-            side: BorderSide(color: context.appColors.line),
+            backgroundColor: glass
+                ? Colors.white.withValues(alpha: 0.30)
+                : null,
+            side: BorderSide(
+              color: glass ? Colors.white.withValues(alpha: 0.72) : colors.line,
+              width: glass ? 1.2 : 1,
+            ),
             shape: const CircleBorder(),
           ),
           onSelected: handleSecondary,
@@ -850,7 +942,9 @@ class _LibraryHero extends StatelessWidget {
                     Icon(
                       item.icon,
                       size: 18,
-                      color: item.danger ? context.appColors.clay : context.appColors.muted,
+                      color: item.danger
+                          ? context.appColors.clay
+                          : context.appColors.muted,
                     ),
                     const SizedBox(width: 9),
                     Text(
@@ -858,7 +952,9 @@ class _LibraryHero extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: item.danger ? context.appColors.clay : context.appColors.ink,
+                        color: item.danger
+                            ? context.appColors.clay
+                            : context.appColors.ink,
                       ),
                     ),
                   ],
@@ -878,13 +974,9 @@ class _LibraryHero extends StatelessWidget {
               ? Icons.folder_rounded
               : Icons.library_music_rounded);
 
-    return Container(
+    return GlassContainer(
       padding: EdgeInsets.all(wide ? 22 : 16),
-      decoration: BoxDecoration(
-        color: context.appColors.paper,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: context.appColors.line),
-      ),
+      borderRadius: BorderRadius.circular(glass ? 24 : 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -893,7 +985,13 @@ class _LibraryHero extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              PillBadge(label: kickerLabel, icon: kickerIcon, compact: true),
+              PillBadge(
+                label: kickerLabel,
+                icon: kickerIcon,
+                compact: true,
+                foreground: glass ? colors.pine700 : null,
+                background: glass ? Colors.white.withValues(alpha: 0.42) : null,
+              ),
               if (isAI && scheduled)
                 Tooltip(
                   message: scheduleThemes.isEmpty
