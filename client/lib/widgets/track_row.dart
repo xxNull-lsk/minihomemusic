@@ -268,9 +268,7 @@ class TrackRow extends StatelessWidget {
                 ),
                 padding: EdgeInsets.zero,
                 icon: Icon(
-                  favorite
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
+                  context.appIcons.favorite(active: favorite),
                   size: 19,
                   color: favorite ? context.appColors.clay : context.appColors.muted,
                 ),

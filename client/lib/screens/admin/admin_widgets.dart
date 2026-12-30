@@ -24,9 +24,9 @@ Future<bool> showAdminConfirmDialog(
         ),
         FilledButton(
           style: destructive
-              ? FilledButton.styleFrom(
-                  backgroundColor: context.appColors.clay,
-                  foregroundColor: readableOnColor(context.appColors.clay),
+              ? solidFilledButtonStyle(
+                  background: context.appColors.clay,
+                  foreground: readableOnColor(context.appColors.clay),
                 )
               : null,
           onPressed: () => Navigator.of(context).pop(true),

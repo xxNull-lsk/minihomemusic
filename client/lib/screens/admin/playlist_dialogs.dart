@@ -340,9 +340,9 @@ class _DeleteFolderDialogState extends State<_DeleteFolderDialog> {
           child: const Text('取消'),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: context.appColors.clay,
-            foregroundColor: readableOnColor(context.appColors.clay),
+          style: solidFilledButtonStyle(
+            background: context.appColors.clay,
+            foreground: readableOnColor(context.appColors.clay),
           ),
           onPressed: _busy ? null : _submit,
           child: Text(_busy ? '删除中…' : '确认删除'),
@@ -512,9 +512,9 @@ class _DeleteTrackDialogState extends State<_DeleteTrackDialog> {
           child: const Text('取消'),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: context.appColors.clay,
-            foregroundColor: readableOnColor(context.appColors.clay),
+          style: solidFilledButtonStyle(
+            background: context.appColors.clay,
+            foreground: readableOnColor(context.appColors.clay),
           ),
           onPressed: _busy ? null : _submit,
           child: Text(_busy ? '删除中…' : '删除歌曲'),

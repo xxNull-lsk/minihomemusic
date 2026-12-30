@@ -188,9 +188,9 @@ class _ClientLogViewState extends State<ClientLogView> {
               child: const Text('取消'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.clay,
-                foregroundColor: readableOnColor(colors.clay),
+              style: solidFilledButtonStyle(
+                background: colors.clay,
+                foreground: readableOnColor(colors.clay),
               ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('清空日志'),

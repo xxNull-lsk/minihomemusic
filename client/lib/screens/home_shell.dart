@@ -200,30 +200,40 @@ class _HomeShellState extends State<HomeShell> {
                       onDestinationSelected: (index) =>
                           _selectSection(tabSections[index]),
                       destinations: <NavigationDestination>[
-                        const NavigationDestination(
-                          icon: Icon(Icons.library_music_outlined),
-                          selectedIcon: Icon(Icons.library_music_rounded),
+                        NavigationDestination(
+                          icon: Icon(context.appIcons.library()),
+                          selectedIcon: Icon(
+                            context.appIcons.library(active: true),
+                          ),
                           label: '音乐库',
                         ),
-                        const NavigationDestination(
-                          icon: Icon(Icons.travel_explore_outlined),
-                          selectedIcon: Icon(Icons.travel_explore_rounded),
+                        NavigationDestination(
+                          icon: Icon(context.appIcons.search()),
+                          selectedIcon: Icon(
+                            context.appIcons.search(active: true),
+                          ),
                           label: '搜歌',
                         ),
                         if (showQueueTab)
-                          const NavigationDestination(
-                            icon: Icon(Icons.queue_music_outlined),
-                            selectedIcon: Icon(Icons.queue_music_rounded),
+                          NavigationDestination(
+                            icon: Icon(context.appIcons.queue()),
+                            selectedIcon: Icon(
+                              context.appIcons.queue(active: true),
+                            ),
                             label: '队列',
                           ),
-                        const NavigationDestination(
-                          icon: Icon(Icons.tune_rounded),
-                          selectedIcon: Icon(Icons.tune_rounded),
+                        NavigationDestination(
+                          icon: Icon(context.appIcons.settings()),
+                          selectedIcon: Icon(
+                            context.appIcons.settings(active: true),
+                          ),
                           label: '本地设置',
                         ),
-                        const NavigationDestination(
-                          icon: Icon(Icons.admin_panel_settings_outlined),
-                          selectedIcon: Icon(Icons.admin_panel_settings_rounded),
+                        NavigationDestination(
+                          icon: Icon(context.appIcons.admin()),
+                          selectedIcon: Icon(
+                            context.appIcons.admin(active: true),
+                          ),
                           label: '后台管理',
                         ),
                       ],
@@ -315,19 +325,25 @@ class _DesktopSidebar extends StatelessWidget {
               child: Column(
                 children: <Widget>[
                   _SidebarNavItem(
-                    icon: Icons.library_music_rounded,
+                    icon: context.appIcons.library(
+                      active: section == AppSection.library,
+                    ),
                     label: '音乐库',
                     selected: section == AppSection.library,
                     onTap: () => onSelectSection(AppSection.library),
                   ),
                   _SidebarNavItem(
-                    icon: Icons.travel_explore_rounded,
+                    icon: context.appIcons.search(
+                      active: section == AppSection.search,
+                    ),
                     label: '在线搜歌',
                     selected: section == AppSection.search,
                     onTap: () => onSelectSection(AppSection.search),
                   ),
                   _SidebarNavItem(
-                    icon: Icons.queue_music_rounded,
+                    icon: context.appIcons.queue(
+                      active: section == AppSection.queue,
+                    ),
                     label: '播放队列',
                     badge: controller.player.queue.isEmpty
                         ? null
@@ -336,13 +352,17 @@ class _DesktopSidebar extends StatelessWidget {
                     onTap: () => onSelectSection(AppSection.queue),
                   ),
                   _SidebarNavItem(
-                    icon: Icons.tune_rounded,
+                    icon: context.appIcons.settings(
+                      active: section == AppSection.settings,
+                    ),
                     label: '本地设置',
                     selected: section == AppSection.settings,
                     onTap: () => onSelectSection(AppSection.settings),
                   ),
                   _SidebarNavItem(
-                    icon: Icons.admin_panel_settings_rounded,
+                    icon: context.appIcons.admin(
+                      active: section == AppSection.admin,
+                    ),
                     label: '后台管理',
                     selected: section == AppSection.admin,
                     onTap: () => onSelectSection(AppSection.admin),

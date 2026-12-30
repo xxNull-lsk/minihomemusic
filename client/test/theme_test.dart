@@ -130,11 +130,96 @@ void main() {
       expect(theme.extension<AppPalette>(), same(p), reason: spec.label);
       expect(theme.colorScheme.surface, p.paper, reason: spec.label);
       expect(theme.colorScheme.onSurface, p.ink, reason: spec.label);
-      if (spec.id == AppThemeId.liquidGlass) {
-        expect(theme.scaffoldBackgroundColor, Colors.transparent);
+      if (p.glowOpacity > 0) {
+        expect(
+          theme.scaffoldBackgroundColor,
+          Colors.transparent,
+          reason: spec.label,
+        );
       } else {
         expect(theme.scaffoldBackgroundColor, p.fog, reason: spec.label);
       }
+    }
+  });
+
+  test('themes vary lighting, gradients, transparency and icon style', () {
+    final byId = <AppThemeId, AppPalette>{
+      for (final spec in AppThemes.all) spec.id: spec.palette,
+    };
+    for (final id in <AppThemeId>[AppThemeId.dark, AppThemeId.light]) {
+      final p = byId[id]!;
+      expect(p.surfaceGradient, isNull, reason: '$id solid surface');
+      expect(p.buttonGradient, isNull, reason: '$id solid button');
+      expect(p.surfaceBlur, 0, reason: '$id no blur');
+      expect(p.surfaceOpacity, 1.0, reason: '$id opaque surface');
+      expect(p.surfaceShadows, isEmpty, reason: '$id no shadow');
+      expect(p.glowOpacity, 0, reason: '$id no ambient glow');
+    }
+
+    final aurora = byId[AppThemeId.aurora]!;
+    final glass = byId[AppThemeId.liquidGlass]!;
+    final warm = byId[AppThemeId.warm]!;
+    expect(aurora.surfaceBlur, greaterThan(0));
+    expect(aurora.surfaceOpacity, lessThan(1));
+    expect(aurora.surfaceGradient, isNotNull);
+    expect(aurora.buttonGradient, isNotNull);
+    expect(aurora.glowShadowOpacity, greaterThan(0));
+    expect(aurora.surfaceShadows, isNotEmpty);
+    expect(glass.surfaceBlur, greaterThan(aurora.surfaceBlur));
+    expect(glass.surfaceOpacity, lessThan(aurora.surfaceOpacity));
+    expect(glass.surfaceGradient, isNotNull);
+    expect(glass.buttonGradient, isNotNull);
+    expect(glass.surfaceShadows, isNotEmpty);
+    expect(glass.highlightOpacity, greaterThan(aurora.highlightOpacity));
+    expect(warm.surfaceGradient, isNotNull);
+    expect(warm.buttonGradient, isNotNull);
+    expect(warm.surfaceBlur, 0);
+    expect(warm.shadowBlur, greaterThan(0));
+    expect(warm.highlightOpacity, greaterThan(0));
+
+    expect(
+      {for (final spec in AppThemes.all) spec.palette.iconStyle}.length,
+      greaterThanOrEqualTo(3),
+    );
+    expect(glass.cardRadius, greaterThan(aurora.cardRadius));
+    expect(aurora.cardRadius, greaterThan(warm.cardRadius));
+    expect(warm.cardRadius, greaterThan(byId[AppThemeId.light]!.cardRadius));
+
+    expect(
+      const AppIcons(AppIconStyle.rounded).pause(),
+      Icons.pause_rounded,
+    );
+    expect(
+      const AppIcons(AppIconStyle.outlined).pause(),
+      Icons.pause_outlined,
+    );
+    expect(const AppIcons(AppIconStyle.sharp).pause(), Icons.pause_sharp);
+    expect(
+      const AppIcons(AppIconStyle.outlined).pause(active: true),
+      Icons.pause_rounded,
+    );
+
+    for (final spec in AppThemes.all) {
+      final theme = buildAppTheme(spec);
+      expect(
+        theme.filledButtonTheme.style!.backgroundBuilder != null,
+        spec.palette.buttonGradient != null,
+        reason: '${spec.label} button gradient',
+      );
+      expect(
+        theme.cardTheme.shadowColor,
+        spec.palette.shadowColor,
+        reason: '${spec.label} shadow colour',
+      );
+      expect(
+        theme.cardTheme.shape,
+        isA<RoundedRectangleBorder>().having(
+          (shape) => shape.borderRadius,
+          'radius',
+          BorderRadius.circular(spec.palette.cardRadius),
+        ),
+        reason: '${spec.label} card radius',
+      );
     }
   });
 
@@ -153,6 +238,24 @@ void main() {
         expect(p.ink, base.ink, reason: '$label keeps ink');
         expect(p.clay, base.clay, reason: '$label keeps error colour');
         expect(p.jade, base.jade, reason: '$label keeps success colour');
+        expect(p.iconStyle, base.iconStyle, reason: '$label keeps icon style');
+        expect(p.surfaceBlur, base.surfaceBlur, reason: '$label keeps blur');
+        expect(
+          p.surfaceOpacity,
+          base.surfaceOpacity,
+          reason: '$label keeps opacity',
+        );
+        expect(p.cardRadius, base.cardRadius, reason: '$label keeps radius');
+        expect(
+          p.surfaceGradient == null,
+          base.surfaceGradient == null,
+          reason: '$label keeps gradient presence',
+        );
+        expect(
+          p.buttonGradient == null,
+          base.buttonGradient == null,
+          reason: '$label keeps button gradient presence',
+        );
 
         final paper = Color.alphaBlend(p.paper, p.fog);
         expect(
@@ -192,6 +295,15 @@ void main() {
         );
         expect(p.coverTones, isNotEmpty, reason: label);
         expect(p.amberGradient.colors, isNotEmpty, reason: label);
+        if (p.buttonGradient != null) {
+          for (final stop in p.buttonGradient!.colors) {
+            expect(
+              _contrast(p.onAmber, stop),
+              greaterThanOrEqualTo(4.5),
+              reason: '$label gradient button contrast',
+            );
+          }
+        }
         expect(buildAppTheme(resolved).extension<AppPalette>(), same(p));
       }
 

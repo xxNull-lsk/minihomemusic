@@ -7,16 +7,17 @@ import '../utils/format.dart';
 import 'common.dart';
 import 'cover_art.dart';
 
-IconData playModeIcon(PlayMode mode) {
+IconData playModeIcon(PlayMode mode, {AppIcons? icons}) {
+  final resolved = icons ?? const AppIcons(AppIconStyle.rounded);
   switch (mode) {
     case PlayMode.sequence:
-      return Icons.playlist_play_rounded;
+      return resolved.playlistPlay(active: true);
     case PlayMode.repeatAll:
-      return Icons.repeat_rounded;
+      return resolved.repeat(active: true);
     case PlayMode.repeatOne:
-      return Icons.repeat_one_rounded;
+      return resolved.repeat(one: true, active: true);
     case PlayMode.shuffle:
-      return Icons.shuffle_rounded;
+      return resolved.shuffle(active: true);
   }
 }
 
@@ -189,13 +190,13 @@ class TransportControls extends StatelessWidget {
           onPressed: controller.cycleMode,
           tooltip: '播放模式：${player.mode.label}',
           color: player.mode == PlayMode.sequence ? foreground : accent,
-          icon: Icon(playModeIcon(player.mode), size: 21),
+          icon: Icon(playModeIcon(player.mode, icons: context.appIcons), size: 21),
         ),
         IconButton(
           onPressed: controller.previous,
           tooltip: '上一首',
           color: foreground,
-          icon: const Icon(Icons.skip_previous_rounded, size: 28),
+          icon: Icon(context.appIcons.skipPrevious(), size: 28),
         ),
         const SizedBox(width: 2),
         SizedBox(
@@ -226,8 +227,8 @@ class TransportControls extends StatelessWidget {
                   else
                     Icon(
                       player.playing
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
+                          ? context.appIcons.pause()
+                          : context.appIcons.play(),
                       size: playButtonSize * 0.58,
                       color: onAccent,
                     ),
@@ -241,14 +242,14 @@ class TransportControls extends StatelessWidget {
           onPressed: controller.next,
           tooltip: '下一首',
           color: foreground,
-          icon: const Icon(Icons.skip_next_rounded, size: 28),
+          icon: Icon(context.appIcons.skipNext(), size: 28),
         ),
         if (showStop)
           IconButton(
             onPressed: controller.stop,
             tooltip: '停止',
             color: foreground,
-            icon: const Icon(Icons.stop_rounded, size: 22),
+            icon: Icon(context.appIcons.stop(), size: 22),
           )
         else if (trailing == null)
           const SizedBox(width: 40),
@@ -272,9 +273,7 @@ class _VolumeControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final volume = controller.displayVolume;
-    final icon = volume <= 0
-        ? Icons.volume_off_rounded
-        : (volume < 45 ? Icons.volume_down_rounded : Icons.volume_up_rounded);
+    final icon = context.appIcons.volume(level: volume);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -397,13 +396,7 @@ class PlayerDock extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: colors.isFlat ? colors.pine900 : null,
-        gradient: colors.isFlat
-            ? null
-            : LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[colors.pine900, colors.pine950],
-              ),
+        gradient: colors.isFlat ? null : colors.pineGradient,
         border: Border(top: BorderSide(color: colors.amber, width: 2)),
       ),
       child: SafeArea(
@@ -445,8 +438,8 @@ class PlayerDock extends StatelessWidget {
                               onPressed: onOpenQueue,
                               tooltip: '播放队列',
                               color: Colors.white70,
-                              icon: const Icon(
-                                Icons.queue_music_rounded,
+                              icon: Icon(
+                                context.appIcons.queue(active: true),
                                 size: 22,
                               ),
                             ),
@@ -572,9 +565,7 @@ class _DockTrackInfo extends StatelessWidget {
                 color: favorite ? context.appColors.favorite : Colors.white60,
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
-                  favorite
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
+                  context.appIcons.favorite(active: favorite),
                   size: 19,
                 ),
               ),
@@ -599,13 +590,16 @@ class MiniPlayer extends StatelessWidget {
     final preparing = controller.isPreparingCurrent;
     final favorite = controller.isFavorite(track);
 
+    final colors = context.appColors;
     return Material(
-      color: context.appColors.pine900,
+      color: Colors.transparent,
       child: InkWell(
         onTap: onOpen,
         child: Container(
           decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: context.appColors.amber, width: 2)),
+            color: colors.isFlat ? colors.pine900 : null,
+            gradient: colors.isFlat ? null : colors.pineGradient,
+            border: Border(top: BorderSide(color: colors.amber, width: 2)),
           ),
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(
@@ -665,7 +659,7 @@ class MiniPlayer extends StatelessWidget {
                         if (favorite) ...<Widget>[
                           const SizedBox(width: 5),
                           Icon(
-                            Icons.favorite_rounded,
+                            context.appIcons.favorite(active: true),
                             size: 13,
                             color: context.appColors.favorite,
                           ),
@@ -709,7 +703,7 @@ class MiniPlayer extends StatelessWidget {
                 color: player.mode == PlayMode.sequence
                     ? Colors.white70
                     : context.appColors.amber,
-                icon: Icon(playModeIcon(player.mode), size: 21),
+                icon: Icon(playModeIcon(player.mode, icons: context.appIcons), size: 21),
               ),
               IconButton(
                 onPressed: controller.previous,
@@ -721,7 +715,7 @@ class MiniPlayer extends StatelessWidget {
                 ),
                 padding: EdgeInsets.zero,
                 color: Colors.white70,
-                icon: const Icon(Icons.skip_previous_rounded, size: 26),
+                icon: Icon(context.appIcons.skipPrevious(), size: 26),
               ),
               IconButton(
                 onPressed: controller.playPause,
@@ -733,9 +727,7 @@ class MiniPlayer extends StatelessWidget {
                 ),
                 padding: EdgeInsets.zero,
                 icon: Icon(
-                  player.playing
-                      ? Icons.pause_circle_filled_rounded
-                      : Icons.play_circle_filled_rounded,
+                  context.appIcons.playCircle(playing: player.playing),
                   size: 36,
                   color: context.appColors.amber,
                 ),
@@ -750,7 +742,7 @@ class MiniPlayer extends StatelessWidget {
                 ),
                 padding: EdgeInsets.zero,
                 color: Colors.white70,
-                icon: const Icon(Icons.skip_next_rounded, size: 26),
+                icon: Icon(context.appIcons.skipNext(), size: 26),
               ),
             ],
           ),
@@ -797,8 +789,8 @@ class OutputTargetButton extends StatelessWidget {
             children: <Widget>[
               Icon(
                 target == OutputTarget.local
-                    ? Icons.check_rounded
-                    : Icons.headphones_rounded,
+                    ? context.appIcons.check(active: true)
+                    : context.appIcons.headphones(),
                 size: 18,
                 color: target == OutputTarget.local
                     ? context.appColors.pine700
@@ -820,8 +812,8 @@ class OutputTargetButton extends StatelessWidget {
                 children: <Widget>[
                   Icon(
                     isSpeaker && device.did == controller.player.deviceDid
-                        ? Icons.check_rounded
-                        : Icons.speaker_rounded,
+                        ? context.appIcons.check(active: true)
+                        : context.appIcons.speaker(),
                     size: 18,
                     color:
                         isSpeaker && device.did == controller.player.deviceDid
@@ -867,7 +859,9 @@ class OutputTargetButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Icon(
-              isSpeaker ? Icons.speaker_rounded : Icons.headphones_rounded,
+              isSpeaker
+                  ? context.appIcons.speaker(active: true)
+                  : context.appIcons.headphones(),
               size: 16,
               color: isSpeaker ? context.appColors.amberDeep : context.appColors.pine700,
             ),
@@ -887,7 +881,7 @@ class OutputTargetButton extends StatelessWidget {
             ),
             const SizedBox(width: 3),
             Icon(
-              Icons.expand_more_rounded,
+              context.appIcons.expandMore(),
               size: 16,
               color: context.appColors.muted,
             ),

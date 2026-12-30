@@ -568,9 +568,9 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
               if (hasUpdate && !controller.updateDone)
                 FilledButton.icon(
                   onPressed: applying ? null : _applyUpdate,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: context.appColors.clay,
-                    foregroundColor: readableOnColor(context.appColors.clay),
+                  style: solidFilledButtonStyle(
+                    background: context.appColors.clay,
+                    foreground: readableOnColor(context.appColors.clay),
                   ),
                   icon: const Icon(Icons.downloading_rounded, size: 18),
                   label: const Text('立即升级'),

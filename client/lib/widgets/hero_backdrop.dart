@@ -45,28 +45,44 @@ class HeroBackdrop extends StatelessWidget {
             top: -120,
             right: -80,
             child: IgnorePointer(
-              child: _Glow(color: colors.glowA, size: 290, opacity: 0.38),
+              child: _Glow(
+                color: colors.glowA,
+                size: 290,
+                opacity: 0.38 * colors.glowOpacity,
+              ),
             ),
           ),
           Positioned(
             bottom: -140,
             left: -90,
             child: IgnorePointer(
-              child: _Glow(color: colors.glowB, size: 320, opacity: 0.38),
+              child: _Glow(
+                color: colors.glowB,
+                size: 320,
+                opacity: 0.38 * colors.glowOpacity,
+              ),
             ),
           ),
           Positioned(
             top: -90,
             left: -80,
             child: IgnorePointer(
-              child: _Glow(color: colors.amber, size: 240, opacity: 0.15),
+              child: _Glow(
+                color: colors.amber,
+                size: 240,
+                opacity: 0.15 * colors.glowOpacity,
+              ),
             ),
           ),
           Positioned(
             bottom: -90,
             right: -70,
             child: IgnorePointer(
-              child: _Glow(color: colors.pine700, size: 240, opacity: 0.15),
+              child: _Glow(
+                color: colors.pine700,
+                size: 240,
+                opacity: 0.15 * colors.glowOpacity,
+              ),
             ),
           ),
           child,
@@ -101,8 +117,8 @@ class _Glow extends StatelessWidget {
   }
 }
 
-/// Full-screen ambient layer used by the Liquid Glass preset. It sits behind
-/// translucent surfaces so blur and tint pick up a soft blue-violet glow.
+/// Full-screen ambient layer used by presets with atmospheric light. It sits
+/// behind translucent surfaces so blur and tint pick up the theme's glow.
 class AmbientBackdrop extends StatelessWidget {
   const AmbientBackdrop({super.key, required this.palette});
 
@@ -110,6 +126,7 @@ class AmbientBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strength = palette.glowOpacity.clamp(0.0, 1.0);
     return IgnorePointer(
       child: Stack(
         fit: StackFit.expand,
@@ -118,17 +135,29 @@ class AmbientBackdrop extends StatelessWidget {
           Positioned(
             top: -170,
             left: -130,
-            child: _Glow(color: palette.glowA, size: 460, opacity: 0.24),
+            child: _Glow(
+              color: palette.glowA,
+              size: 460,
+              opacity: 0.24 * strength,
+            ),
           ),
           Positioned(
             top: 140,
             right: -190,
-            child: _Glow(color: palette.glowB, size: 500, opacity: 0.22),
+            child: _Glow(
+              color: palette.glowB,
+              size: 500,
+              opacity: 0.22 * strength,
+            ),
           ),
           Positioned(
             bottom: -210,
             left: 70,
-            child: _Glow(color: palette.amber, size: 440, opacity: 0.12),
+            child: _Glow(
+              color: palette.amber,
+              size: 440,
+              opacity: 0.12 * strength,
+            ),
           ),
         ],
       ),

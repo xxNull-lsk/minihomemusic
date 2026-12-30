@@ -182,7 +182,7 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
               value: overlay,
               child: child ?? const SizedBox.shrink(),
             );
-            if (spec.id != AppThemeId.liquidGlass) return content;
+            if (palette.glowOpacity <= 0) return content;
             return Stack(
               fit: StackFit.expand,
               children: <Widget>[

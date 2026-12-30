@@ -84,6 +84,222 @@ class AppHues {
   }
 }
 
+/// Icon treatment baked into each appearance preset.
+enum AppIconStyle { rounded, outlined, sharp }
+
+/// Resolves the small set of prominent app icons into the shape language of
+/// the active appearance preset.
+class AppIcons {
+  const AppIcons(this.style);
+
+  final AppIconStyle style;
+
+  IconData _pick(
+    IconData outlined,
+    IconData rounded,
+    IconData sharp, {
+    bool active = false,
+  }) {
+    switch (style) {
+      case AppIconStyle.rounded:
+        return rounded;
+      case AppIconStyle.outlined:
+        return active ? rounded : outlined;
+      case AppIconStyle.sharp:
+        return sharp;
+    }
+  }
+
+  IconData library({bool active = false}) => _pick(
+    Icons.library_music_outlined,
+    Icons.library_music_rounded,
+    Icons.library_music_sharp,
+    active: active,
+  );
+
+  IconData search({bool active = false}) => _pick(
+    Icons.travel_explore_outlined,
+    Icons.travel_explore_rounded,
+    Icons.travel_explore_sharp,
+    active: active,
+  );
+
+  IconData queue({bool active = false}) => _pick(
+    Icons.queue_music_outlined,
+    Icons.queue_music_rounded,
+    Icons.queue_music_sharp,
+    active: active,
+  );
+
+  IconData settings({bool active = false}) => _pick(
+    Icons.tune_outlined,
+    Icons.tune_rounded,
+    Icons.tune_sharp,
+    active: active,
+  );
+
+  IconData admin({bool active = false}) => _pick(
+    Icons.admin_panel_settings_outlined,
+    Icons.admin_panel_settings_rounded,
+    Icons.admin_panel_settings_sharp,
+    active: active,
+  );
+
+  IconData play({bool active = false}) => _pick(
+    Icons.play_arrow_outlined,
+    Icons.play_arrow_rounded,
+    Icons.play_arrow_sharp,
+    active: active,
+  );
+
+  IconData pause({bool active = false}) => _pick(
+    Icons.pause_outlined,
+    Icons.pause_rounded,
+    Icons.pause_sharp,
+    active: active,
+  );
+
+  IconData playCircle({required bool playing, bool active = false}) => playing
+      ? _pick(
+          Icons.pause_circle_filled_outlined,
+          Icons.pause_circle_filled_rounded,
+          Icons.pause_circle_filled_sharp,
+          active: active,
+        )
+      : _pick(
+          Icons.play_circle_filled_outlined,
+          Icons.play_circle_filled_rounded,
+          Icons.play_circle_filled_sharp,
+          active: active,
+        );
+
+  IconData expandMore({bool active = false}) => _pick(
+    Icons.expand_more_outlined,
+    Icons.expand_more_rounded,
+    Icons.expand_more_sharp,
+    active: active,
+  );
+
+  IconData skipPrevious({bool active = false}) => _pick(
+    Icons.skip_previous_outlined,
+    Icons.skip_previous_rounded,
+    Icons.skip_previous_sharp,
+    active: active,
+  );
+
+  IconData skipNext({bool active = false}) => _pick(
+    Icons.skip_next_outlined,
+    Icons.skip_next_rounded,
+    Icons.skip_next_sharp,
+    active: active,
+  );
+
+  IconData stop({bool active = false}) => _pick(
+    Icons.stop_outlined,
+    Icons.stop_rounded,
+    Icons.stop_sharp,
+    active: active,
+  );
+
+  IconData shuffle({bool active = false}) => _pick(
+    Icons.shuffle_outlined,
+    Icons.shuffle_rounded,
+    Icons.shuffle_sharp,
+    active: active,
+  );
+
+  IconData repeat({bool one = false, bool active = false}) => one
+      ? _pick(
+          Icons.repeat_one_outlined,
+          Icons.repeat_one_rounded,
+          Icons.repeat_one_sharp,
+          active: active,
+        )
+      : _pick(
+          Icons.repeat_outlined,
+          Icons.repeat_rounded,
+          Icons.repeat_sharp,
+          active: active,
+        );
+
+  IconData playlistPlay({bool active = false}) => _pick(
+    Icons.playlist_play_outlined,
+    Icons.playlist_play_rounded,
+    Icons.playlist_play_sharp,
+    active: active,
+  );
+
+  IconData favorite({bool active = false}) => _pick(
+    active ? Icons.favorite_outlined : Icons.favorite_border_outlined,
+    active ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+    active ? Icons.favorite_sharp : Icons.favorite_border_sharp,
+  );
+
+  IconData volume({required int level, bool muted = false}) {
+    if (muted || level <= 0) {
+      return _pick(
+        Icons.volume_off_outlined,
+        Icons.volume_off_rounded,
+        Icons.volume_off_sharp,
+      );
+    }
+    if (level < 45) {
+      return _pick(
+        Icons.volume_down_outlined,
+        Icons.volume_down_rounded,
+        Icons.volume_down_sharp,
+      );
+    }
+    return _pick(
+      Icons.volume_up_outlined,
+      Icons.volume_up_rounded,
+      Icons.volume_up_sharp,
+    );
+  }
+
+  IconData headphones({bool active = false}) => _pick(
+    Icons.headphones_outlined,
+    Icons.headphones_rounded,
+    Icons.headphones_sharp,
+    active: active,
+  );
+
+  IconData speaker({bool active = false}) => _pick(
+    Icons.speaker_outlined,
+    Icons.speaker_rounded,
+    Icons.speaker_sharp,
+    active: active,
+  );
+
+  IconData check({bool active = false}) => _pick(
+    Icons.check_outlined,
+    Icons.check_rounded,
+    Icons.check_sharp,
+    active: active,
+  );
+
+  IconData palette({bool active = false}) => _pick(
+    Icons.palette_outlined,
+    Icons.palette_rounded,
+    Icons.palette_sharp,
+    active: active,
+  );
+
+  IconData tonality({bool active = false}) => _pick(
+    Icons.tonality_outlined,
+    Icons.tonality_rounded,
+    Icons.tonality_sharp,
+    active: active,
+  );
+
+  IconData refresh({bool active = false}) => _pick(
+    Icons.refresh_outlined,
+    Icons.refresh_rounded,
+    Icons.refresh_sharp,
+    active: active,
+  );
+}
+
 /// Every colour token used by the client, resolved for one appearance preset.
 ///
 /// Widgets should read the active palette with `context.appColors` so a theme
@@ -127,6 +343,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.glowA,
     required this.glowB,
     required this.coverTones,
+    required this.surfaceOpacity,
+    required this.surfaceBlur,
+    required this.surfaceGradient,
+    required this.buttonGradient,
+    required this.shadowColor,
+    required this.shadowBlur,
+    required this.shadowOffsetY,
+    required this.glowShadowOpacity,
+    required this.highlightOpacity,
+    required this.glowOpacity,
+    required this.cardRadius,
+    required this.controlRadius,
+    required this.iconStyle,
   });
 
   final AppThemeId id;
@@ -178,7 +407,46 @@ class AppPalette extends ThemeExtension<AppPalette> {
   // Fallback artwork gradients used when a track has no cover image.
   final List<List<Color>> coverTones;
 
+  // Surface character baked into the preset: depth, translucency, gradients,
+  // glossy highlights and the icon family.
+  final double surfaceOpacity;
+  final double surfaceBlur;
+  final LinearGradient? surfaceGradient;
+  final LinearGradient? buttonGradient;
+  final Color shadowColor;
+  final double shadowBlur;
+  final double shadowOffsetY;
+  final double glowShadowOpacity;
+  final double highlightOpacity;
+  final double glowOpacity;
+  final double cardRadius;
+  final double controlRadius;
+  final AppIconStyle iconStyle;
+
   bool get isLiquidGlass => id == AppThemeId.liquidGlass;
+
+  Color get surfaceFill =>
+      paper.withValues(alpha: (paper.a * surfaceOpacity).clamp(0.0, 1.0));
+
+  Color get surfaceBorder {
+    if (highlightOpacity <= 0) return line;
+    return Color.lerp(line, Colors.white, highlightOpacity) ?? line;
+  }
+
+  List<BoxShadow> get surfaceShadows => <BoxShadow>[
+    if (shadowColor.a > 0 && shadowBlur > 0)
+      BoxShadow(
+        color: shadowColor,
+        blurRadius: shadowBlur,
+        offset: Offset(0, shadowOffsetY),
+      ),
+    if (glowShadowOpacity > 0)
+      BoxShadow(
+        color: glowA.withValues(alpha: glowShadowOpacity),
+        blurRadius: shadowBlur * 1.4,
+        offset: Offset(0, shadowOffsetY * 0.7),
+      ),
+  ];
 
   /// The flat presets favour solid colour blocks, zero elevation and larger
   /// touch targets; surfaces skip shadows and atmospheric glow layers.
@@ -191,6 +459,11 @@ class AppPalette extends ThemeExtension<AppPalette> {
   AppPalette lerp(covariant AppPalette? other, double t) {
     if (other == null) return this;
     Color mix(Color a, Color b) => Color.lerp(a, b, t) ?? b;
+    double mixDouble(double a, double b) => a + (b - a) * t;
+    LinearGradient? lerpGradient(LinearGradient? a, LinearGradient? b) {
+      if (a == null || b == null) return t < 0.5 ? a : b;
+      return LinearGradient.lerp(a, b, t) ?? b;
+    }
     return AppPalette(
       id: t < 0.5 ? id : other.id,
       brightness: t < 0.5 ? brightness : other.brightness,
@@ -232,6 +505,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
       glowA: mix(glowA, other.glowA),
       glowB: mix(glowB, other.glowB),
       coverTones: t < 0.5 ? coverTones : other.coverTones,
+      surfaceOpacity: mixDouble(surfaceOpacity, other.surfaceOpacity),
+      surfaceBlur: mixDouble(surfaceBlur, other.surfaceBlur),
+      surfaceGradient: lerpGradient(surfaceGradient, other.surfaceGradient),
+      buttonGradient: lerpGradient(buttonGradient, other.buttonGradient),
+      shadowColor: mix(shadowColor, other.shadowColor),
+      shadowBlur: mixDouble(shadowBlur, other.shadowBlur),
+      shadowOffsetY: mixDouble(shadowOffsetY, other.shadowOffsetY),
+      glowShadowOpacity: mixDouble(
+        glowShadowOpacity,
+        other.glowShadowOpacity,
+      ),
+      highlightOpacity: mixDouble(highlightOpacity, other.highlightOpacity),
+      glowOpacity: mixDouble(glowOpacity, other.glowOpacity),
+      cardRadius: mixDouble(cardRadius, other.cardRadius),
+      controlRadius: mixDouble(controlRadius, other.controlRadius),
+      iconStyle: t < 0.5 ? iconStyle : other.iconStyle,
     );
   }
 }
@@ -368,6 +657,29 @@ LinearGradient _recolorGradient(
     end: base.end,
     colors: recolored,
     stops: base.stops,
+  );
+}
+
+LinearGradient _recolorButtonGradient(
+  LinearGradient base, {
+  required double hue,
+  required double saturation,
+  required Color onAmber,
+}) {
+  final recolored = _recolorGradient(
+    base,
+    hue: hue,
+    saturation: saturation,
+    hueSpread: 20,
+  );
+  return LinearGradient(
+    begin: recolored.begin,
+    end: recolored.end,
+    colors: <Color>[
+      for (final color in recolored.colors)
+        _closestContrastingColor(color, <Color>[onAmber], minContrast: 4.5),
+    ],
+    stops: recolored.stops,
   );
 }
 
@@ -539,6 +851,34 @@ AppPalette _applyHue(AppPalette base, AppHueSpec hue) {
     glowA: glowA,
     glowB: glowB,
     coverTones: coverTones,
+    surfaceOpacity: base.surfaceOpacity,
+    surfaceBlur: base.surfaceBlur,
+    surfaceGradient: base.surfaceGradient == null
+        ? null
+        : _recolorGradient(base.surfaceGradient!, hue: h, hueSpread: 8),
+    buttonGradient: base.buttonGradient == null
+        ? null
+        : _recolorButtonGradient(
+            base.buttonGradient!,
+            hue: h,
+            saturation: s * 0.9,
+            onAmber: onAmber,
+          ),
+    shadowColor: base.shadowColor.a <= 0
+        ? base.shadowColor
+        : _recolorKeepingLightness(
+            base.shadowColor,
+            hue: h,
+            saturationScale: 0.9,
+          ),
+    shadowBlur: base.shadowBlur,
+    shadowOffsetY: base.shadowOffsetY,
+    glowShadowOpacity: base.glowShadowOpacity,
+    highlightOpacity: base.highlightOpacity,
+    glowOpacity: base.glowOpacity,
+    cardRadius: base.cardRadius,
+    controlRadius: base.controlRadius,
+    iconStyle: base.iconStyle,
   );
 }
 
@@ -566,7 +906,7 @@ class AppThemes {
   static const AppThemeSpec aurora = AppThemeSpec(
     id: AppThemeId.aurora,
     label: '极光',
-    description: '午夜极光与霓虹流光',
+    description: '霓虹渐变与磨砂光晕',
     palette: AppPalette(
       id: AppThemeId.aurora,
       brightness: Brightness.dark,
@@ -619,6 +959,27 @@ class AppThemes {
       ),
       glowA: Color(0xFF0080FF),
       glowB: Color(0xFF7B2FFF),
+      surfaceOpacity: 0.86,
+      surfaceBlur: 16,
+      surfaceGradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[Color(0xE0161D44), Color(0xD10F1530)],
+      ),
+      buttonGradient: LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: <Color>[Color(0xFFFF3DA5), Color(0xFF7B6CFF)],
+      ),
+      shadowColor: Color(0x99000000),
+      shadowBlur: 28,
+      shadowOffsetY: 14,
+      glowShadowOpacity: 0.28,
+      highlightOpacity: 0.22,
+      glowOpacity: 1.0,
+      cardRadius: 22,
+      controlRadius: 12,
+      iconStyle: AppIconStyle.outlined,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF0066CC), Color(0xFF0A1B4D)],
         <Color>[Color(0xFF7B2FFF), Color(0xFF1B1046)],
@@ -633,7 +994,7 @@ class AppThemes {
   static const AppThemeSpec liquidGlass = AppThemeSpec(
     id: AppThemeId.liquidGlass,
     label: '液态玻璃',
-    description: '通透玻璃与冰蓝折光',
+    description: '通透玻璃与冰蓝折射',
     palette: AppPalette(
       id: AppThemeId.liquidGlass,
       brightness: Brightness.light,
@@ -686,6 +1047,31 @@ class AppThemes {
       ),
       glowA: Color(0xFF0071E3),
       glowB: Color(0xFF7C3AED),
+      surfaceOpacity: 0.58,
+      surfaceBlur: 28,
+      surfaceGradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[Color(0xCCFFFFFF), Color(0x66FFFFFF)],
+      ),
+      buttonGradient: LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: <Color>[
+          Color(0xFF0071E3),
+          Color(0xFF4F46E5),
+          Color(0xFF7C3AED),
+        ],
+      ),
+      shadowColor: Color(0x24000000),
+      shadowBlur: 26,
+      shadowOffsetY: 12,
+      glowShadowOpacity: 0.22,
+      highlightOpacity: 0.72,
+      glowOpacity: 0.85,
+      cardRadius: 28,
+      controlRadius: 16,
+      iconStyle: AppIconStyle.rounded,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF2F7BD9), Color(0xFF0E2C63)],
         <Color>[Color(0xFF6C5CE7), Color(0xFF241C55)],
@@ -700,7 +1086,7 @@ class AppThemes {
   static const AppThemeSpec warm = AppThemeSpec(
     id: AppThemeId.warm,
     label: '暖阳',
-    description: '琥珀暖光与复古唱片',
+    description: '暖纸渐变与柔影棱角',
     palette: AppPalette(
       id: AppThemeId.warm,
       brightness: Brightness.light,
@@ -747,6 +1133,27 @@ class AppThemes {
       ),
       glowA: Color(0xFFFFB357),
       glowB: Color(0xFFFF8A5B),
+      surfaceOpacity: 0.96,
+      surfaceBlur: 0,
+      surfaceGradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[Color(0xFFFFFBF5), Color(0xFFF7EBDD)],
+      ),
+      buttonGradient: LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: <Color>[Color(0xFFFFC56A), Color(0xFFE88728)],
+      ),
+      shadowColor: Color(0x242D170C),
+      shadowBlur: 24,
+      shadowOffsetY: 10,
+      glowShadowOpacity: 0,
+      highlightOpacity: 0.3,
+      glowOpacity: 0.45,
+      cardRadius: 20,
+      controlRadius: 12,
+      iconStyle: AppIconStyle.sharp,
       coverTones: <List<Color>>[
         <Color>[Color(0xFFC76A2B), Color(0xFF5A2715)],
         <Color>[Color(0xFFE0A04A), Color(0xFF7A4A1C)],
@@ -761,7 +1168,7 @@ class AppThemes {
   static const AppThemeSpec dark = AppThemeSpec(
     id: AppThemeId.dark,
     label: '暗色',
-    description: '深灰扁平与触控优先',
+    description: '深灰扁平与线性图标',
     palette: AppPalette(
       id: AppThemeId.dark,
       brightness: Brightness.dark,
@@ -804,6 +1211,19 @@ class AppThemes {
       ),
       glowA: Color(0xFF3B82F6),
       glowB: Color(0xFF10B981),
+      surfaceOpacity: 1.0,
+      surfaceBlur: 0,
+      surfaceGradient: null,
+      buttonGradient: null,
+      shadowColor: Color(0x00000000),
+      shadowBlur: 0,
+      shadowOffsetY: 0,
+      glowShadowOpacity: 0,
+      highlightOpacity: 0,
+      glowOpacity: 0,
+      cardRadius: 14,
+      controlRadius: 10,
+      iconStyle: AppIconStyle.outlined,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF3B82F6), Color(0xFF1D4ED8)],
         <Color>[Color(0xFF10B981), Color(0xFF047857)],
@@ -818,7 +1238,7 @@ class AppThemes {
   static const AppThemeSpec light = AppThemeSpec(
     id: AppThemeId.light,
     label: '亮色',
-    description: '明亮扁平与触控优先',
+    description: '明亮扁平与圆润图标',
     palette: AppPalette(
       id: AppThemeId.light,
       brightness: Brightness.light,
@@ -861,6 +1281,19 @@ class AppThemes {
       ),
       glowA: Color(0xFF3B82F6),
       glowB: Color(0xFF10B981),
+      surfaceOpacity: 1.0,
+      surfaceBlur: 0,
+      surfaceGradient: null,
+      buttonGradient: null,
+      shadowColor: Color(0x00000000),
+      shadowBlur: 0,
+      shadowOffsetY: 0,
+      glowShadowOpacity: 0,
+      highlightOpacity: 0,
+      glowOpacity: 0,
+      cardRadius: 14,
+      controlRadius: 10,
+      iconStyle: AppIconStyle.rounded,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF3B82F6), Color(0xFF1D4ED8)],
         <Color>[Color(0xFF10B981), Color(0xFF047857)],
@@ -918,6 +1351,8 @@ class AppThemes {
 extension AppThemeContext on BuildContext {
   AppPalette get appColors =>
       Theme.of(this).extension<AppPalette>() ?? AppThemes.defaultTheme.palette;
+
+  AppIcons get appIcons => AppIcons(appColors.iconStyle);
 }
 
 Color readableOnColor(Color background) {
@@ -926,13 +1361,32 @@ Color readableOnColor(Color background) {
       : const Color(0xFF101614);
 }
 
+/// Style for a solid-colour action (for example destructive buttons) that
+/// opts out of the theme's gradient button fill.
+ButtonStyle solidFilledButtonStyle({
+  required Color background,
+  required Color foreground,
+}) {
+  return FilledButton.styleFrom(
+    backgroundColor: background,
+    foregroundColor: foreground,
+  ).copyWith(
+    backgroundBuilder:
+        (
+          BuildContext context,
+          Set<WidgetState> states,
+          Widget? child,
+        ) => child ?? const SizedBox.shrink(),
+  );
+}
+
 ThemeData buildAppTheme(AppThemeSpec spec) {
   final p = spec.palette;
   final glass = p.isLiquidGlass;
   final flat = p.isFlat;
-  final controlRadius = glass ? 16.0 : 12.0;
+  final controlRadius = p.controlRadius;
   final inputRadius = glass ? 14.0 : (flat ? 12.0 : 10.0);
-  final cardRadius = glass ? 20.0 : (flat ? 14.0 : 16.0);
+  final cardRadius = p.cardRadius;
   final controlHeight = flat ? 48.0 : 44.0;
   final base = ColorScheme.fromSeed(
     seedColor: p.pine700,
@@ -973,18 +1427,18 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
     useMaterial3: true,
     brightness: spec.brightness,
     colorScheme: scheme,
-    scaffoldBackgroundColor: glass ? Colors.transparent : p.fog,
+    scaffoldBackgroundColor: p.glowOpacity > 0 ? Colors.transparent : p.fog,
     visualDensity: VisualDensity.standard,
     extensions: <ThemeExtension<dynamic>>[p],
+    iconTheme: IconThemeData(color: p.inkSoft),
     cardTheme: CardThemeData(
-      color: p.paper,
-      elevation: 0,
+      color: p.surfaceFill,
+      elevation: p.shadowBlur > 0 ? (p.glowOpacity > 0.8 ? 4 : 2) : 0,
+      shadowColor: p.shadowColor,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(cardRadius),
-        side: BorderSide(
-          color: glass ? Colors.white.withValues(alpha: 0.85) : p.line,
-        ),
+        side: BorderSide(color: p.surfaceBorder),
       ),
     ),
     splashFactory: flat ? NoSplash.splashFactory : InkRipple.splashFactory,
@@ -1028,6 +1482,21 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
           borderRadius: BorderRadius.circular(controlRadius),
         ),
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+      ).copyWith(
+        backgroundBuilder: p.buttonGradient == null
+            ? null
+            : (context, states, child) {
+                if (states.contains(WidgetState.disabled)) {
+                  return child ?? const SizedBox.shrink();
+                }
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: p.buttonGradient,
+                    borderRadius: BorderRadius.circular(controlRadius),
+                  ),
+                  child: child,
+                );
+              },
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -1102,9 +1571,11 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
     dialogTheme: DialogThemeData(
       backgroundColor: glass ? p.paperStrong : p.paper,
       surfaceTintColor: Colors.transparent,
-      elevation: flat ? 0 : 6,
+      elevation: flat ? 0 : (p.glowOpacity > 0.8 ? 8 : 5),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(flat ? 16 : 20),
+        borderRadius: BorderRadius.circular(
+          flat ? 16 : math.max(16, p.cardRadius * 0.8),
+        ),
       ),
       titleTextStyle: TextStyle(
         color: p.ink,
@@ -1125,7 +1596,7 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
     navigationBarTheme: NavigationBarThemeData(
       height: 60,
       labelPadding: const EdgeInsets.only(top: 2),
-      backgroundColor: p.paperStrong,
+      backgroundColor: p.surfaceFill,
       surfaceTintColor: Colors.transparent,
       elevation: flat ? 0 : 3,
       indicatorColor: flat ? p.amber : p.amberSoft,

@@ -244,7 +244,7 @@ class _ThemePresetCard extends StatelessWidget {
                     ),
                     if (selected)
                       Icon(
-                        Icons.check_circle_rounded,
+                        AppIcons(colors.iconStyle).check(active: true),
                         size: 16,
                         color: colors.pine700,
                       ),
@@ -270,149 +270,222 @@ class _ThemePresetCard extends StatelessWidget {
   }
 }
 
-/// A miniature music-room composition painted with the target palette.
+/// A miniature music-room composition painted with the target palette. It
+/// shows each preset's surface gradient, translucency, shadow/glow, corner
+/// radius, button fill and icon language.
 class _ThemePreview extends StatelessWidget {
   const _ThemePreview({required this.palette, required this.selected});
 
   final AppPalette palette;
   final bool selected;
 
-  @override
-  Widget build(BuildContext context) {
-    final isGlass = palette.id == AppThemeId.liquidGlass;
-    return Container(
-      color: isGlass ? palette.fog : palette.paper,
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 32,
-            decoration: BoxDecoration(gradient: palette.pineGradient),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: palette.amber,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(height: 9),
-                Container(
-                  width: 14,
-                  height: 3,
-                  decoration: BoxDecoration(
-                    color: palette.onDeep.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Container(
-                  width: 14,
-                  height: 3,
-                  decoration: BoxDecoration(
-                    color: palette.onDeep.withValues(alpha: 0.28),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
+  Widget _glow(Color color, double opacity, {required Alignment alignment}) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: alignment,
+              radius: 0.95,
+              colors: <Color>[
+                color.withValues(alpha: opacity),
+                color.withValues(alpha: 0),
               ],
             ),
           ),
-          Expanded(
-            child: Container(
-              color: isGlass ? palette.paperStrong : Colors.transparent,
-              padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          gradient: palette.isFlat
-                              ? null
-                              : palette.amberGradient,
-                          color: palette.isFlat ? palette.amber : null,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: selected ? palette.amber : palette.fogDeep,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: selected ? palette.onAmber : palette.line,
-                            width: selected ? 0 : 1,
-                          ),
-                        ),
-                        child: selected
-                            ? Icon(
-                                Icons.check_rounded,
-                                size: 10,
-                                color: palette.onAmber,
-                              )
-                            : null,
-                      ),
-                    ],
-                  ),
-                  const Spacer(),
-                  Container(
-                    height: 5,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: palette.ink.withValues(alpha: 0.84),
-                      borderRadius: BorderRadius.circular(999),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = palette.isLiquidGlass;
+    final icons = AppIcons(palette.iconStyle);
+    final panelRadius = BorderRadius.circular(
+      (palette.cardRadius * 0.38).clamp(7.0, 12.0),
+    );
+    final controlRadius = BorderRadius.circular(
+      (palette.controlRadius * 0.55).clamp(5.0, 9.0),
+    );
+    final glowStrength = palette.glowOpacity.clamp(0.0, 1.0);
+    final panel = Container(
+      decoration: BoxDecoration(
+        gradient: palette.surfaceGradient,
+        color: palette.surfaceGradient == null ? palette.surfaceFill : null,
+        borderRadius: panelRadius,
+        border: Border.all(
+          color: palette.surfaceBorder,
+          width: glass ? 1.1 : 0.8,
+        ),
+        boxShadow: palette.surfaceShadows.isEmpty
+            ? null
+            : <BoxShadow>[
+                for (final shadow in palette.surfaceShadows)
+                  BoxShadow(
+                    color: shadow.color,
+                    blurRadius: (shadow.blurRadius * 0.18).clamp(2.0, 10.0),
+                    offset: Offset(
+                      0,
+                      (shadow.offset.dy * 0.18).clamp(1.0, 5.0),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: 0.58,
-                    child: Container(
-                      height: 4,
+              ],
+      ),
+      padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  gradient: palette.buttonGradient,
+                  color: palette.buttonGradient == null ? palette.amber : null,
+                  borderRadius: controlRadius,
+                ),
+                child: Icon(
+                  icons.library(active: true),
+                  size: 11,
+                  color: palette.onAmber,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: selected ? palette.amber : palette.fogDeep,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected ? palette.onAmber : palette.line,
+                    width: selected ? 0 : 1,
+                  ),
+                ),
+                child: selected
+                    ? Icon(
+                        icons.check(active: true),
+                        size: 10,
+                        color: palette.onAmber,
+                      )
+                    : null,
+              ),
+            ],
+          ),
+          const Spacer(),
+          Container(
+            height: 5,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: palette.ink.withValues(alpha: 0.84),
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+          const SizedBox(height: 4),
+          FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: 0.58,
+            child: Container(
+              height: 4,
+              decoration: BoxDecoration(
+                color: palette.muted.withValues(alpha: 0.62),
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  gradient: palette.buttonGradient,
+                  color: palette.buttonGradient == null ? palette.amber : null,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  icons.play(active: true),
+                  size: 11,
+                  color: palette.onAmber,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Container(
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: palette.line,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    return Container(
+      color: glass ? palette.fog : palette.paper,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          if (glowStrength > 0) ...<Widget>[
+            _glow(
+              palette.glowA,
+              0.32 * glowStrength,
+              alignment: const Alignment(-0.9, -0.85),
+            ),
+            _glow(
+              palette.glowB,
+              0.28 * glowStrength,
+              alignment: const Alignment(0.95, 0.95),
+            ),
+          ],
+          Row(
+            children: <Widget>[
+              Container(
+                width: 32,
+                decoration: BoxDecoration(gradient: palette.pineGradient),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(
+                      icons.queue(active: true),
+                      size: 13,
+                      color: palette.amber,
+                    ),
+                    const SizedBox(height: 7),
+                    Container(
+                      width: 14,
+                      height: 3,
                       decoration: BoxDecoration(
-                        color: palette.muted.withValues(alpha: 0.62),
+                        color: palette.onDeep.withValues(alpha: 0.5),
                         borderRadius: BorderRadius.circular(999),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: palette.amber,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.play_arrow_rounded,
-                          size: 13,
-                          color: palette.onAmber,
-                        ),
+                    const SizedBox(height: 5),
+                    Container(
+                      width: 14,
+                      height: 3,
+                      decoration: BoxDecoration(
+                        color: palette.onDeep.withValues(alpha: 0.28),
+                        borderRadius: BorderRadius.circular(999),
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Container(
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: palette.line,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
-            ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: panel,
+                ),
+              ),
+            ],
           ),
         ],
       ),

@@ -222,9 +222,9 @@ class QueueSongDrawer extends StatelessWidget {
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: context.appColors.clay,
-              foregroundColor: readableOnColor(context.appColors.clay),
+            style: solidFilledButtonStyle(
+              background: context.appColors.clay,
+              foreground: readableOnColor(context.appColors.clay),
             ),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('清空队列'),

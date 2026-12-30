@@ -220,9 +220,7 @@ class _NowPlayingContentState extends State<_NowPlayingContent>
                       onPressed: () => controller.toggleFavorite(track),
                       tooltip: favorite ? '取消收藏' : '加入收藏',
                       icon: Icon(
-                        favorite
-                            ? Icons.favorite_rounded
-                            : Icons.favorite_border_rounded,
+                        context.appIcons.favorite(active: favorite),
                         color: favorite
                             ? context.appColors.favorite
                             : Colors.white70,
@@ -438,7 +436,7 @@ class _NowPlayingQueueButton extends StatelessWidget {
       icon: Stack(
         clipBehavior: Clip.none,
         children: <Widget>[
-          const Icon(Icons.queue_music_rounded, size: 24),
+          Icon(context.appIcons.queue(active: true), size: 24),
           if (count > 0)
             Positioned(
               right: -9,

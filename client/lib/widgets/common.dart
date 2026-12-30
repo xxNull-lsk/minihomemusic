@@ -88,54 +88,14 @@ class SectionCard extends StatelessWidget {
                 ? const EdgeInsets.fromLTRB(16, 20, 16, 18)
                 : const EdgeInsets.fromLTRB(28, 26, 28, 24));
         final colors = context.appColors;
-        final dark = colors.brightness == Brightness.dark;
-        final glass = colors.isLiquidGlass;
-        final flat = colors.isFlat;
-        final radius = BorderRadius.circular(
-          glass
-              ? (compact ? 24 : 28)
-              : (flat ? (compact ? 14 : 21) : (compact ? 18 : 22)),
-        );
+        final radius = BorderRadius.circular(colors.cardRadius);
         final card = Container(
           decoration: BoxDecoration(
-            gradient: glass
-                ? LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: <Color>[
-                      Colors.white.withValues(alpha: 0.76),
-                      Colors.white.withValues(alpha: 0.42),
-                    ],
-                  )
-                : null,
-            color: glass ? null : colors.paper,
+            gradient: colors.surfaceGradient,
+            color: colors.surfaceGradient == null ? colors.surfaceFill : null,
             borderRadius: radius,
-            border: Border.all(
-              color: glass
-                  ? Colors.white.withValues(alpha: 0.9)
-                  : colors.line,
-            ),
-            boxShadow: <BoxShadow>[
-              if (glass) ...<BoxShadow>[
-                BoxShadow(
-                  color: colors.glowA.withValues(alpha: 0.16),
-                  blurRadius: 34,
-                  offset: const Offset(0, 14),
-                ),
-                BoxShadow(
-                  color: Colors.white.withValues(alpha: 0.6),
-                  blurRadius: 1,
-                  offset: const Offset(0, -1),
-                ),
-              ] else if (!flat)
-                BoxShadow(
-                  color: dark
-                      ? Colors.black.withValues(alpha: 0.24)
-                      : colors.pine900.withValues(alpha: 0.04),
-                  blurRadius: dark ? 28 : 24,
-                  offset: const Offset(0, 10),
-                ),
-            ],
+            border: Border.all(color: colors.surfaceBorder),
+            boxShadow: colors.surfaceShadows,
           ),
           padding: resolvedPadding,
           child: Column(
@@ -189,11 +149,14 @@ class SectionCard extends StatelessWidget {
             ],
           ),
         );
-        if (!glass) return card;
+        if (colors.surfaceBlur <= 0) return card;
         return ClipRRect(
           borderRadius: radius,
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+            filter: ImageFilter.blur(
+              sigmaX: colors.surfaceBlur,
+              sigmaY: colors.surfaceBlur,
+            ),
             child: card,
           ),
         );

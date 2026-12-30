@@ -560,9 +560,9 @@ class _DeleteAiThemeDialogState extends State<_DeleteAiThemeDialog> {
         ),
         FilledButton(
           style: deleteFolder
-              ? FilledButton.styleFrom(
-                  backgroundColor: context.appColors.clay,
-                  foregroundColor: readableOnColor(context.appColors.clay),
+              ? solidFilledButtonStyle(
+                  background: context.appColors.clay,
+                  foreground: readableOnColor(context.appColors.clay),
                 )
               : null,
           onPressed: () =>

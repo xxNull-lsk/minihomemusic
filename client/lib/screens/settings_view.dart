@@ -47,9 +47,9 @@ class SettingsView extends StatelessWidget {
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: context.appColors.clay,
-              foregroundColor: readableOnColor(context.appColors.clay),
+            style: solidFilledButtonStyle(
+              background: context.appColors.clay,
+              foreground: readableOnColor(context.appColors.clay),
             ),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('清理缓存'),
@@ -180,7 +180,7 @@ class SettingsView extends StatelessWidget {
       subtitle: '选择界面主题与色调，组合成完整的外观配色，立即生效并保存在这台设备上。',
       trailing: PillBadge(
         label: comboLabel,
-        icon: Icons.palette_rounded,
+        icon: context.appIcons.palette(active: true),
         compact: true,
       ),
       child: Column(
@@ -202,7 +202,7 @@ class SettingsView extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 1),
                 child: Icon(
-                  Icons.tonality_outlined,
+                  context.appIcons.tonality(),
                   size: 17,
                   color: colors.pine700,
                 ),
@@ -726,9 +726,9 @@ class SettingsView extends StatelessWidget {
               child: const Text('取消'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.clay,
-                foregroundColor: readableOnColor(colors.clay),
+              style: solidFilledButtonStyle(
+                background: colors.clay,
+                foreground: readableOnColor(colors.clay),
               ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('清空'),
