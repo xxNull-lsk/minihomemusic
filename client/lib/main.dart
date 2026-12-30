@@ -8,11 +8,13 @@ import 'package:flutter/services.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_shell.dart';
 import 'services/client_log.dart';
+import 'services/linux_window_controller.dart';
 import 'state/app_controller.dart';
 import 'theme.dart';
 import 'utils/screen_orientation.dart';
 import 'widgets/brand_mark.dart';
 import 'widgets/hero_backdrop.dart';
+import 'widgets/linux_window_frame.dart';
 import 'widgets/top_tip.dart';
 
 Future<void> main() async {
@@ -26,6 +28,11 @@ Future<void> main() async {
     log.warn(ClientLogCategory.app, '本地日志初始化异常: $e');
   }
   _installClientLogErrorHandlers(log);
+  try {
+    await LinuxWindowController.instance.initialize();
+  } catch (e) {
+    log.warn(ClientLogCategory.app, '无边框窗口初始化异常: $e');
+  }
   runApp(const MiniHomeMusicApp());
 }
 
@@ -200,12 +207,15 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp>
               value: overlay,
               child: child ?? const SizedBox.shrink(),
             );
-            if (palette.glowOpacity <= 0) return content;
+            final framed = LinuxWindowController.instance.available
+                ? LinuxWindowFrame(child: content)
+                : content;
+            if (palette.glowOpacity <= 0) return framed;
             return Stack(
               fit: StackFit.expand,
               children: <Widget>[
                 AmbientBackdrop(palette: palette),
-                content,
+                framed,
               ],
             );
           },
