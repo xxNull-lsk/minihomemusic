@@ -27,21 +27,21 @@ void main() {
   test('built-in themes expose the five required labels and brightness', () {
     expect(
       AppThemes.all.map((spec) => spec.label).toList(growable: false),
-      <String>['极光', '液态玻璃', '橙色', '暗色', '亮色'],
+      <String>['极光', '液态玻璃', '暖阳', '暗色', '亮色'],
     );
     expect(
       AppThemes.all.map((spec) => spec.id).toList(growable: false),
       <AppThemeId>[
         AppThemeId.aurora,
         AppThemeId.liquidGlass,
-        AppThemeId.orange,
+        AppThemeId.warm,
         AppThemeId.dark,
         AppThemeId.light,
       ],
     );
     expect(AppThemes.aurora.brightness, Brightness.dark);
     expect(AppThemes.liquidGlass.brightness, Brightness.light);
-    expect(AppThemes.orange.brightness, Brightness.light);
+    expect(AppThemes.warm.brightness, Brightness.light);
     expect(AppThemes.dark.brightness, Brightness.dark);
     expect(AppThemes.light.brightness, Brightness.light);
     expect(AppThemes.defaultTheme.id, AppThemeId.aurora);
@@ -50,13 +50,44 @@ void main() {
   test('theme storage values parse safely and fall back to aurora', () {
     expect(AppThemeId.fromStorage('aurora'), AppThemeId.aurora);
     expect(AppThemeId.fromStorage('liquid-glass'), AppThemeId.liquidGlass);
-    expect(AppThemeId.fromStorage('orange'), AppThemeId.orange);
+    expect(AppThemeId.fromStorage('warm'), AppThemeId.warm);
+    expect(AppThemeId.fromStorage('orange'), AppThemeId.warm);
     expect(AppThemeId.fromStorage('dark'), AppThemeId.dark);
     expect(AppThemeId.fromStorage('light'), AppThemeId.light);
     expect(AppThemeId.fromStorage(null), AppThemeId.aurora);
     expect(AppThemeId.fromStorage(''), AppThemeId.aurora);
     expect(AppThemeId.fromStorage('blue'), AppThemeId.aurora);
     expect(AppThemeId.fromStorage('unknown-theme'), AppThemeId.aurora);
+  });
+
+  test('hue options expose the expected labels and parse safely', () {
+    expect(
+      AppHues.all.map((spec) => spec.label).toList(growable: false),
+      <String>['跟随主题', '蓝色', '青色', '绿色', '橙色', '粉色', '紫色', '红色'],
+    );
+    expect(
+      AppHues.all.map((spec) => spec.id).toList(growable: false),
+      <AppHueId>[
+        AppHueId.theme,
+        AppHueId.blue,
+        AppHueId.cyan,
+        AppHueId.green,
+        AppHueId.orange,
+        AppHueId.pink,
+        AppHueId.purple,
+        AppHueId.red,
+      ],
+    );
+    expect(AppHues.all.first.followsTheme, isTrue);
+    expect(AppHues.all.skip(1).every((spec) => !spec.followsTheme), isTrue);
+    expect(AppHueId.fromStorage('blue'), AppHueId.blue);
+    expect(AppHueId.fromStorage('pink'), AppHueId.pink);
+    expect(AppHueId.fromStorage(null), AppHueId.theme);
+    expect(AppHueId.fromStorage('unknown-hue'), AppHueId.theme);
+    expect(
+      AppThemes.of(AppThemeId.aurora, hue: AppHueId.theme).palette,
+      same(AppThemes.aurora.palette),
+    );
   });
 
   test('every palette is readable and builds matching ThemeData', () {
@@ -107,12 +138,91 @@ void main() {
     }
   });
 
+  test('every theme and hue combination stays readable and preserves surfaces', () {
+    for (final theme in AppThemes.all) {
+      final base = theme.palette;
+      for (final hue in AppHues.all) {
+        final resolved = AppThemes.of(theme.id, hue: hue.id);
+        final p = resolved.palette;
+        final label = '${theme.label}/${hue.label}';
+        expect(resolved.id, theme.id, reason: label);
+        expect(p.id, theme.id, reason: label);
+        expect(p.brightness, theme.brightness, reason: label);
+        expect(p.fog, base.fog, reason: '$label keeps fog');
+        expect(p.paper, base.paper, reason: '$label keeps paper');
+        expect(p.ink, base.ink, reason: '$label keeps ink');
+        expect(p.clay, base.clay, reason: '$label keeps error colour');
+        expect(p.jade, base.jade, reason: '$label keeps success colour');
+
+        final paper = Color.alphaBlend(p.paper, p.fog);
+        expect(
+          _contrast(p.ink, paper),
+          greaterThanOrEqualTo(7.0),
+          reason: '$label primary text contrast',
+        );
+        expect(
+          _contrast(p.muted, paper),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label muted text contrast',
+        );
+        expect(
+          _contrast(p.mutedLight, paper),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label subtle text contrast',
+        );
+        expect(
+          _contrast(p.onAmber, p.amber),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label accent button contrast',
+        );
+        expect(
+          _contrast(p.amberDeep, Color.alphaBlend(p.amberSoft, p.fog)),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label accent text on soft surface contrast',
+        );
+        expect(
+          _contrast(p.pine700, Color.alphaBlend(p.jadeSoft, p.fog)),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label primary on soft container contrast',
+        );
+        expect(
+          _contrast(p.onSelectedTile, p.selectedTile),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label selected tile contrast',
+        );
+        expect(p.coverTones, isNotEmpty, reason: label);
+        expect(p.amberGradient.colors, isNotEmpty, reason: label);
+        expect(buildAppTheme(resolved).extension<AppPalette>(), same(p));
+      }
+
+      final blue = AppThemes.of(theme.id, hue: AppHueId.blue).palette;
+      final orange = AppThemes.of(theme.id, hue: AppHueId.orange).palette;
+      final pink = AppThemes.of(theme.id, hue: AppHueId.pink).palette;
+      expect(blue.amber, isNot(base.amber), reason: '${theme.label} blue accent');
+      expect(
+        orange.amber,
+        isNot(blue.amber),
+        reason: '${theme.label} orange accent',
+      );
+      expect(
+        pink.amber,
+        isNot(blue.amber),
+        reason: '${theme.label} pink accent',
+      );
+      expect(
+        blue.amber,
+        isNot(orange.amber),
+        reason: '${theme.label} hue distinction',
+      );
+    }
+  });
+
   test('controller loads, switches and persists the selected theme', () async {
     final harness = await TestHarness.create(
       extraPreferences: const <String, Object>{'mhm_ui_theme': 'orange'},
     );
     addTearDown(harness.disposeSync);
-    expect(harness.controller.themeId, AppThemeId.orange);
+    expect(harness.controller.themeId, AppThemeId.warm);
 
     await harness.controller.setTheme(AppThemeId.liquidGlass);
     expect(harness.controller.themeId, AppThemeId.liquidGlass);
@@ -122,5 +232,36 @@ void main() {
     await harness.controller.setTheme(AppThemeId.dark);
     expect(harness.controller.themeId, AppThemeId.dark);
     expect(prefs.getString('mhm_ui_theme'), 'dark');
+  });
+
+  test('controller loads, switches and persists the selected hue', () async {
+    final harness = await TestHarness.create(
+      extraPreferences: const <String, Object>{
+        'mhm_ui_theme': 'warm',
+        'mhm_ui_hue': 'pink',
+      },
+    );
+    addTearDown(harness.disposeSync);
+    expect(harness.controller.themeId, AppThemeId.warm);
+    expect(harness.controller.hueId, AppHueId.pink);
+
+    await harness.controller.setHue(AppHueId.blue);
+    expect(harness.controller.hueId, AppHueId.blue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('mhm_ui_hue'), 'blue');
+
+    await harness.controller.setTheme(AppThemeId.aurora);
+    expect(harness.controller.hueId, AppHueId.blue);
+    expect(
+      AppThemes.of(
+        harness.controller.themeId,
+        hue: harness.controller.hueId,
+      ).palette.id,
+      AppThemeId.aurora,
+    );
+
+    await harness.controller.setHue(AppHueId.theme);
+    expect(harness.controller.hueId, AppHueId.theme);
+    expect(prefs.getString('mhm_ui_hue'), 'theme');
   });
 }

@@ -165,21 +165,86 @@ class SettingsView extends StatelessWidget {
   }
 
   Widget _buildAppearanceCard(BuildContext context) {
-    final current = AppThemes.of(controller.themeId);
+    final current = AppThemes.of(
+      controller.themeId,
+      hue: controller.hueId,
+    );
+    final hue = AppHues.of(controller.hueId);
+    final colors = context.appColors;
+    final comboLabel = hue.followsTheme
+        ? current.label
+        : '${current.label} · ${hue.label}';
     return SectionCard(
       icon: Icons.palette_outlined,
       title: '外观主题',
-      subtitle: '选择整套界面配色与明暗风格，立即生效并保存在这台设备上。',
+      subtitle: '选择界面主题与色调，组合成完整的外观配色，立即生效并保存在这台设备上。',
       trailing: PillBadge(
-        label: current.label,
+        label: comboLabel,
         icon: Icons.palette_rounded,
         compact: true,
       ),
-      child: ThemePickerGrid(
-        selected: controller.themeId,
-        onSelected: (id) {
-          controller.setTheme(id);
-        },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          ThemePickerGrid(
+            selected: controller.themeId,
+            hue: controller.hueId,
+            onSelected: (id) {
+              controller.setTheme(id);
+            },
+          ),
+          const SizedBox(height: 18),
+          Container(height: 1, color: colors.line),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  Icons.tonality_outlined,
+                  size: 17,
+                  color: colors.pine700,
+                ),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '色调',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: colors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      hue.followsTheme
+                          ? '保留当前主题的原始配色，也可以挑选喜欢的色调搭配主题。'
+                          : '已选${hue.label}，将应用到主色、按钮、选中态与高光。',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.muted,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          HuePicker(
+            themeId: controller.themeId,
+            selected: controller.hueId,
+            onSelected: (id) {
+              controller.setHue(id);
+            },
+          ),
+        ],
       ),
     );
   }

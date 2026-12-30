@@ -303,9 +303,13 @@ void main() {
     expect(find.text('外观主题'), findsOneWidget);
     expect(find.text('极光'), findsWidgets);
     expect(find.text('液态玻璃'), findsOneWidget);
-    expect(find.text('橙色'), findsOneWidget);
+    expect(find.text('暖阳'), findsOneWidget);
     expect(find.text('暗色'), findsOneWidget);
     expect(find.text('亮色'), findsOneWidget);
+    expect(find.text('色调'), findsOneWidget);
+    expect(find.text('跟随主题'), findsOneWidget);
+    expect(find.text('蓝色'), findsOneWidget);
+    expect(find.text('粉色'), findsOneWidget);
 
     await tester.ensureVisible(find.text('液态玻璃'));
     await tester.pumpAndSettle();
@@ -321,6 +325,22 @@ void main() {
     expect(Theme.of(settingsContext).brightness, Brightness.light);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('mhm_ui_theme'), 'liquid-glass');
+
+    await tester.ensureVisible(find.text('蓝色'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('蓝色'));
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.hueId, AppHueId.blue);
+    expect(prefs.getString('mhm_ui_hue'), 'blue');
+    final huePalette = Theme.of(
+      tester.element(find.text('外观主题')),
+    ).extension<AppPalette>()!;
+    expect(
+      huePalette.amber,
+      AppThemes.of(AppThemeId.liquidGlass, hue: AppHueId.blue).palette.amber,
+    );
+    expect(huePalette.amber, isNot(AppThemes.liquidGlass.palette.amber));
 
     expect(find.byTooltip('切换主题'), findsNothing);
 

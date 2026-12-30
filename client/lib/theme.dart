@@ -1,10 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 /// Built-in appearance presets offered by the client.
 enum AppThemeId {
   aurora('aurora'),
   liquidGlass('liquid-glass'),
-  orange('orange'),
+  warm('warm'),
   dark('dark'),
   light('light');
 
@@ -13,10 +15,72 @@ enum AppThemeId {
   final String storageValue;
 
   static AppThemeId fromStorage(String? value) {
+    // "orange" was the old storage value of the warm preset; migrate it
+    // transparently so existing devices keep their selected appearance.
+    if (value == 'orange') return AppThemeId.warm;
     for (final id in AppThemeId.values) {
       if (id.storageValue == value) return id;
     }
     return AppThemes.defaultTheme.id;
+  }
+}
+
+/// User-selectable accent hue layered on top of any appearance preset.
+enum AppHueId {
+  theme('theme', '跟随主题'),
+  blue('blue', '蓝色'),
+  cyan('cyan', '青色'),
+  green('green', '绿色'),
+  orange('orange', '橙色'),
+  pink('pink', '粉色'),
+  purple('purple', '紫色'),
+  red('red', '红色');
+
+  const AppHueId(this.storageValue, this.label);
+
+  final String storageValue;
+  final String label;
+
+  static AppHueId fromStorage(String? value) {
+    for (final id in AppHueId.values) {
+      if (id.storageValue == value) return id;
+    }
+    return AppHueId.theme;
+  }
+}
+
+/// A hue option and its seed colour. A null [seed] keeps the theme's own
+/// signature colours unchanged.
+@immutable
+class AppHueSpec {
+  const AppHueSpec({required this.id, required this.label, this.seed});
+
+  final AppHueId id;
+  final String label;
+  final Color? seed;
+
+  bool get followsTheme => seed == null;
+}
+
+class AppHues {
+  const AppHues._();
+
+  static const List<AppHueSpec> all = <AppHueSpec>[
+    AppHueSpec(id: AppHueId.theme, label: '跟随主题'),
+    AppHueSpec(id: AppHueId.blue, label: '蓝色', seed: Color(0xFF3B82F6)),
+    AppHueSpec(id: AppHueId.cyan, label: '青色', seed: Color(0xFF06B6D4)),
+    AppHueSpec(id: AppHueId.green, label: '绿色', seed: Color(0xFF10B981)),
+    AppHueSpec(id: AppHueId.orange, label: '橙色', seed: Color(0xFFF97316)),
+    AppHueSpec(id: AppHueId.pink, label: '粉色', seed: Color(0xFFEC4899)),
+    AppHueSpec(id: AppHueId.purple, label: '紫色', seed: Color(0xFF8B5CF6)),
+    AppHueSpec(id: AppHueId.red, label: '红色', seed: Color(0xFFEF4444)),
+  ];
+
+  static AppHueSpec of(AppHueId id) {
+    for (final spec in all) {
+      if (spec.id == id) return spec;
+    }
+    return all.first;
   }
 }
 
@@ -170,6 +234,312 @@ class AppPalette extends ThemeExtension<AppPalette> {
       coverTones: t < 0.5 ? coverTones : other.coverTones,
     );
   }
+}
+
+const Color _darkGlyph = Color(0xFF101614);
+
+double _contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final hi = math.max(la, lb);
+  final lo = math.min(la, lb);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+double _normalizeHue(double hue) => ((hue % 360) + 360) % 360;
+
+Color _hueColor(
+  double hue,
+  double saturation,
+  double lightness, {
+  double alpha = 1.0,
+}) {
+  return HSLColor.fromAHSL(
+    alpha.clamp(0.0, 1.0),
+    _normalizeHue(hue),
+    saturation.clamp(0.0, 1.0),
+    lightness.clamp(0.0, 1.0),
+  ).toColor();
+}
+
+/// Re-tints [source] to [hue] while keeping its lightness and alpha. That
+/// makes generated hue palettes inherit the original theme's contrast and
+/// surface hierarchy.
+Color _recolorKeepingLightness(
+  Color source, {
+  required double hue,
+  double? saturation,
+  double saturationScale = 1.0,
+  double hueOffset = 0.0,
+}) {
+  final hsl = HSLColor.fromColor(source);
+  final resolvedSaturation = (saturation ?? hsl.saturation * saturationScale)
+      .clamp(0.0, 1.0);
+  return HSLColor.fromAHSL(
+    source.a,
+    _normalizeHue(hue + hueOffset),
+    resolvedSaturation,
+    hsl.lightness,
+  ).toColor();
+}
+
+Color _closestContrastingColor(
+  Color color,
+  Iterable<Color> backgrounds, {
+  double minContrast = 4.5,
+}) {
+  final list = backgrounds.toList(growable: false);
+  bool passes(Color candidate) =>
+      list.every((bg) => _contrastRatio(candidate, bg) >= minContrast);
+  if (passes(color)) return color;
+  final hsl = HSLColor.fromColor(color);
+  Color best = color;
+  double bestDistance = double.infinity;
+  for (var step = 0; step <= 100; step++) {
+    final lightness = step / 100.0;
+    final candidate = hsl.withLightness(lightness).toColor();
+    if (!passes(candidate)) continue;
+    final distance = (lightness - hsl.lightness).abs();
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+/// Picks a readable foreground for [background] and nudges the background's
+/// lightness only when neither white nor dark ink reaches the contrast floor.
+({Color background, Color foreground}) _accessiblePair(
+  Color background, {
+  bool preferLightText = false,
+}) {
+  const light = Color(0xFFFFFFFF);
+  const dark = _darkGlyph;
+  final lightContrast = _contrastRatio(light, background);
+  final darkContrast = _contrastRatio(dark, background);
+  final preferred = preferLightText ? light : dark;
+  final fallback = preferLightText ? dark : light;
+  final preferredContrast = preferLightText ? lightContrast : darkContrast;
+  final fallbackContrast = preferLightText ? darkContrast : lightContrast;
+  if (preferredContrast >= 4.5) {
+    return (background: background, foreground: preferred);
+  }
+  final adjusted = _closestContrastingColor(background, <Color>[preferred]);
+  final delta =
+      (HSLColor.fromColor(adjusted).lightness -
+              HSLColor.fromColor(background).lightness)
+          .abs();
+  if (delta <= 0.16) {
+    return (background: adjusted, foreground: preferred);
+  }
+  if (fallbackContrast >= 4.5) {
+    return (background: background, foreground: fallback);
+  }
+  return (background: adjusted, foreground: preferred);
+}
+
+LinearGradient _recolorGradient(
+  LinearGradient base, {
+  required double hue,
+  double? saturation,
+  double saturationScale = 1.0,
+  double hueSpread = 10.0,
+  bool keepSolid = false,
+}) {
+  final colors = base.colors;
+  final solid =
+      keepSolid && colors.isNotEmpty && colors.every((c) => c == colors.first);
+  final count = colors.length;
+  final recolored = <Color>[
+    for (var i = 0; i < count; i++)
+      _recolorKeepingLightness(
+        colors[i],
+        hue: hue,
+        saturation: saturation,
+        saturationScale: saturationScale,
+        hueOffset: solid || count <= 1
+            ? 0.0
+            : (i - (count - 1) / 2) * hueSpread,
+      ),
+  ];
+  return LinearGradient(
+    begin: base.begin,
+    end: base.end,
+    colors: recolored,
+    stops: base.stops,
+  );
+}
+
+/// Applies an accent hue to a theme palette while keeping the theme's
+/// brightness, surfaces, typography and semantic status colours intact.
+AppPalette _applyHue(AppPalette base, AppHueSpec hue) {
+  final seed = hue.seed;
+  if (seed == null) return base;
+  final seedHsl = HSLColor.fromColor(seed);
+  final h = seedHsl.hue;
+  final s = seedHsl.saturation.clamp(0.55, 0.95);
+  final darkTheme = base.brightness == Brightness.dark;
+
+  // Deep brand surfaces keep their tonal steps but pick up the chosen hue so
+  // sidebars, docks and hero panels blend with the accents.
+  final pine950 = _recolorKeepingLightness(
+    base.pine950,
+    hue: h,
+    saturationScale: 1.0,
+  );
+  final pine900 = _recolorKeepingLightness(
+    base.pine900,
+    hue: h,
+    saturationScale: 1.0,
+  );
+  final pine800 = _recolorKeepingLightness(
+    base.pine800,
+    hue: h,
+    saturationScale: 1.0,
+  );
+
+  final accentBase = _hueColor(
+    h,
+    s,
+    HSLColor.fromColor(base.amber).lightness,
+    alpha: base.amber.a,
+  );
+  final accentPair = _accessiblePair(
+    accentBase,
+    preferLightText: base.onAmber.computeLuminance() > 0.5,
+  );
+  final amber = accentPair.background;
+  final onAmber = accentPair.foreground;
+
+  final amberSoft = _hueColor(
+    h,
+    darkTheme ? math.min(s * 0.55, 0.55) : (s * 0.82).clamp(0.35, 0.85),
+    HSLColor.fromColor(base.amberSoft).lightness,
+    alpha: base.amberSoft.a,
+  );
+
+  final amberDeepBase = _hueColor(
+    h,
+    darkTheme ? s * 0.9 : (s * 0.85).clamp(0.5, 0.9),
+    HSLColor.fromColor(base.amberDeep).lightness,
+    alpha: base.amberDeep.a,
+  );
+  final amberDeep = _closestContrastingColor(amberDeepBase, <Color>[
+    Color.alphaBlend(amberSoft, base.fog),
+    base.fog,
+    base.paper,
+  ]);
+
+  final primaryBg = <Color>[
+    Color.alphaBlend(base.jadeSoft, base.fog),
+    base.fog,
+    base.paper,
+  ];
+  final pine700 = _closestContrastingColor(
+    _hueColor(
+      h,
+      (s * 0.92).clamp(0.5, 0.92),
+      HSLColor.fromColor(base.pine700).lightness,
+    ),
+    primaryBg,
+  );
+  final pine600 = _hueColor(
+    h,
+    (s * 0.9).clamp(0.5, 0.92),
+    HSLColor.fromColor(base.pine600).lightness,
+  );
+
+  final tilePair = _accessiblePair(
+    _hueColor(
+      h,
+      (s * 0.8).clamp(0.45, 0.85),
+      HSLColor.fromColor(base.selectedTile).lightness,
+      alpha: base.selectedTile.a,
+    ),
+    preferLightText: base.onSelectedTile.computeLuminance() > 0.5,
+  );
+
+  final favorite = _hueColor(
+    h,
+    s,
+    HSLColor.fromColor(base.favorite).lightness,
+    alpha: base.favorite.a,
+  );
+
+  final pineGradient = _recolorGradient(
+    base.pineGradient,
+    hue: h,
+    hueSpread: 6,
+    keepSolid: true,
+  );
+  final amberGradient = _recolorGradient(
+    base.amberGradient,
+    hue: h,
+    saturation: s * 0.9,
+    hueSpread: 18,
+  );
+  final glowA = _recolorKeepingLightness(base.glowA, hue: h, saturation: s);
+  final glowB = _recolorKeepingLightness(
+    base.glowB,
+    hue: h,
+    saturation: s,
+    hueOffset: 26,
+  );
+
+  final coverTones = <List<Color>>[
+    for (var i = 0; i < base.coverTones.length; i++)
+      <Color>[
+        for (var j = 0; j < base.coverTones[i].length; j++)
+          _recolorKeepingLightness(
+            base.coverTones[i][j],
+            hue: h,
+            saturation: (s * (0.72 + 0.08 * j)).clamp(0.35, 0.95),
+            hueOffset:
+                (i - (base.coverTones.length - 1) / 2) * 12.0 +
+                (j == 0 ? -8.0 : 8.0),
+          ),
+      ],
+  ];
+
+  return AppPalette(
+    id: base.id,
+    brightness: base.brightness,
+    pine950: pine950,
+    pine900: pine900,
+    pine800: pine800,
+    pine700: pine700,
+    pine600: pine600,
+    fog: base.fog,
+    fogDeep: base.fogDeep,
+    paper: base.paper,
+    paperStrong: base.paperStrong,
+    ink: base.ink,
+    inkSoft: base.inkSoft,
+    muted: base.muted,
+    mutedLight: base.mutedLight,
+    line: base.line,
+    lineStrong: base.lineStrong,
+    amber: amber,
+    amberDeep: amberDeep,
+    amberSoft: amberSoft,
+    clay: base.clay,
+    claySoft: base.claySoft,
+    jade: base.jade,
+    jadeSoft: base.jadeSoft,
+    onAmber: onAmber,
+    onDeep: base.onDeep,
+    onDeepMuted: base.onDeepMuted,
+    onDeepSubtle: base.onDeepSubtle,
+    selectedTile: tilePair.background,
+    onSelectedTile: tilePair.foreground,
+    favorite: favorite,
+    pineGradient: pineGradient,
+    amberGradient: amberGradient,
+    glowA: glowA,
+    glowB: glowB,
+    coverTones: coverTones,
+  );
 }
 
 /// A user-selectable appearance with copy shown in the theme picker.
@@ -327,12 +697,12 @@ class AppThemes {
     ),
   );
 
-  static const AppThemeSpec orange = AppThemeSpec(
-    id: AppThemeId.orange,
-    label: '橙色',
-    description: '暖阳琥珀与复古唱片',
+  static const AppThemeSpec warm = AppThemeSpec(
+    id: AppThemeId.warm,
+    label: '暖阳',
+    description: '琥珀暖光与复古唱片',
     palette: AppPalette(
-      id: AppThemeId.orange,
+      id: AppThemeId.warm,
       brightness: Brightness.light,
       pine950: Color(0xFF1F1008),
       pine900: Color(0xFF2D170C),
@@ -505,21 +875,38 @@ class AppThemes {
   static const List<AppThemeSpec> all = <AppThemeSpec>[
     aurora,
     liquidGlass,
-    orange,
+    warm,
     dark,
     light,
   ];
 
   static const AppThemeSpec defaultTheme = aurora;
 
-  static AppThemeSpec of(AppThemeId id) {
+  static final Map<String, AppThemeSpec> _hueCache = <String, AppThemeSpec>{};
+
+  static AppThemeSpec of(AppThemeId id, {AppHueId hue = AppHueId.theme}) {
+    final base = _baseOf(id);
+    if (hue == AppHueId.theme) return base;
+    final key = '${id.storageValue}:${hue.storageValue}';
+    return _hueCache.putIfAbsent(
+      key,
+      () => AppThemeSpec(
+        id: base.id,
+        label: base.label,
+        description: base.description,
+        palette: _applyHue(base.palette, AppHues.of(hue)),
+      ),
+    );
+  }
+
+  static AppThemeSpec _baseOf(AppThemeId id) {
     switch (id) {
       case AppThemeId.aurora:
         return aurora;
       case AppThemeId.liquidGlass:
         return liquidGlass;
-      case AppThemeId.orange:
-        return orange;
+      case AppThemeId.warm:
+        return warm;
       case AppThemeId.dark:
         return dark;
       case AppThemeId.light:

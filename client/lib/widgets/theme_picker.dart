@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 
 /// Grid of the five built-in themes. Used inside settings; each tile previews
-/// the target palette itself, not the active one.
+/// the target palette itself (combined with the active hue), not the active
+/// theme.
 class ThemePickerGrid extends StatelessWidget {
   const ThemePickerGrid({
     super.key,
     required this.selected,
     required this.onSelected,
+    this.hue = AppHueId.theme,
   });
 
   final AppThemeId selected;
+  final AppHueId hue;
   final ValueChanged<AppThemeId> onSelected;
 
   @override
@@ -33,6 +36,7 @@ class ThemePickerGrid extends StatelessWidget {
                 width: tileWidth,
                 child: _ThemePresetCard(
                   spec: spec,
+                  preview: AppThemes.of(spec.id, hue: hue).palette,
                   selected: spec.id == selected,
                   onTap: () => onSelected(spec.id),
                 ),
@@ -44,21 +48,141 @@ class ThemePickerGrid extends StatelessWidget {
   }
 }
 
-class _ThemePresetCard extends StatelessWidget {
-  const _ThemePresetCard({
-    required this.spec,
+/// Accent hues that can be layered on top of any theme preset.
+class HuePicker extends StatelessWidget {
+  const HuePicker({
+    super.key,
+    required this.themeId,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final AppThemeId themeId;
+  final AppHueId selected;
+  final ValueChanged<AppHueId> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: <Widget>[
+        for (final hue in AppHues.all)
+          _HueChip(
+            hue: hue,
+            themeId: themeId,
+            palette: AppThemes.of(themeId, hue: hue.id).palette,
+            selected: hue.id == selected,
+            onTap: () => onSelected(hue.id),
+          ),
+      ],
+    );
+  }
+}
+
+class _HueChip extends StatelessWidget {
+  const _HueChip({
+    required this.hue,
+    required this.themeId,
+    required this.palette,
     required this.selected,
     required this.onTap,
   });
 
-  final AppThemeSpec spec;
+  final AppHueSpec hue;
+  final AppThemeId themeId;
+  final AppPalette palette;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    final preview = spec.palette;
+    final base = AppThemes.of(themeId).palette;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${hue.label}色调',
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.fromLTRB(7, 5, 11, 5),
+            decoration: BoxDecoration(
+              color: selected
+                  ? colors.amberSoft.withValues(alpha: 0.55)
+                  : colors.paperStrong,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: selected ? colors.pine700 : colors.line,
+                width: selected ? 1.6 : 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: hue.followsTheme
+                        ? LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: base.amberGradient.colors,
+                          )
+                        : null,
+                    color: hue.followsTheme ? null : palette.amber,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.72),
+                      width: 1,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  hue.label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected ? colors.ink : colors.inkSoft,
+                  ),
+                ),
+                if (selected) ...<Widget>[
+                  const SizedBox(width: 4),
+                  Icon(Icons.check_rounded, size: 14, color: colors.pine700),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemePresetCard extends StatelessWidget {
+  const _ThemePresetCard({
+    required this.spec,
+    required this.preview,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppThemeSpec spec;
+  final AppPalette preview;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Semantics(
       button: true,
       selected: selected,

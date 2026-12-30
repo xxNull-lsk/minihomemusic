@@ -111,7 +111,10 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
   void _showToast(ToastEvent toast) {
     final messenger = _messengerKey.currentState;
     if (messenger == null) return;
-    final palette = AppThemes.of(_controller.themeId).palette;
+    final palette = AppThemes.of(
+      _controller.themeId,
+      hue: _controller.hueId,
+    ).palette;
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
@@ -149,7 +152,10 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
-        final spec = AppThemes.of(_controller.themeId);
+        final spec = AppThemes.of(
+          _controller.themeId,
+          hue: _controller.hueId,
+        );
         final palette = spec.palette;
         final isDark = spec.brightness == Brightness.dark;
         return MaterialApp(

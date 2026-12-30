@@ -2170,6 +2170,7 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
                                   discSize: discSize,
                                   progress: progress,
                                   drop: _armDrop.value,
+                                  accent: context.appColors.amber,
                                 ),
                               );
                             },
@@ -2423,34 +2424,43 @@ List<double> _spectrumBands(List<double>? fft, int count) {
 
 class _WaveGradientCache {
   Size? _size;
+  AppPalette? _palette;
   List<Shader>? _shaders;
 
-  List<Shader> shadersFor(Size size) {
-    if (_size == size && _shaders != null) return _shaders!;
-    const palettes = <List<Color>>[
-      <Color>[Color(0xFF5EEAD4), Color(0xFFD6F6FF), Color(0xFFC4B5FD)],
-      <Color>[Color(0xFF86EFAC), Color(0xFFE9FFF4), Color(0xFFF6D48A)],
-      <Color>[Color(0xFFF6D48A), Color(0xFFFFF8DC), Color(0xFFFBCFE8)],
-      <Color>[Color(0xFFC4B5FD), Color(0xFFFFE9F5), Color(0xFF67E8F9)],
-      <Color>[Color(0xFF93C5FD), Color(0xFFFFF3C4), Color(0xFF86EFAC)],
-      <Color>[Color(0xFFF0ABFC), Color(0xFFFFE8FA), Color(0xFF93C5FD)],
-      <Color>[Color(0xFFFDE68A), Color(0xFFFFFBEB), Color(0xFF5EEAD4)],
-      <Color>[Color(0xFFFCA5A5), Color(0xFFFFF0E6), Color(0xFFFDE68A)],
-      <Color>[Color(0xFF67E8F9), Color(0xFFE8FEFF), Color(0xFFC4B5FD)],
+  List<Shader> shadersFor(Size size, AppPalette palette) {
+    if (_size == size && identical(_palette, palette) && _shaders != null) {
+      return _shaders!;
+    }
+    final seeds = <Color>[
+      palette.amber,
+      palette.pine600,
+      palette.jade,
+      palette.favorite,
+      palette.amberDeep,
+      palette.pine700,
+    ];
+    final waves = <List<Color>>[
+      for (var i = 0; i < 9; i++)
+        <Color>[
+          seeds[i % seeds.length],
+          Color.lerp(seeds[i % seeds.length], Colors.white, 0.78)!,
+          seeds[(i + 2) % seeds.length],
+        ],
     ];
     final rect = Rect.fromLTWH(0, 0, size.width, size.height);
     _size = size;
-    _shaders = palettes
+    _palette = palette;
+    _shaders = waves
         .map(
-          (palette) => LinearGradient(
+          (wave) => LinearGradient(
             begin: Alignment.centerLeft,
             end: Alignment.centerRight,
             colors: <Color>[
-              palette[0].withValues(alpha: 0.22),
-              palette[0].withValues(alpha: 0.82),
-              palette[1],
-              palette[2].withValues(alpha: 0.82),
-              palette[2].withValues(alpha: 0.22),
+              wave[0].withValues(alpha: 0.22),
+              wave[0].withValues(alpha: 0.82),
+              wave[1],
+              wave[2].withValues(alpha: 0.82),
+              wave[2].withValues(alpha: 0.22),
             ],
             stops: const <double>[0.0, 0.28, 0.5, 0.72, 1.0],
           ).createShader(rect),
@@ -2467,11 +2477,13 @@ class _TonearmPainter extends CustomPainter {
     required this.discSize,
     required this.progress,
     required this.drop,
+    required this.accent,
   });
 
   final double discSize;
   final double progress;
   final double drop;
+  final Color accent;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2585,7 +2597,7 @@ class _TonearmPainter extends CustomPainter {
     canvas.drawCircle(
       stylus,
       radius * 0.028,
-      Paint()..color = const Color(0xFFF3CC82),
+      Paint()..color = accent,
     );
   }
 
@@ -2593,7 +2605,8 @@ class _TonearmPainter extends CustomPainter {
   bool shouldRepaint(covariant _TonearmPainter oldDelegate) {
     return oldDelegate.discSize != discSize ||
         oldDelegate.progress != progress ||
-        oldDelegate.drop != drop;
+        oldDelegate.drop != drop ||
+        oldDelegate.accent != accent;
   }
 }
 
@@ -2681,9 +2694,9 @@ class _EffectPainter extends CustomPainter {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: <Color>[
-          Color(0xFFF6D48A),
+          Color.lerp(palette.amber, Colors.white, 0.42)!,
           palette.amber,
-          palette.jade,
+          palette.pine600,
         ],
         stops: <double>[0.0, 0.55, 1.0],
       ).createShader(Rect.fromLTWH(0, baseline - maxBar, size.width, maxBar));
@@ -2725,9 +2738,8 @@ class _EffectPainter extends CustomPainter {
           Offset(x, baseline - height),
           barWidth * 0.22,
           Paint()
-            ..color = const Color(0xFFFFE4AE).withValues(
-              alpha: 0.3 + smooth * 0.5,
-            ),
+            ..color = Color.lerp(palette.amber, Colors.white, 0.62)!
+                .withValues(alpha: 0.3 + smooth * 0.5),
         );
       }
     }
@@ -2735,7 +2747,7 @@ class _EffectPainter extends CustomPainter {
 
   void _paintWaves(Canvas canvas, Size size, Offset center) {
     final current = spectrum.wave;
-    final shaders = _waveGradients.shadersFor(size);
+    final shaders = _waveGradients.shadersFor(size, palette);
     const lineCount = 7;
     final usableHeight = math.max(80.0, size.height - 60.0);
     final baseline = 18.0 + usableHeight / 2;

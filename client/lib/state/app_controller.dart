@@ -68,6 +68,7 @@ class AppController extends ChangeNotifier {
   static const _kUsername = 'mhm_last_username';
   static const _kCacheLimit = 'mhm_cache_limit_bytes';
   static const _kTheme = 'mhm_ui_theme';
+  static const _kHue = 'mhm_ui_hue';
   static const _kSelectedPlaylist = 'mhm_selected_playlist';
   static const int mib = 1024 * 1024;
   static const int minCacheLimitBytes = 100 * mib;
@@ -123,6 +124,7 @@ class AppController extends ChangeNotifier {
   String _lastUsername = '';
   int _cacheLimitBytes = 512 * mib;
   AppThemeId _themeId = AppThemes.defaultTheme.id;
+  AppHueId _hueId = AppHueId.theme;
   String? _cacheError;
 
   AuthStatus? _authStatus;
@@ -204,6 +206,7 @@ class AppController extends ChangeNotifier {
   String get savedServerUrl => _savedServerUrl;
   String get lastUsername => _lastUsername;
   AppThemeId get themeId => _themeId;
+  AppHueId get hueId => _hueId;
   AuthStatus? get authStatus => _authStatus;
   ApiClient? get api => _api;
   bool get isLan => _authStatus?.lan ?? _bootstrapLan;
@@ -580,8 +583,10 @@ class AppController extends ChangeNotifier {
         _selectedPlaylistId = storedPlaylist.trim();
       }
       final storedTheme = AppThemeId.fromStorage(_prefs?.getString(_kTheme));
-      if (storedTheme != _themeId) {
+      final storedHue = AppHueId.fromStorage(_prefs?.getString(_kHue));
+      if (storedTheme != _themeId || storedHue != _hueId) {
         _themeId = storedTheme;
+        _hueId = storedHue;
         notifyListeners();
       }
       _log.debug(
@@ -592,6 +597,7 @@ class AppController extends ChangeNotifier {
           'has_session': _savedCookie.isNotEmpty,
           'cache_limit_bytes': _cacheLimitBytes,
           'theme': _themeId.storageValue,
+          'hue': _hueId.storageValue,
         },
       );
 
@@ -4044,6 +4050,18 @@ class AppController extends ChangeNotifier {
     );
     notifyListeners();
     await _prefs?.setString(_kTheme, id.storageValue);
+  }
+
+  Future<void> setHue(AppHueId id) async {
+    if (_hueId == id) return;
+    _hueId = id;
+    _log.info(
+      ClientLogCategory.ui,
+      '切换界面色调',
+      fields: <String, Object?>{'hue': id.storageValue},
+    );
+    notifyListeners();
+    await _prefs?.setString(_kHue, id.storageValue);
   }
 
   Future<void> setCacheLimit(int bytes) async {
