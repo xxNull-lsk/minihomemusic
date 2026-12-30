@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_info.dart';
 import '../models/models.dart';
@@ -11,11 +12,16 @@ import '../widgets/theme_picker.dart';
 import 'client_log_view.dart';
 
 String _cacheLimitLabel(int bytes) {
+  if (bytes < 0) return '无限制';
   const mib = AppController.mib;
-  if (bytes >= 1024 * mib && bytes % (1024 * mib) == 0) {
-    return '${bytes ~/ (1024 * mib)} GB';
+  final mb = bytes ~/ mib;
+  if (bytes % mib == 0) {
+    if (mb >= 1024 && mb % 1024 == 0) {
+      return '${mb ~/ 1024} GB';
+    }
+    return '$mb MB';
   }
-  return '${(bytes / mib).round()} MB';
+  return formatBytes(bytes);
 }
 
 class SettingsView extends StatelessWidget {
@@ -54,6 +60,21 @@ class SettingsView extends StatelessWidget {
     if (confirmed == true) {
       await controller.clearCache();
     }
+  }
+
+  Future<void> _editCustomCacheLimit(BuildContext context) async {
+    final currentMb = controller.cacheLimitUnlimited
+        ? 100
+        : (controller.cacheLimitBytes / AppController.mib).round().clamp(
+            100,
+            1 << 30,
+          );
+    final mb = await showDialog<int>(
+      context: context,
+      builder: (_) => _CacheLimitDialog(initialMb: currentMb),
+    );
+    if (mb == null) return;
+    await controller.setCacheLimit(mb * AppController.mib);
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -167,10 +188,14 @@ class SettingsView extends StatelessWidget {
     final entries = controller.cacheEntries;
     final total = controller.cacheTotalBytes;
     final limit = controller.cacheLimitBytes;
-    final ratio = limit > 0 ? (total / limit).clamp(0.0, 1.0) : 0.0;
+    final unlimited = controller.cacheLimitUnlimited;
+    final ratio =
+        !unlimited && limit > 0
+        ? (total / limit).clamp(0.0, 1.0)
+        : 0.0;
     final limits = <int>{
       ...AppController.cacheLimitChoicesBytes,
-      limit,
+      if (!unlimited && limit > 0) limit,
     }.toList()..sort();
     final coverCount = controller.cachedCoverCount;
     final coverBytes = controller.cachedCoverBytes;
@@ -235,20 +260,24 @@ class SettingsView extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 8,
-                    backgroundColor: context.appColors.line,
-                    color: ratio >= 1
-                        ? context.appColors.clay
-                        : context.appColors.amber,
+                if (!unlimited) ...<Widget>[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: ratio,
+                      minHeight: 8,
+                      backgroundColor: context.appColors.line,
+                      color: ratio >= 1
+                          ? context.appColors.clay
+                          : context.appColors.amber,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
+                ],
                 Text(
-                  hasCache
+                  unlimited
+                      ? '当前音频缓存空间为无限制，不会因空间上限自动清理已缓存歌曲。'
+                      : hasCache
                       ? '音频缓存达到上限后会按最近使用时间清理较旧的歌曲；当前正在播放的歌曲不会被立刻删除。'
                       : '暂无缓存。播放歌曲时会自动缓存音频、封面、歌词和歌单信息。',
                   style: TextStyle(
@@ -312,15 +341,27 @@ class SettingsView extends StatelessWidget {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: limits
-                .map(
-                  (bytes) => ChoiceChip(
-                    label: Text(_cacheLimitLabel(bytes)),
-                    selected: controller.cacheLimitBytes == bytes,
-                    onSelected: (_) => controller.setCacheLimit(bytes),
-                  ),
-                )
-                .toList(growable: false),
+            children: <Widget>[
+              ...limits.map(
+                (bytes) => ChoiceChip(
+                  label: Text(_cacheLimitLabel(bytes)),
+                  selected: !unlimited && controller.cacheLimitBytes == bytes,
+                  onSelected: (_) => controller.setCacheLimit(bytes),
+                ),
+              ),
+              ChoiceChip(
+                label: const Text('无限制'),
+                selected: unlimited,
+                onSelected: (_) => controller.setCacheLimit(
+                  AppController.unlimitedCacheLimitBytes,
+                ),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.tune_rounded, size: 16),
+                label: const Text('自定义上限'),
+                onPressed: () => _editCustomCacheLimit(context),
+              ),
+            ],
           ),
           if (controller.cacheDirectoryPath.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
@@ -798,12 +839,6 @@ class SettingsView extends StatelessWidget {
   }
 
   Widget _buildAboutCard(BuildContext context) {
-    final enabledPlugins = controller.plugins
-        .where((plugin) => plugin.enabled)
-        .length;
-    final sources = controller.onlineSources.isEmpty
-        ? 'netease'
-        : controller.onlineSources.join('、');
     return SectionCard(
       icon: Icons.info_outline_rounded,
       title: '关于客户端',
@@ -821,25 +856,96 @@ class SettingsView extends StatelessWidget {
               label: '服务端版本',
               value: controller.version.isEmpty ? '—' : controller.version,
             ),
-            const Divider(height: 1, indent: 14, endIndent: 14),
-            _InfoRow(
-              label: '音乐目录',
-              value: controller.settings.musicPath.isEmpty
-                  ? '—'
-                  : controller.settings.musicPath,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CacheLimitDialog extends StatefulWidget {
+  const _CacheLimitDialog({required this.initialMb});
+
+  final int initialMb;
+
+  @override
+  State<_CacheLimitDialog> createState() => _CacheLimitDialogState();
+}
+
+class _CacheLimitDialogState extends State<_CacheLimitDialog> {
+  late final TextEditingController _controller;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: '${widget.initialMb}');
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    final mb = int.tryParse(text);
+    if (mb == null) {
+      setState(() => _error = '请输入整数 MB 数值');
+      return;
+    }
+    if (mb < 100) {
+      setState(() => _error = '缓存上限不能小于 100 MB');
+      return;
+    }
+    Navigator.of(context).pop(mb);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('自定义缓存上限'),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: <TextInputFormatter>[
+                FilteringTextInputFormatter.digitsOnly,
+              ],
+              decoration: InputDecoration(
+                labelText: '音频缓存上限',
+                suffixText: 'MB',
+                hintText: '至少 100 MB',
+                helperText: '可填写任意不小于 100 的整数 MB',
+                errorText: _error,
+              ),
+              onSubmitted: (_) => _submit(),
             ),
-            const Divider(height: 1, indent: 14, endIndent: 14),
-            _InfoRow(label: '在线来源', value: sources),
-            const Divider(height: 1, indent: 14, endIndent: 14),
-            _InfoRow(
-              label: 'MusicFree 插件',
-              value: controller.plugins.isEmpty
-                  ? '未安装或未加载'
-                  : '$enabledPlugins / ${controller.plugins.length} 个已启用',
+            const SizedBox(height: 8),
+            Text(
+              '如需不限制缓存空间，请选择“无限制”。',
+              style: TextStyle(
+                fontSize: 12,
+                color: context.appColors.muted,
+              ),
             ),
           ],
         ),
       ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('应用')),
+      ],
     );
   }
 }

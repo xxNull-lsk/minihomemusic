@@ -327,4 +327,70 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     harness.disposeSync();
   });
+
+  testWidgets(
+    'cache limit supports custom MB values, unlimited and about card stays minimal',
+    (WidgetTester tester) async {
+      final harness = (await tester.runAsync(() => TestHarness.create()))!;
+      addTearDown(harness.disposeSync);
+      _setWindowSize(tester, const Size(1280, 800));
+      final controller = harness.controller;
+
+      await tester.pumpWidget(
+        MiniHomeMusicApp(controller: controller, autoInitialize: false),
+      );
+      await tester.pump();
+      await tester.tap(find.text('本地设置').first);
+      await tester.pump();
+
+      await tester.ensureVisible(find.text('自定义上限'));
+      await tester.pump();
+      await tester.tap(find.text('自定义上限'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('自定义缓存上限'), findsOneWidget);
+      final field = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, '99');
+      await tester.tap(find.widgetWithText(FilledButton, '应用'));
+      await tester.pump();
+      expect(find.text('缓存上限不能小于 100 MB'), findsOneWidget);
+
+      await tester.enterText(field, '150');
+      await tester.tap(find.widgetWithText(FilledButton, '应用'));
+      await _pumpUntil(
+        tester,
+        () => controller.cacheLimitBytes == 150 * AppController.mib,
+        description: 'custom cache limit applied',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('自定义缓存上限'), findsNothing);
+      expect(find.text('150 MB'), findsWidgets);
+
+      await tester.ensureVisible(find.text('无限制'));
+      await tester.pump();
+      await tester.tap(find.text('无限制'));
+      await _pumpUntil(
+        tester,
+        () => controller.cacheLimitUnlimited,
+        description: 'unlimited cache limit applied',
+      );
+      await tester.pump();
+      expect(controller.cacheLimitBytes, AppController.unlimitedCacheLimitBytes);
+      expect(find.textContaining('/ 无限制'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('关于客户端'));
+      await tester.pump();
+      expect(find.text('客户端版本'), findsOneWidget);
+      expect(find.text('服务端版本'), findsOneWidget);
+      expect(find.text('音乐目录'), findsNothing);
+      expect(find.text('在线来源'), findsNothing);
+      expect(find.text('MusicFree 插件'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      harness.disposeSync();
+    },
+  );
 }

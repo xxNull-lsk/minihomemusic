@@ -382,6 +382,50 @@ void main() {
     expect(downloads[track.id], 2);
     expect(await File(second.path).readAsBytes(), bytes);
   });
+
+  test('unlimited cache keeps all entries until a finite limit is applied', () async {
+    final bytesA = _payload(60, seed: 1);
+    final bytesB = _payload(60, seed: 3);
+    final client = MockClient((request) async {
+      final id = request.url.queryParameters['id']!;
+      final data = id == 'local:a' ? bytesA : bytesB;
+      return http.Response.bytes(
+        data,
+        200,
+        headers: <String, String>{
+          'content-type': 'audio/mpeg',
+          'content-length': '${data.length}',
+        },
+      );
+    });
+    final cache = await _openCache(
+      dir,
+      client,
+      maxBytes: AudioCache.unlimitedBytes,
+    );
+    final trackA = _track('local:a');
+    final trackB = _track('local:b');
+
+    await cache.ensureCached(trackA);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await cache.ensureCached(trackB);
+    expect(cache.isUnlimited, isTrue);
+    expect(cache.isCached(trackA), isTrue);
+    expect(cache.isCached(trackB), isTrue);
+    expect(cache.totalBytes, 120);
+
+    await cache.setMaxBytes(100);
+    expect(cache.isUnlimited, isFalse);
+    expect(cache.isCached(trackA), isFalse);
+    expect(cache.isCached(trackB), isTrue);
+    expect(cache.totalBytes, 60);
+
+    await cache.setMaxBytes(AudioCache.unlimitedBytes);
+    expect(cache.isUnlimited, isTrue);
+    await cache.ensureCached(trackA);
+    expect(cache.isCached(trackA), isTrue);
+    expect(cache.isCached(trackB), isTrue);
+  });
 }
 
 class _FailFirstClient extends http.BaseClient {

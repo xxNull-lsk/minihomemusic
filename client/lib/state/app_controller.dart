@@ -70,7 +70,10 @@ class AppController extends ChangeNotifier {
   static const _kTheme = 'mhm_ui_theme';
   static const _kSelectedPlaylist = 'mhm_selected_playlist';
   static const int mib = 1024 * 1024;
+  static const int minCacheLimitBytes = 100 * mib;
+  static const int unlimitedCacheLimitBytes = -1;
   static const List<int> cacheLimitChoicesBytes = <int>[
+    100 * mib,
     256 * mib,
     512 * mib,
     1024 * mib,
@@ -233,6 +236,7 @@ class AppController extends ChangeNotifier {
   bool get searching => _searching;
   Stream<ToastEvent> get toasts => _toastController.stream;
   int get cacheLimitBytes => _cacheLimitBytes;
+  bool get cacheLimitUnlimited => _cacheLimitBytes < 0;
   String? get cacheError => _cacheError;
   bool get cacheClearing => _cacheClearing;
   String get cacheDirectoryPath => _cache?.directory.path ?? '';
@@ -532,6 +536,12 @@ class AppController extends ChangeNotifier {
     return 2048 * mib;
   }
 
+  static int normalizeCacheLimitBytes(int bytes) {
+    if (bytes < 0) return unlimitedCacheLimitBytes;
+    if (bytes < minCacheLimitBytes) return minCacheLimitBytes;
+    return bytes;
+  }
+
   /// Called when the app returns to the foreground. Re-syncs notification
   /// state (retrying a foreground service start that may have been blocked
   /// while backgrounded), re-checks notification permission and restores SSE.
@@ -564,9 +574,7 @@ class AppController extends ChangeNotifier {
       _lastUsername = _prefs?.getString(_kUsername) ?? '';
       _cacheLimitBytes =
           _prefs?.getInt(_kCacheLimit) ?? defaultCacheLimitBytes();
-      if (_cacheLimitBytes < 64 * mib) {
-        _cacheLimitBytes = defaultCacheLimitBytes();
-      }
+      _cacheLimitBytes = normalizeCacheLimitBytes(_cacheLimitBytes);
       final storedPlaylist = _prefs?.getString(_kSelectedPlaylist) ?? '';
       if (storedPlaylist.trim().isNotEmpty) {
         _selectedPlaylistId = storedPlaylist.trim();
@@ -4039,14 +4047,18 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setCacheLimit(int bytes) async {
-    _cacheLimitBytes = bytes;
+    final normalized = normalizeCacheLimitBytes(bytes);
+    _cacheLimitBytes = normalized;
     _log.info(
       ClientLogCategory.cache,
       '修改缓存空间上限',
-      fields: <String, Object?>{'limit_bytes': bytes},
+      fields: <String, Object?>{
+        'limit_bytes': normalized,
+        'unlimited': normalized < 0,
+      },
     );
-    await _prefs?.setInt(_kCacheLimit, bytes);
-    await _cache?.setMaxBytes(bytes);
+    await _prefs?.setInt(_kCacheLimit, normalized);
+    await _cache?.setMaxBytes(normalized);
     notifyListeners();
   }
 

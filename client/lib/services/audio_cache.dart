@@ -151,6 +151,7 @@ class AudioCache {
        _logger = logger;
 
   static const int indexVersion = 1;
+  static const int unlimitedBytes = -1;
   static const _maxPartAge = Duration(days: 14);
 
   final Directory directory;
@@ -168,6 +169,7 @@ class AudioCache {
   Future<void> _persistChain = Future<void>.value();
 
   int get maxBytes => _maxBytes;
+  bool get isUnlimited => _maxBytes < 0;
   int get totalBytes =>
       _entries.values.fold(0, (sum, entry) => sum + entry.size);
   int get count => _entries.length;
@@ -858,7 +860,7 @@ class AudioCache {
     Set<String> extraProtect = const {},
   }) async {
     var total = totalBytes;
-    if (total <= _maxBytes) return;
+    if (isUnlimited || total <= _maxBytes) return;
     final candidates =
         _entries.values
             .where(
@@ -904,11 +906,14 @@ class AudioCache {
   }
 
   Future<void> setMaxBytes(int value) async {
-    _maxBytes = value < 0 ? 0 : value;
+    _maxBytes = value < 0 ? unlimitedBytes : value;
     _logger.info(
       ClientLogCategory.cache,
       '调整缓存空间上限',
-      fields: <String, Object?>{'limit_bytes': _maxBytes},
+      fields: <String, Object?>{
+        'limit_bytes': _maxBytes,
+        'unlimited': isUnlimited,
+      },
     );
     await _evict(protectKey: '', extraProtect: _inFlight.keys.toSet());
   }

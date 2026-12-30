@@ -828,4 +828,27 @@ void main() {
       );
     },
   );
+
+  test('cache limit accepts arbitrary values from 100MB and unlimited', () async {
+    final harness = await TestHarness.create();
+    addTearDown(harness.dispose);
+    final controller = harness.controller;
+
+    await controller.setCacheLimit(150 * AppController.mib);
+    expect(controller.cacheLimitBytes, 150 * AppController.mib);
+    expect(controller.cacheLimitUnlimited, isFalse);
+
+    await controller.setCacheLimit(AppController.unlimitedCacheLimitBytes);
+    expect(controller.cacheLimitUnlimited, isTrue);
+    expect(controller.cacheLimitBytes, AppController.unlimitedCacheLimitBytes);
+
+    await controller.setCacheLimit(99 * AppController.mib);
+    expect(controller.cacheLimitBytes, AppController.minCacheLimitBytes);
+    expect(controller.cacheLimitUnlimited, isFalse);
+
+    await controller.setCacheLimit(1234 * AppController.mib);
+    expect(controller.cacheLimitBytes, 1234 * AppController.mib);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt('mhm_cache_limit_bytes'), 1234 * AppController.mib);
+  });
 }
