@@ -133,6 +133,15 @@ void main() {
       expect(find.text('全部歌曲'), findsWidgets);
       expect(find.text('测试歌单'), findsNothing);
       expect(find.text('队列'), findsNothing);
+      final navBar = tester.widget<NavigationBar>(
+        find.byType(NavigationBar),
+      );
+      expect(
+        navBar.destinations
+            .map((destination) => (destination as NavigationDestination).label)
+            .toList(),
+        <String>['音乐库', '搜歌', '正在播放', '本地设置', '后台管理'],
+      );
 
       await tester.tap(find.byTooltip('选择歌单'));
       await tester.pump();
@@ -186,6 +195,35 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('播放列表'), findsOneWidget);
       expect(find.text('星河'), findsWidgets);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      harness.disposeSync();
+    },
+  );
+
+  testWidgets(
+    'portrait now-playing tab opens the page and hides the bottom tab bar',
+    (WidgetTester tester) async {
+      final harness = (await tester.runAsync(() => TestHarness.create()))!;
+      addTearDown(harness.disposeSync);
+      _setWindowSize(tester, const Size(420, 860));
+
+      await tester.pumpWidget(
+        MiniHomeMusicApp(controller: harness.controller, autoInitialize: false),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('正在播放'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(NowPlayingPage), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+
+      await tester.tap(find.byTooltip('收起'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(NowPlayingPage), findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       harness.disposeSync();
@@ -323,6 +361,14 @@ void main() {
       AppThemeId.liquidGlass,
     );
     expect(Theme.of(settingsContext).brightness, Brightness.light);
+    expect(
+      Theme.of(settingsContext).textTheme.bodyMedium?.letterSpacing,
+      AppThemes.liquidGlass.palette.bodyLetterSpacing,
+    );
+    expect(
+      Theme.of(settingsContext).textTheme.titleLarge?.fontWeight,
+      AppThemes.liquidGlass.palette.headingWeight,
+    );
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('mhm_ui_theme'), 'liquid-glass');
 

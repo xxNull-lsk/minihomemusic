@@ -426,13 +426,18 @@ function App() {
   // Server-sent events keep player, library and device state in sync.
   useEffect(() => {
     if (!bootstrapped) return
-    const source = new EventSource('/api/events')
+    const source = new EventSource('/api/events?compact=1')
     source.onopen = () => setRealtimeConnected(true)
     source.onerror = () => setRealtimeConnected(false)
 
     const onPlayer = (event: Event) => {
       const data = parseSSE<PlayerState>(event as MessageEvent<string>)
-      if (data) setPlayer(data)
+      if (!data) return
+      setPlayer((prev) =>
+        'queue' in (data as unknown as Record<string, unknown>)
+          ? data
+          : { ...data, queue: prev.queue },
+      )
     }
     const onDevices = (event: Event) => {
       const data = parseSSE<DevicesPayload>(event as MessageEvent<string>)

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../services/client_log.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/top_tip.dart';
 
 /// Full-screen viewer for the local client diagnostics log.
 class ClientLogView extends StatefulWidget {
@@ -44,12 +45,8 @@ class _ClientLogViewState extends State<ClientLogView> {
     });
   }
 
-  void _showSnack(String message) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  void _showSnack(String message, {bool error = false}) {
+    showTopTip(context, message, error: error);
   }
 
   Future<void> _copyFiltered(ClientLogFilter filter, int shown) async {
@@ -78,7 +75,7 @@ class _ClientLogViewState extends State<ClientLogView> {
     if (!mounted) return;
     setState(() => _exporting = false);
     if (result == null) {
-      _showSnack('导出失败：${thrown ?? '未知错误'}');
+      _showSnack('导出失败：${thrown ?? '未知错误'}', error: true);
       return;
     }
     if (result.cancelled) return;
@@ -87,7 +84,7 @@ class _ClientLogViewState extends State<ClientLogView> {
       return;
     }
     final error = result.error ?? '未知错误';
-    _showSnack('导出失败：$error');
+    _showSnack('导出失败：$error', error: true);
     await _showExportFallback(
       content: result.content,
       format: format,
@@ -154,9 +151,7 @@ class _ClientLogViewState extends State<ClientLogView> {
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: content));
                 if (!dialogContext.mounted) return;
-                ScaffoldMessenger.maybeOf(
-                  dialogContext,
-                )?.showSnackBar(const SnackBar(content: Text('已复制到剪贴板')));
+                showTopTip(dialogContext, '已复制到剪贴板');
               },
               icon: const Icon(Icons.copy_rounded, size: 17),
               label: const Text('复制内容'),
@@ -562,9 +557,7 @@ class _ClientLogTileState extends State<_ClientLogTile> {
   Future<void> _copyEntry() async {
     await Clipboard.setData(ClipboardData(text: widget.entry.toTextLine()));
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(const SnackBar(content: Text('已复制该条日志')));
+    showTopTip(context, '已复制该条日志');
   }
 
   @override

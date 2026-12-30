@@ -2,6 +2,7 @@ package player
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -41,18 +42,65 @@ type fadeSpeaker interface {
 
 // State is broadcast to clients through /api/player and SSE.
 type State struct {
-	Target    string        `json:"target"`
-	DeviceDID string        `json:"device_did,omitempty"`
-	Playing   bool          `json:"playing"`
-	Track     *model.Track  `json:"track"`
-	Queue     []model.Track `json:"queue"`
-	Index     int           `json:"index"`
-	Mode      string        `json:"mode"`
-	Volume    int           `json:"volume"`
-	Position  float64       `json:"position"`
-	Duration  float64       `json:"duration"`
-	PlayToken int64         `json:"play_token"`
-	UpdatedAt time.Time     `json:"updated_at"`
+	Target        string        `json:"target"`
+	DeviceDID     string        `json:"device_did,omitempty"`
+	Playing       bool          `json:"playing"`
+	Track         *model.Track  `json:"track"`
+	Queue         []model.Track `json:"queue"`
+	Index         int           `json:"index"`
+	Mode          string        `json:"mode"`
+	Volume        int           `json:"volume"`
+	Position      float64       `json:"position"`
+	Duration      float64       `json:"duration"`
+	PlayToken     int64         `json:"play_token"`
+	QueueRevision int64         `json:"queue_revision"`
+	UpdatedAt     time.Time     `json:"updated_at"`
+
+	omitQueue bool
+}
+
+// WithoutQueue returns a copy of the state that omits the queue from JSON.
+// Clients that requested compact updates keep their existing queue and merge it
+// with this state. This keeps control responses and SSE events small when a
+// queue holds hundreds or thousands of tracks.
+func (s State) WithoutQueue() State {
+	s.Queue = nil
+	s.omitQueue = true
+	return s
+}
+
+func (s State) MarshalJSON() ([]byte, error) {
+	if !s.omitQueue {
+		type alias State
+		return json.Marshal(alias(s))
+	}
+	return json.Marshal(struct {
+		Target        string       `json:"target"`
+		DeviceDID     string       `json:"device_did,omitempty"`
+		Playing       bool         `json:"playing"`
+		Track         *model.Track `json:"track"`
+		Index         int          `json:"index"`
+		Mode          string       `json:"mode"`
+		Volume        int          `json:"volume"`
+		Position      float64      `json:"position"`
+		Duration      float64      `json:"duration"`
+		PlayToken     int64        `json:"play_token"`
+		QueueRevision int64        `json:"queue_revision"`
+		UpdatedAt     time.Time    `json:"updated_at"`
+	}{
+		Target:        s.Target,
+		DeviceDID:     s.DeviceDID,
+		Playing:       s.Playing,
+		Track:         s.Track,
+		Index:         s.Index,
+		Mode:          s.Mode,
+		Volume:        s.Volume,
+		Position:      s.Position,
+		Duration:      s.Duration,
+		PlayToken:     s.PlayToken,
+		QueueRevision: s.QueueRevision,
+		UpdatedAt:     s.UpdatedAt,
+	})
 }
 
 // PlayRequest starts playback of a track or a queue position.
@@ -388,6 +436,7 @@ func (p *Player) Play(ctx context.Context, req PlayRequest) (State, error) {
 	p.state.DeviceDID = did
 	p.state.Playing = true
 	p.state.Queue = queue
+	p.state.QueueRevision++
 	p.state.Index = index
 	p.state.Track = &track
 	p.state.Duration = track.Duration
@@ -940,6 +989,7 @@ func (p *Player) RemoveFromQueue(ctx context.Context, index int) (State, error) 
 	playing := p.state.Playing
 	target, did := p.state.Target, p.state.DeviceDID
 	p.state.Queue = append(p.state.Queue[:index], p.state.Queue[index+1:]...)
+	p.state.QueueRevision++
 	p.state.UpdatedAt = time.Now()
 	if len(p.state.Queue) == 0 {
 		p.state.Playing = false
@@ -1022,6 +1072,7 @@ func (p *Player) ClearQueue(ctx context.Context) State {
 	target, did := p.state.Target, p.state.DeviceDID
 	wasPlaying := p.state.Playing
 	p.state.Queue = []model.Track{}
+	p.state.QueueRevision++
 	p.state.Track = nil
 	p.state.Index = 0
 	p.state.Playing = false

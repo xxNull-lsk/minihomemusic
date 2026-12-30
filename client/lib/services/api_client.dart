@@ -694,6 +694,16 @@ class ApiClient {
     return asString(json['lyrics']);
   }
 
+  Future<AutoMetadataResult> autoDownloadLibraryMetadata(String trackId) async {
+    final json = await _requestMap(
+      'POST',
+      '/api/library/tracks/auto-metadata',
+      body: <String, dynamic>{'track_id': trackId},
+      timeout: const Duration(seconds: 45),
+    );
+    return AutoMetadataResult.fromJson(json);
+  }
+
   Future<String> updateLibraryCover(String trackId, String url) async {
     final json = await _requestMap(
       'POST',
@@ -785,32 +795,66 @@ class ApiClient {
     final json = await _requestMap(
       'POST',
       '/api/player/play',
+      query: _compactPlayerQuery,
       body: body,
       timeout: const Duration(seconds: 60),
     );
     return PlayerState.fromJson(json);
   }
 
-  Future<PlayerState> pause() async =>
-      PlayerState.fromJson(await _requestMap('POST', '/api/player/pause'));
+  /// Control responses omit the queue: the queue can hold thousands of tracks
+  /// and re-sending it on every control command made actions take seconds on
+  /// slow links. Clients keep their existing queue for compact responses.
+  static const Map<String, String> _compactPlayerQuery = <String, String>{
+    'omit_queue': '1',
+  };
 
-  Future<PlayerState> resume() async =>
-      PlayerState.fromJson(await _requestMap('POST', '/api/player/resume'));
-
-  Future<PlayerState> stop() async =>
-      PlayerState.fromJson(await _requestMap('POST', '/api/player/stop'));
-
-  Future<PlayerState> next({bool auto = false}) async => PlayerState.fromJson(
-    await _requestMap('POST', '/api/player/next', body: {'auto': auto}),
+  Future<PlayerState> pause() async => PlayerState.fromJson(
+    await _requestMap(
+      'POST',
+      '/api/player/pause',
+      query: _compactPlayerQuery,
+    ),
   );
 
-  Future<PlayerState> prev() async =>
-      PlayerState.fromJson(await _requestMap('POST', '/api/player/prev'));
+  Future<PlayerState> resume() async => PlayerState.fromJson(
+    await _requestMap(
+      'POST',
+      '/api/player/resume',
+      query: _compactPlayerQuery,
+    ),
+  );
+
+  Future<PlayerState> stop() async => PlayerState.fromJson(
+    await _requestMap(
+      'POST',
+      '/api/player/stop',
+      query: _compactPlayerQuery,
+    ),
+  );
+
+  Future<PlayerState> next({bool auto = false}) async => PlayerState.fromJson(
+    await _requestMap(
+      'POST',
+      '/api/player/next',
+      query: _compactPlayerQuery,
+      body: {'auto': auto},
+    ),
+  );
+
+  Future<PlayerState> prev() async => PlayerState.fromJson(
+    await _requestMap(
+      'POST',
+      '/api/player/prev',
+      query: _compactPlayerQuery,
+    ),
+  );
 
   Future<PlayerState> setMode(PlayMode mode) async => PlayerState.fromJson(
     await _requestMap(
       'POST',
       '/api/player/mode',
+      query: _compactPlayerQuery,
       body: {'mode': mode.wireName},
     ),
   );
@@ -819,6 +863,7 @@ class ApiClient {
     await _requestMap(
       'POST',
       '/api/player/volume',
+      query: _compactPlayerQuery,
       body: {'volume': volume.clamp(0, 100)},
     ),
   );
@@ -831,6 +876,7 @@ class ApiClient {
       await _requestMap(
         'POST',
         '/api/player/target',
+        query: _compactPlayerQuery,
         body: {
           'target': target.wireName,
           if (deviceDid.isNotEmpty) 'device_did': deviceDid,
@@ -840,7 +886,12 @@ class ApiClient {
   }
 
   Future<PlayerState> seek(double position) async => PlayerState.fromJson(
-    await _requestMap('POST', '/api/player/seek', body: {'position': position}),
+    await _requestMap(
+      'POST',
+      '/api/player/seek',
+      query: _compactPlayerQuery,
+      body: {'position': position},
+    ),
   );
 
   Future<void> syncPosition(double position) async {
@@ -865,7 +916,7 @@ class ApiClient {
     final sseClient = _sseClientFactory();
     _activeSseClient = sseClient;
     try {
-      final request = http.Request('GET', resolveUri('/api/events'));
+      final request = http.Request('GET', resolveUri('/api/events', {'compact': '1'}));
       request.headers['Accept'] = 'text/event-stream';
       request.headers['Cache-Control'] = 'no-cache';
       if (_cookie.isNotEmpty) {

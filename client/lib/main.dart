@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,8 +10,10 @@ import 'screens/home_shell.dart';
 import 'services/client_log.dart';
 import 'state/app_controller.dart';
 import 'theme.dart';
+import 'utils/screen_orientation.dart';
 import 'widgets/brand_mark.dart';
 import 'widgets/hero_backdrop.dart';
+import 'widgets/top_tip.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -63,24 +66,28 @@ class MiniHomeMusicApp extends StatefulWidget {
   State<MiniHomeMusicApp> createState() => _MiniHomeMusicAppState();
 }
 
-class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
-  final GlobalKey<ScaffoldMessengerState> _messengerKey =
-      GlobalKey<ScaffoldMessengerState>();
+class _MiniHomeMusicAppState extends State<MiniHomeMusicApp>
+    with WidgetsBindingObserver {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late final AppController _controller;
   late final bool _ownsController;
   late final ClientLogService _log;
   StreamSubscription<ToastEvent>? _toastSub;
   late final AppLifecycleListener _lifecycleListener;
+  bool? _portraitLocked;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncScreenOrientation());
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? AppController();
     _log = _controller.clientLogs;
     _toastSub = _controller.toasts.listen(_showToast);
     _lifecycleListener = AppLifecycleListener(
       onResume: () {
+        _syncScreenOrientation();
         try {
           _controller.onAppResumed();
         } catch (e) {
@@ -109,36 +116,47 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
   }
 
   void _showToast(ToastEvent toast) {
-    final messenger = _messengerKey.currentState;
-    if (messenger == null) return;
-    final palette = AppThemes.of(
-      _controller.themeId,
-      hue: _controller.hueId,
-    ).palette;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Row(
-          children: <Widget>[
-            Icon(
-              toast.error
-                  ? Icons.error_outline_rounded
-                  : Icons.check_circle_outline_rounded,
-              size: 18,
-              color: palette.onDeep,
-            ),
-            const SizedBox(width: 8),
-            Expanded(child: Text(toast.message)),
-          ],
-        ),
-        backgroundColor: toast.error ? palette.clay : palette.pine900,
-        duration: Duration(seconds: toast.error ? 5 : 3),
+    final overlay = _navigatorKey.currentState?.overlay;
+    if (overlay == null) return;
+    showTopTipOnOverlay(
+      overlay,
+      toast.message,
+      error: toast.error,
+      duration: Duration(seconds: toast.error ? 5 : 3),
+    );
+  }
+
+  /// Dynamically locks tall phone screens to portrait while keeping landscape
+  /// support for tablets, unfolded foldables and other wide/near-square
+  /// displays. Re-evaluated whenever display metrics change.
+  void _syncScreenOrientation() {
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    if (view == null) return;
+    final dpr = view.devicePixelRatio > 0 ? view.devicePixelRatio : 1.0;
+    final logicalSize = view.physicalSize / dpr;
+    if (logicalSize.isEmpty) return;
+    final lockPortrait = shouldLockPortraitForSize(logicalSize);
+    if (_portraitLocked == lockPortrait) return;
+    _portraitLocked = lockPortrait;
+    unawaited(
+      SystemChrome.setPreferredOrientations(
+        preferredOrientationsForSize(logicalSize),
       ),
     );
   }
 
   @override
+  void didChangeMetrics() {
+    _syncScreenOrientation();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _lifecycleListener.dispose();
     _toastSub?.cancel();
     if (_ownsController) {
@@ -164,7 +182,7 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
           theme: buildAppTheme(spec),
           themeAnimationDuration: const Duration(milliseconds: 260),
           themeAnimationCurve: Curves.easeOutCubic,
-          scaffoldMessengerKey: _messengerKey,
+          navigatorKey: _navigatorKey,
           builder: (context, child) {
             final overlay = SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,

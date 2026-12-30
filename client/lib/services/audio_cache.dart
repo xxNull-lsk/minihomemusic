@@ -124,10 +124,109 @@ class CacheSnapshot {
   final String directoryPath;
 }
 
+class _DownloadListener {
+  _DownloadListener(this.onProgress, this.onChunk);
+
+  final CacheProgressCallback? onProgress;
+  final CacheChunkCallback? onChunk;
+}
+
 class _DownloadTask {
-  _DownloadTask(this.future, this.key);
-  final Future<CacheResult> future;
+  _DownloadTask(this.key);
+
   final String key;
+  late Future<CacheResult> future;
+  final List<_DownloadListener> _listeners = <_DownloadListener>[];
+  final List<Uint8List> _chunks = <Uint8List>[];
+  int _received = 0;
+  int? _total;
+  String _contentType = '';
+  Future<void> _serial = Future<void>.value();
+
+  bool get hasChunkListener =>
+      _listeners.any((listener) => listener.onChunk != null);
+
+  int get received => _received;
+  int? get total => _total;
+  String get contentType => _contentType;
+
+  void addListener(CacheProgressCallback? onProgress, CacheChunkCallback? onChunk) {
+    if (onProgress == null && onChunk == null) return;
+    _listeners.add(_DownloadListener(onProgress, onChunk));
+  }
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _serial = _serial.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> updateProgress(int received, int? total) {
+    return _serialized(() async {
+      _received = received;
+      _total = total;
+      for (final listener in List<_DownloadListener>.of(_listeners)) {
+        listener.onProgress?.call(received, total);
+      }
+    });
+  }
+
+  Future<void> publishChunk(
+    Uint8List chunk,
+    String contentType,
+    int received,
+    int? total,
+  ) {
+    return _serialized(() async {
+      _chunks.add(chunk);
+      _contentType = contentType;
+      _received = received;
+      _total = total;
+      final snapshot = List<_DownloadListener>.of(_listeners);
+      for (final listener in snapshot) {
+        final onChunk = listener.onChunk;
+        if (onChunk != null) {
+          try {
+            await onChunk(chunk, contentType);
+          } on CacheDownloadException catch (error) {
+            if (!error.aborted) rethrow;
+            _listeners.remove(listener);
+            if (_listeners.isEmpty) rethrow;
+            continue;
+          }
+        }
+        listener.onProgress?.call(received, total);
+      }
+    });
+  }
+
+  /// Attaches another caller to this in-flight download. Any bytes already
+  /// received are replayed in order so streaming playback starts immediately
+  /// instead of waiting for the whole file.
+  Future<void> attach(
+    CacheProgressCallback? onProgress,
+    CacheChunkCallback? onChunk,
+  ) {
+    if (onProgress == null && onChunk == null) return Future<void>.value();
+    return _serialized(() async {
+      final replay = List<Uint8List>.of(_chunks);
+      if (onProgress != null) {
+        onProgress(_received, _total);
+      }
+      if (onChunk != null && replay.isNotEmpty && _contentType.isNotEmpty) {
+        for (final chunk in replay) {
+          await onChunk(chunk, _contentType);
+        }
+      }
+      _listeners.add(_DownloadListener(onProgress, onChunk));
+    });
+  }
 }
 
 /// Persistent LRU cache for audio streams played by this client.
@@ -372,24 +471,23 @@ class AudioCache {
         '复用进行中的缓存下载',
         fields: <String, Object?>{'track_id': track.id, 'title': track.title},
       );
+      await running.attach(onProgress, onChunk);
       return running.future;
     }
 
-    final task = _DownloadTask(
-      _downloadAndStore(track, key, onProgress, onChunk),
-      key,
-    );
+    final task = _DownloadTask(key);
+    task.addListener(onProgress, onChunk);
     _inFlight[key] = task;
-    return task.future.whenComplete(() {
+    task.future = _downloadAndStore(track, key, task).whenComplete(() {
       if (identical(_inFlight[key], task)) _inFlight.remove(key);
     });
+    return task.future;
   }
 
   Future<CacheResult> _downloadAndStore(
     Track track,
     String key,
-    CacheProgressCallback? onProgress,
-    CacheChunkCallback? onChunk,
+    _DownloadTask task,
   ) async {
     final resolved = _uriResolver(track.streamUrl);
     if (resolved == null) {
@@ -421,8 +519,7 @@ class AudioCache {
         uri: resolved,
         partFile: partFile,
         metaFile: metaFile,
-        onProgress: onProgress,
-        onChunk: onChunk,
+        task: task,
         epoch: epoch,
       );
     } on CacheDownloadException catch (e) {
@@ -444,8 +541,7 @@ class AudioCache {
             uri: resolved,
             partFile: partFile,
             metaFile: metaFile,
-            onProgress: onProgress,
-            onChunk: onChunk,
+            task: task,
             epoch: epoch,
           );
         } on CacheDownloadException catch (retryError) {
@@ -501,8 +597,7 @@ class AudioCache {
     required Uri uri,
     required File partFile,
     required File metaFile,
-    required CacheProgressCallback? onProgress,
-    CacheChunkCallback? onChunk,
+    required _DownloadTask task,
     required int epoch,
   }) async {
     final meta = await _readPartMeta(metaFile);
@@ -513,7 +608,7 @@ class AudioCache {
     }
 
     var existingBytes = await partFile.exists() ? await partFile.length() : 0;
-    if (existingBytes > 0 && onChunk != null) {
+    if (existingBytes > 0 && task.hasChunkListener) {
       await _deleteIfExists(partFile);
       await _deleteIfExists(metaFile);
       existingBytes = 0;
@@ -566,7 +661,7 @@ class AudioCache {
           uri: uri,
           partFile: partFile,
           metaFile: metaFile,
-          onProgress: onProgress,
+          task: task,
           epoch: epoch,
         );
       }
@@ -651,19 +746,22 @@ class AudioCache {
       mode: append ? FileMode.append : FileMode.write,
     );
     var received = existingBytes;
-    onProgress?.call(received, total);
+    if (existingBytes > 0) {
+      final prefix = await partFile.readAsBytes();
+      await task.publishChunk(prefix, contentType, existingBytes, total);
+    } else {
+      await task.updateProgress(received, total);
+    }
     var writeError = false;
     try {
       await for (final chunk in response.stream) {
         if (epoch != _epoch) {
           throw CacheDownloadException('缓存已清理，下载已取消', aborted: true);
         }
-        sink.add(chunk);
-        if (onChunk != null) {
-          await onChunk(chunk, contentType);
-        }
-        received += chunk.length;
-        onProgress?.call(received, total);
+        final bytes = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+        sink.add(bytes);
+        received += bytes.length;
+        await task.publishChunk(bytes, contentType, received, total);
       }
       await sink.flush();
     } on CacheDownloadException {

@@ -187,6 +187,7 @@ class _NowPlayingContentState extends State<_NowPlayingContent>
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: pinDisplayStyle(
+                              context,
                               size: 22,
                               color: Colors.white,
                             ),

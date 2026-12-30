@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
+import '../../widgets/top_tip.dart';
 
 Future<bool> showAdminConfirmDialog(
   BuildContext context, {
@@ -103,9 +104,7 @@ Future<void> showAdminTextDialog(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: text));
               if (dialogContext.mounted) {
-                ScaffoldMessenger.maybeOf(
-                  dialogContext,
-                )?.showSnackBar(const SnackBar(content: Text('已复制到剪贴板')));
+                showTopTip(dialogContext, '已复制到剪贴板');
               }
             },
             icon: const Icon(Icons.copy_rounded, size: 17),
@@ -128,9 +127,7 @@ Future<void> copyTextWithToast(
 }) async {
   await Clipboard.setData(ClipboardData(text: text));
   if (!context.mounted) return;
-  ScaffoldMessenger.maybeOf(
-    context,
-  )?.showSnackBar(SnackBar(content: Text(message)));
+  showTopTip(context, message);
 }
 
 class AdminSubHeader extends StatelessWidget {

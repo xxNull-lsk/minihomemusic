@@ -143,9 +143,11 @@ class _HomeShellState extends State<HomeShell> {
                 constraints.maxWidth >= 780;
             final showQueueTab =
                 MediaQuery.orientationOf(context) != Orientation.portrait;
-            final tabSections = <AppSection>[
+            final showNowPlayingTab = !showQueueTab;
+            final tabSections = <AppSection?>[
               AppSection.library,
               AppSection.search,
+              if (showNowPlayingTab) null,
               if (showQueueTab) AppSection.queue,
               AppSection.settings,
               AppSection.admin,
@@ -197,8 +199,14 @@ class _HomeShellState extends State<HomeShell> {
                       selectedIndex: selectedTabIndex < 0
                           ? 0
                           : selectedTabIndex,
-                      onDestinationSelected: (index) =>
-                          _selectSection(tabSections[index]),
+                      onDestinationSelected: (index) {
+                        final section = tabSections[index];
+                        if (section == null) {
+                          _showNowPlaying();
+                          return;
+                        }
+                        _selectSection(section);
+                      },
                       destinations: <NavigationDestination>[
                         NavigationDestination(
                           icon: Icon(context.appIcons.library()),
@@ -214,6 +222,19 @@ class _HomeShellState extends State<HomeShell> {
                           ),
                           label: '搜歌',
                         ),
+                        if (showNowPlayingTab)
+                          NavigationDestination(
+                            icon: Icon(
+                              context.appIcons.playCircle(playing: false),
+                            ),
+                            selectedIcon: Icon(
+                              context.appIcons.playCircle(
+                                playing: false,
+                                active: true,
+                              ),
+                            ),
+                            label: '正在播放',
+                          ),
                         if (showQueueTab)
                           NavigationDestination(
                             icon: Icon(context.appIcons.queue()),

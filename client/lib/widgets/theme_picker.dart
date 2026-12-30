@@ -253,7 +253,7 @@ class _ThemePresetCard extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   spec.description,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
@@ -350,6 +350,19 @@ class _ThemePreview extends StatelessWidget {
                   icons.library(active: true),
                   size: 11,
                   color: palette.onAmber,
+                ),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                'Aa',
+                style: TextStyle(
+                  fontFamily: palette.fontFamily,
+                  fontFamilyFallback: palette.fontFamilyFallback,
+                  fontSize: 10,
+                  fontWeight: palette.headingWeight,
+                  letterSpacing: palette.displayLetterSpacing,
+                  color: palette.ink.withValues(alpha: 0.72),
+                  height: 1.0,
                 ),
               ),
               const Spacer(),

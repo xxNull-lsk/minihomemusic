@@ -122,6 +122,7 @@ void main() {
         final pauseRequest = requests.last;
         expect(pauseRequest.headers['cookie'], 'mhm_session=sess-123');
         expect(pauseRequest.headers['x-csrf-token'], 'csrf-abc');
+        expect(pauseRequest.url.queryParameters['omit_queue'], '1');
 
         final tracks = await client.libraryTracks('all');
         expect(tracks.tracks, isEmpty);
@@ -229,10 +230,12 @@ void main() {
 
     test('play sends complete tracks including plugin_item', () async {
       late Map<String, dynamic> payload;
+      late Uri playUri;
       final client = ApiClient(
         baseUrl: 'http://music.test:8090',
         client: MockClient((request) async {
           payload = asJsonMap(jsonDecode(request.body));
+          playUri = request.url;
           return http.Response(
             jsonEncode(_emptyPlayerJson()),
             200,
@@ -263,6 +266,7 @@ void main() {
       final sentTrack = asJsonMap(asJsonList(payload['queue']).first);
       expect(sentTrack['plugin_item'], track.raw['plugin_item']);
       expect(sentTrack['stream_url'], track.streamUrl);
+      expect(playUri.queryParameters['omit_queue'], '1');
     });
   });
 
@@ -297,6 +301,7 @@ void main() {
         client.setSession(cookie: 'sess-sse');
         final events = await client.connectEvents().toList();
         expect(captured.headers['cookie'], 'mhm_session=sess-sse');
+        expect(captured.url.queryParameters['compact'], '1');
         expect(events.map((event) => event.event).toList(), <String>[
           'player',
           'library',

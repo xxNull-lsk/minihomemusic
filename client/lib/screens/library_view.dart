@@ -926,7 +926,7 @@ class _LibraryHero extends StatelessWidget {
             selected?.name ?? '音乐库',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: pinDisplayStyle(size: wide ? 26 : 21),
+            style: pinDisplayStyle(context, size: wide ? 26 : 21),
           ),
           const SizedBox(height: 4),
           Text(

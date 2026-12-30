@@ -135,6 +135,73 @@ void main() {
     expect(results.every((result) => File(result.path).existsSync()), isTrue);
   });
 
+  test(
+    'a late streaming listener receives already-downloaded chunks and remaining bytes',
+    () async {
+      final bytes = _payload(2048, seed: 3);
+      final streamController = StreamController<List<int>>();
+      final requestStarted = Completer<void>();
+      final client = MockClient.streaming((request, bodyStream) async {
+        if (!requestStarted.isCompleted) requestStarted.complete();
+        return http.StreamedResponse(
+          streamController.stream,
+          200,
+          contentLength: bytes.length,
+          headers: <String, String>{
+            'content-type': 'audio/mpeg',
+            'content-length': '${bytes.length}',
+          },
+        );
+      });
+      final cache = await _openCache(dir, client);
+      final track = _track('local:late-join');
+
+      final firstProgress = <List<int?>>[];
+      final firstFuture = cache.ensureCached(
+        track,
+        onProgress: (received, total) =>
+            firstProgress.add(<int?>[received, total]),
+      );
+      await requestStarted.future;
+      streamController.add(bytes.sublist(0, 512));
+      for (var i = 0; i < 100; i++) {
+        if (firstProgress.any((entry) => entry[0] == 512)) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(firstProgress.any((entry) => entry[0] == 512), isTrue);
+
+      final streamed = <int>[];
+      final secondProgress = <List<int?>>[];
+      final secondFuture = cache.ensureCached(
+        track,
+        onProgress: (received, total) =>
+            secondProgress.add(<int?>[received, total]),
+        onChunk: (chunk, contentType) async {
+          streamed.addAll(chunk);
+        },
+      );
+      for (var i = 0; i < 100 && streamed.length < 512; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(streamed.length, 512);
+      expect(secondProgress.first, <int?>[512, bytes.length]);
+
+      streamController.add(bytes.sublist(512, 1200));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      streamController.add(bytes.sublist(1200));
+      await streamController.close();
+
+      final results = await Future.wait(<Future<CacheResult>>[
+        firstFuture,
+        secondFuture,
+      ]);
+      expect(streamed, bytes);
+      expect(secondProgress.last, <int?>[bytes.length, bytes.length]);
+      expect(results[0].path, results[1].path);
+      expect(await File(results[0].path).readAsBytes(), bytes);
+    },
+  );
+
   test('resumes an interrupted part file with a Range request', () async {
     final bytes = _payload(100, seed: 7);
     final client = _FailFirstClient(bytes);

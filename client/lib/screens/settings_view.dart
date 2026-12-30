@@ -9,6 +9,7 @@ import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
 import '../widgets/theme_picker.dart';
+import '../widgets/top_tip.dart';
 import 'client_log_view.dart';
 
 String _cacheLimitLabel(int bytes) {
@@ -277,7 +278,7 @@ class SettingsView extends StatelessWidget {
       trailing: IconButton(
         onPressed: controller.refreshBootstrap,
         tooltip: '刷新状态',
-        icon: const Icon(Icons.refresh_rounded, size: 20),
+        icon: Icon(context.appIcons.refresh(active: true), size: 20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -313,14 +314,14 @@ class SettingsView extends StatelessWidget {
                           const SizedBox(height: 4),
                           Text(
                             '${formatBytes(total)} / ${_cacheLimitLabel(limit)}',
-                            style: pinDisplayStyle(size: wide ? 24 : 21),
+                            style: pinDisplayStyle(context, size: wide ? 24 : 21),
                           ),
                         ],
                       ),
                     ),
                     PillBadge(
                       label: '${entries.length} 首已缓存',
-                      icon: Icons.music_note_rounded,
+                      icon: context.appIcons.musicNote(active: true),
                     ),
                   ],
                 ),
@@ -364,28 +365,28 @@ class SettingsView extends StatelessWidget {
             child: Column(
               children: <Widget>[
                 _CacheStatRow(
-                  icon: Icons.music_note_rounded,
+                  icon: context.appIcons.musicNote(active: true),
                   label: '音频',
                   value: '${entries.length} 首',
                   size: formatBytes(total),
                 ),
                 const Divider(height: 1, indent: 48),
                 _CacheStatRow(
-                  icon: Icons.image_outlined,
+                  icon: context.appIcons.image(),
                   label: '封面',
                   value: '$coverCount 张',
                   size: formatBytes(coverBytes),
                 ),
                 const Divider(height: 1, indent: 48),
                 _CacheStatRow(
-                  icon: Icons.lyrics_outlined,
+                  icon: context.appIcons.lyrics(),
                   label: '歌词',
                   value: '$lyricCount 首',
                   size: formatBytes(lyricBytes),
                 ),
                 const Divider(height: 1, indent: 48),
                 _CacheStatRow(
-                  icon: Icons.queue_music_rounded,
+                  icon: context.appIcons.queue(),
                   label: '歌单与收藏',
                   value: '$playlistCount 个歌单',
                   size: formatBytes(playlistBytes),
@@ -422,7 +423,7 @@ class SettingsView extends StatelessWidget {
                 ),
               ),
               ActionChip(
-                avatar: const Icon(Icons.tune_rounded, size: 16),
+                avatar: Icon(context.appIcons.settings(), size: 16),
                 label: const Text('自定义上限'),
                 onPressed: () => _editCustomCacheLimit(context),
               ),
@@ -436,7 +437,7 @@ class SettingsView extends StatelessWidget {
                 Padding(
                   padding: EdgeInsets.only(top: 1),
                   child: Icon(
-                    Icons.folder_outlined,
+                    context.appIcons.folder(),
                     size: 15,
                     color: context.appColors.mutedLight,
                   ),
@@ -470,7 +471,7 @@ class SettingsView extends StatelessWidget {
                     ),
                   ),
                 ),
-                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                icon: Icon(context.appIcons.deleteSweep(), size: 18),
                 label: Text(controller.cacheClearing ? '正在清理…' : '清理全部缓存'),
               ),
             ],
@@ -485,13 +486,13 @@ class SettingsView extends StatelessWidget {
     final active = controller.activeTarget;
     final hostname = controller.settings.hostname.trim();
     return SectionCard(
-      icon: Icons.speaker_rounded,
+      icon: context.appIcons.speaker(),
       title: '播放与输出',
       subtitle: '本机播放会播放并缓存音频；局域网内也可以把播放目标切到小爱音箱。',
       trailing: controller.isLan
           ? TextButton.icon(
               onPressed: controller.refreshDevices,
-              icon: const Icon(Icons.refresh_rounded, size: 16),
+              icon: Icon(context.appIcons.refresh(active: true), size: 16),
               label: const Text('刷新设备'),
             )
           : null,
@@ -503,21 +504,21 @@ class SettingsView extends StatelessWidget {
               message: '当前为公网访问：仅支持本机播放和本地音频缓存，小爱音箱控制只在家庭局域网内可用。',
             )
           else if (!controller.bound)
-            const InfoBanner(
+            InfoBanner(
               message: '尚未在服务端绑定小米账号。绑定并刷新设备后，才能切换到小爱音箱；本机播放和缓存不受影响。',
-              icon: Icons.info_outline_rounded,
+              icon: context.appIcons.info(active: true),
             )
           else if (hostname.isEmpty)
             InfoBanner(
               message: '服务端尚未配置音箱可访问的“主机地址”。请先在服务端系统设置中设置局域网地址，否则小爱音箱无法拉取音频。',
-              icon: Icons.warning_amber_rounded,
+              icon: context.appIcons.warning(active: true),
               foreground: context.appColors.amberDeep,
               background: context.appColors.amberSoft,
             ),
           if (!controller.isLan || !controller.bound)
             const SizedBox(height: 10),
           _TargetOption(
-            icon: Icons.headphones_rounded,
+            icon: context.appIcons.headphones(),
             title: '本机播放',
             subtitle: '在手机 / 电脑上播放，首次播放后自动缓存，不重复下载',
             selected: active == OutputTarget.local,
@@ -541,7 +542,7 @@ class SettingsView extends StatelessWidget {
             else
               ...devices.map(
                 (device) => _TargetOption(
-                  icon: Icons.speaker_rounded,
+                  icon: context.appIcons.speaker(),
                   title: device.name,
                   subtitle: device.online ? '在线 · 局域网音箱' : '离线 · 请检查音箱电源与网络',
                   selected:
@@ -569,7 +570,7 @@ class SettingsView extends StatelessWidget {
             Row(
               children: <Widget>[
                 Icon(
-                  Icons.link_rounded,
+                  context.appIcons.link(),
                   size: 15,
                   color: context.appColors.mutedLight,
                 ),
@@ -647,7 +648,7 @@ class SettingsView extends StatelessWidget {
             children: <Widget>[
               OutlinedButton.icon(
                 onPressed: controller.refreshBootstrap,
-                icon: const Icon(Icons.sync_rounded, size: 18),
+                icon: Icon(context.appIcons.sync(active: true), size: 18),
                 label: const Text('刷新服务端状态'),
               ),
               OutlinedButton.icon(
@@ -663,7 +664,7 @@ class SettingsView extends StatelessWidget {
                     color: context.appColors.clay.withValues(alpha: 0.35),
                   ),
                 ),
-                icon: const Icon(Icons.logout_rounded, size: 18),
+                icon: Icon(context.appIcons.logout(), size: 18),
                 label: const Text('退出登录'),
               ),
             ],
@@ -692,23 +693,16 @@ class SettingsView extends StatelessWidget {
       thrown = '$e';
     }
     if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     if (result == null) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('导出客户端日志失败：${thrown ?? '未知错误'}')),
-      );
+      showTopTip(context, '导出客户端日志失败：${thrown ?? '未知错误'}', error: true);
       return;
     }
     if (result.cancelled) return;
     if (result.succeeded) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('已导出客户端日志：${result.savedPath}')),
-      );
+      showTopTip(context, '已导出客户端日志：${result.savedPath}');
       return;
     }
-    messenger?.showSnackBar(
-      SnackBar(content: Text('导出客户端日志失败：${result.error ?? '未知错误'}')),
-    );
+    showTopTip(context, '导出客户端日志失败：${result.error ?? '未知错误'}', error: true);
   }
 
   Future<void> _confirmClearClientLogs(BuildContext context) async {
@@ -742,15 +736,11 @@ class SettingsView extends StatelessWidget {
       await controller.clientLogs.clear();
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text('清空客户端日志失败：$e')));
+      showTopTip(context, '清空客户端日志失败：$e', error: true);
       return;
     }
     if (!context.mounted) return;
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(const SnackBar(content: Text('已清空客户端日志')));
+    showTopTip(context, '已清空客户端日志');
   }
 
   Widget _buildClientLogCard(BuildContext context) {
@@ -768,14 +758,14 @@ class SettingsView extends StatelessWidget {
         final hasErrors = logs.errorCount > 0;
         final hasLogs = logs.count > 0;
         return SectionCard(
-          icon: Icons.receipt_long_rounded,
+          icon: context.appIcons.receipt(active: true),
           title: '客户端日志',
           subtitle: '记录本机的连接、播放、缓存与错误信息，仅保存在当前设备，便于排查和反馈问题。',
           trailing: PillBadge(
             label: hasErrors
                 ? '${logs.count} 条 · ${logs.errorCount} 个错误'
                 : '${logs.count} 条',
-            icon: Icons.receipt_long_rounded,
+            icon: context.appIcons.receipt(active: true),
             foreground: hasErrors ? colors.clay : null,
             background: hasErrors ? colors.claySoft : null,
             compact: true,
@@ -794,7 +784,7 @@ class SettingsView extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 1),
                       child: Icon(
-                        Icons.folder_outlined,
+                        context.appIcons.folder(),
                         size: 15,
                         color: colors.mutedLight,
                       ),
@@ -891,7 +881,7 @@ class SettingsView extends StatelessWidget {
                         ),
                       ),
                     ),
-                    icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                    icon: Icon(context.appIcons.deleteSweep(), size: 18),
                     label: const Text('清空'),
                   ),
                 ],

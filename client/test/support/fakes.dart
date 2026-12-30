@@ -246,6 +246,10 @@ class FakeServer {
       <Map<String, String>>[];
   int coverUpdateCalls = 0;
   String? coverUpdateError;
+  int autoMetadataCalls = 0;
+  final Map<String, String> autoMetadataCover = <String, String>{};
+  final Map<String, String> autoMetadataLyrics = <String, String>{};
+  List<String> autoMetadataErrors = <String>[];
   String username = 'admin';
   String webPassword = 'password123';
   int loginCalls = 0;
@@ -1118,6 +1122,37 @@ class FakeServer {
             .toList(growable: false),
       });
     }
+    if (path == '/api/library/tracks/auto-metadata' && method == 'POST') {
+      final body = asJsonMap(jsonDecode(bodyText));
+      final trackId = asString(body['track_id']).trim();
+      autoMetadataCalls += 1;
+      if (trackId.isEmpty) {
+        return _json(<String, dynamic>{'error': '缺少歌曲 ID'}, status: 400);
+      }
+      final cover = autoMetadataCover[trackId] ?? '';
+      final lyrics = autoMetadataLyrics[trackId] ?? savedLyrics[trackId] ?? '';
+      final errors = List<String>.from(autoMetadataErrors);
+      if (cover.isNotEmpty) {
+        final index = tracks.indexWhere((track) => track.id == trackId);
+        if (index >= 0) {
+          final json = tracks[index].toJson();
+          json['cover'] = cover;
+          tracks = List<Track>.from(tracks)..[index] = Track.fromJson(json);
+        }
+      }
+      if (lyrics.isNotEmpty) {
+        savedLyrics[trackId] = lyrics;
+      }
+      return _json(<String, dynamic>{
+        'ok': errors.isEmpty,
+        'track_id': trackId,
+        'cover': cover,
+        'cover_updated': cover.isNotEmpty,
+        'lyrics': lyrics,
+        'lyrics_updated': lyrics.isNotEmpty,
+        'errors': errors,
+      });
+    }
     if (path == '/api/library/lyrics' && method == 'GET') {
       final id = request.url.queryParameters['id'] ?? '';
       if (id.isEmpty) {
@@ -1288,6 +1323,20 @@ class FakeServer {
   }
 
   http.Response _handlePlayer(http.Request request, String bodyText) {
+    final response = _handlePlayerInner(request, bodyText);
+    if (request.url.queryParameters['omit_queue'] != '1' ||
+        response.statusCode != 200) {
+      return response;
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is Map<String, dynamic> && decoded.containsKey('queue')) {
+      decoded.remove('queue');
+      return _json(decoded);
+    }
+    return response;
+  }
+
+  http.Response _handlePlayerInner(http.Request request, String bodyText) {
     final path = request.url.path;
     final body = bodyText.isEmpty
         ? <String, dynamic>{}

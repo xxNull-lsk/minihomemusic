@@ -98,6 +98,7 @@ class AppController extends ChangeNotifier {
   AudioCache? _cache;
   OfflineMetadataCache? _metaCache;
   final Map<String, Future<String?>> _coverFetches = <String, Future<String?>>{};
+  final Set<String> _autoMetadataFetches = <String>{};
   Timer? _cacheStatsNotifyTimer;
   AudioEngine? _engine;
   StreamSubscription<Duration>? _enginePositionSub;
@@ -183,10 +184,10 @@ class AppController extends ChangeNotifier {
   bool _failureSkipPending = false;
   String? _lastAppliedSkipTrackId;
   int _playbackIntent = 0;
+  DateTime? _lastServerStateAt;
   bool _enginePlaying = false;
   double _localPosition = 0;
   double _localDuration = 0;
-  DateTime _lastSyncAt = DateTime.now();
   bool _autoNextPending = false;
   int? _volumeOverride;
   int _volumeSeq = 0;
@@ -475,13 +476,56 @@ class AppController extends ChangeNotifier {
       unawaited(ensureCoverCached(track.cover));
     }
     if (track.isLocal) {
-      unawaited(() async {
-        try {
-          await fetchLibraryLyrics(track.id);
-        } catch (_) {
-          // Lyrics are optional; ignore lookup failures during playback.
+      unawaited(_autoFetchTrackMetadata(track));
+    }
+  }
+
+  Future<void> _autoFetchTrackMetadata(Track track) async {
+    final id = track.id.trim();
+    if (id.isEmpty) return;
+    final hasCover = track.cover.trim().isNotEmpty;
+    final hasLyrics = (cachedLyrics(id) ?? '').trim().isNotEmpty;
+    if (hasCover && hasLyrics) return;
+    if (_autoMetadataFetches.contains(id)) return;
+    _autoMetadataFetches.add(id);
+    try {
+      final api = _api;
+      if (api == null || _offlineMode) return;
+      final result = await api.autoDownloadLibraryMetadata(id);
+      if (_disposed) return;
+      final cover = result.cover.trim();
+      if (cover.isNotEmpty && cover != track.cover.trim()) {
+        applyLocalCover(id, cover);
+        unawaited(ensureCoverCached(cover));
+      }
+      final lyrics = result.lyrics.trim();
+      if (lyrics.isNotEmpty) {
+        final cached = (cachedLyrics(id) ?? '').trim();
+        if (cached != lyrics) {
+          await cacheLibraryLyrics(id, lyrics);
+          markMediaMetaChanged();
         }
-      }());
+      }
+      if (result.errors.isNotEmpty) {
+        final message = result.errors.join('；');
+        _log.warn(
+          ClientLogCategory.playback,
+          '自动下载歌曲封面或歌词失败: $message',
+          fields: <String, Object?>{'track_id': id, 'title': track.title},
+        );
+        _emitToast('自动下载封面或歌词失败：$message', error: true);
+      }
+    } catch (e) {
+      if (_disposed) return;
+      final message = _errorMessage(e, '请求失败');
+      _log.warn(
+        ClientLogCategory.playback,
+        '自动下载歌曲封面或歌词失败: $message',
+        fields: <String, Object?>{'track_id': id, 'title': track.title},
+      );
+      _emitToast('自动下载封面或歌词失败：$message', error: true);
+    } finally {
+      _autoMetadataFetches.remove(id);
     }
   }
 
@@ -744,6 +788,7 @@ class AppController extends ChangeNotifier {
     );
     _bootError = null;
     final sameServer = normalized == _savedServerUrl;
+    _lastServerStateAt = null;
     _cancelEvents();
     _stopLocalPlayback(resetState: true);
     _api?.close();
@@ -922,22 +967,17 @@ class AppController extends ChangeNotifier {
     );
 
     if (!keptLocalPlayback) {
-      _applyPlayerState(boot.player, notify: false);
-      if (boot.player.target == OutputTarget.speaker &&
-          !boot.player.playing &&
+      var initialPlayer = boot.player;
+      if (initialPlayer.target == OutputTarget.speaker &&
+          !initialPlayer.playing &&
           isLan &&
           bound) {
-        try {
-          final state = await api.setTarget(OutputTarget.local);
-          _applyPlayerState(state, notify: false);
-        } catch (e) {
-          // Keep the server state when the reset cannot be performed.
-          _log.debug(
-            ClientLogCategory.playback,
-            '启动时将输出目标重置为本机播放失败: $e',
-          );
-        }
+        initialPlayer = initialPlayer.copyWith(
+          target: OutputTarget.local,
+          deviceDid: '',
+        );
       }
+      _applyPlayerState(initialPlayer, notify: false);
     }
     notifyListeners();
 
@@ -1380,6 +1420,10 @@ class AppController extends ChangeNotifier {
     }
     switch (event.event) {
       case 'player':
+        // Local playback is owned by this device and does not take part in
+        // server-side multi-device player sync. Only speaker output follows
+        // server player events.
+        if (_player.target == OutputTarget.local) break;
         _applyPlayerState(PlayerState.fromJson(json));
         break;
       case 'devices':
@@ -1984,6 +2028,25 @@ class AppController extends ChangeNotifier {
 
   void _applyPlayerState(PlayerState next, {bool notify = true}) {
     final previous = _player;
+    final updatedAt = next.updatedAt.trim();
+    final isServerTimestamp =
+        updatedAt.endsWith('Z') ||
+        RegExp(r'[+-]\d{2}:\d{2}$').hasMatch(updatedAt);
+    if (isServerTimestamp) {
+      final incomingAt = DateTime.tryParse(updatedAt);
+      if (incomingAt != null) {
+        final last = _lastServerStateAt;
+        if (last != null && incomingAt.isBefore(last)) {
+          return;
+        }
+        if (last == null || incomingAt.isAfter(last)) {
+          _lastServerStateAt = incomingAt;
+        }
+      }
+    }
+    if (!next.queueProvided) {
+      next = next.copyWith(queue: previous.queue, queueProvided: true);
+    }
     final previousQueueKey = previous.queue.map((track) => track.id).join('\u0000');
     final nextQueueKey = next.queue.map((track) => track.id).join('\u0000');
     _player = next;
@@ -2090,7 +2153,7 @@ class AppController extends ChangeNotifier {
     if (nextTrack.id == state.track?.id) return;
     if (_failedTrackIds.contains(nextTrack.id)) return;
     final key = cache.cacheKeyFor(nextTrack);
-    if (cache.isCached(nextTrack) || _prefetchingKey == key) return;
+    if (cache.isCached(nextTrack) || _prefetchingKey != null) return;
     _prefetchingKey = key;
     unawaited(() async {
       try {
@@ -2232,7 +2295,6 @@ class AppController extends ChangeNotifier {
           _enginePlaying = false;
           _localPosition = 0;
           _localDuration = track.duration;
-          _lastSyncAt = DateTime.now();
           streamStarted = true;
           _failedTrackIds.clear();
           _prefetchTrackMetadata(track);
@@ -2245,10 +2307,14 @@ class AppController extends ChangeNotifier {
             if (!_player.playing) {
               _enginePlaying = false;
               await engine.pause();
-            } else {
-              _lastSyncAt = DateTime.now();
             }
           }
+          // Streaming playback has started; stop showing the preparation
+          // spinner while the cache download continues in the background.
+          _preparingKey = null;
+          _preparingTrack = null;
+          _preparingReceived = 0;
+          _preparingTotal = null;
           notifyListeners();
           return true;
         } catch (e) {
@@ -2288,7 +2354,10 @@ class AppController extends ChangeNotifier {
           }
         },
         onChunk: (chunk, contentType) async {
-          if (generation != _prepareGeneration || _preparingKey != key) return;
+          if (generation != _prepareGeneration ||
+              (!streamStarted && _preparingKey != key)) {
+            throw CacheDownloadException('播放准备已取消', aborted: true);
+          }
           if (streamStarted) {
             if (engine is StreamingAudioEngine) {
               engine.addStreamChunk(
@@ -2301,7 +2370,8 @@ class AppController extends ChangeNotifier {
         },
       );
 
-      if (generation != _prepareGeneration || _preparingKey != key) return;
+      if (generation != _prepareGeneration) return;
+      if (!streamStarted && _preparingKey != key) return;
       if (_player.target != OutputTarget.local ||
           _player.track == null ||
           _playbackKey(_player) != key) {
@@ -2332,7 +2402,6 @@ class AppController extends ChangeNotifier {
         _preparingTrack = null;
         _preparingReceived = 0;
         _preparingTotal = null;
-        _lastSyncAt = DateTime.now();
         _updateProgressNotifier();
         notifyListeners();
         return;
@@ -2437,7 +2506,6 @@ class AppController extends ChangeNotifier {
       _enginePlaying = false;
       _localPosition = 0;
       _localDuration = 0;
-      _lastSyncAt = DateTime.now();
 
       final current = _player;
       final duration = current.effectiveDuration;
@@ -2458,8 +2526,6 @@ class AppController extends ChangeNotifier {
         if (!_player.playing) {
           _enginePlaying = false;
           await engine.pause();
-        } else {
-          _lastSyncAt = DateTime.now();
         }
       }
       _updateProgressNotifier();
@@ -2543,7 +2609,8 @@ class AppController extends ChangeNotifier {
     final hasOtherTracks = queueIds.any(
       (id) => !_failedTrackIds.contains(id),
     );
-    if (api != null && track != null && hasOtherTracks) {
+    final canSkip = _player.target == OutputTarget.local || api != null;
+    if (canSkip && track != null && hasOtherTracks) {
       _log.info(
         ClientLogCategory.playback,
         '当前歌曲播放失败，转为尝试下一首',
@@ -2583,7 +2650,7 @@ class AppController extends ChangeNotifier {
   Future<void> _processFailureSkip() async {
     if (_failureSkipPending || _disposed) return;
     final api = _api;
-    if (api == null) return;
+    if (api == null && _player.target != OutputTarget.local) return;
     _failureSkipPending = true;
     final intent = _playbackIntent;
     try {
@@ -2620,11 +2687,17 @@ class AppController extends ChangeNotifier {
   }
 
   Future<_FailureSkipOutcome> _advanceToNextPlayable(
-    ApiClient api,
+    ApiClient? api,
     int intent,
   ) async {
     if (_failedTrackIds.isEmpty) return _FailureSkipOutcome.invalidated;
-    if (_offlineMode) return _advanceOfflineAfterFailure(intent);
+    if (_offlineMode || _player.target == OutputTarget.local) {
+      return _advanceLocalAfterFailure(
+        intent,
+        requireCached: _offlineMode,
+      );
+    }
+    if (api == null) return _FailureSkipOutcome.invalidated;
     final uniqueQueueIds = _player.queue.map((entry) => entry.id).toSet();
     final attempts = max(3, uniqueQueueIds.length * 2 + 1);
     for (var attempt = 0; attempt < attempts; attempt++) {
@@ -2640,7 +2713,7 @@ class AppController extends ChangeNotifier {
       } catch (e) {
         if (_isNetworkError(e)) {
           _enterOfflineMode();
-          return _advanceOfflineAfterFailure(intent);
+          return _advanceLocalAfterFailure(intent, requireCached: true);
         }
         rethrow;
       }
@@ -2691,7 +2764,10 @@ class AppController extends ChangeNotifier {
     return _FailureSkipOutcome.stopped;
   }
 
-  _FailureSkipOutcome _advanceOfflineAfterFailure(int intent) {
+  _FailureSkipOutcome _advanceLocalAfterFailure(
+    int intent, {
+    required bool requireCached,
+  }) {
     if (_disposed || intent != _playbackIntent) {
       return _FailureSkipOutcome.invalidated;
     }
@@ -2714,12 +2790,14 @@ class AppController extends ChangeNotifier {
       }
       final candidate = queue[index];
       if (_failedTrackIds.contains(candidate.id)) continue;
-      if (!isTrackCached(candidate)) continue;
+      if (requireCached && !isTrackCached(candidate)) continue;
       _applyLocalPlayingTrack(candidate, queue, index);
       _lastAppliedSkipTrackId = candidate.id;
       _log.info(
         ClientLogCategory.playback,
-        '离线模式下跳过失败歌曲，继续播放已缓存歌曲',
+        requireCached
+            ? '离线模式下跳过失败歌曲，继续播放已缓存歌曲'
+            : '本机播放跳过失败歌曲，继续播放下一首',
         fields: <String, Object?>{
           'track_id': candidate.id,
           'title': candidate.title,
@@ -2729,7 +2807,9 @@ class AppController extends ChangeNotifier {
     }
     _log.info(
       ClientLogCategory.playback,
-      '离线模式下没有其他已完整缓存的歌曲，停止播放',
+      requireCached
+          ? '离线模式下没有其他已完整缓存的歌曲，停止播放'
+          : '本机播放队列没有其他可播放歌曲，停止播放',
     );
     _applyPlayerState(
       _player.copyWith(playing: false, position: 0, updatedAt: _nowIso()),
@@ -2738,7 +2818,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _pauseServerAfterFailure() async {
-    if (_offlineMode) {
+    if (_offlineMode || _player.target == OutputTarget.local) {
       _applyPlayerState(
         _player.copyWith(playing: false, updatedAt: _nowIso()),
       );
@@ -2804,7 +2884,6 @@ class AppController extends ChangeNotifier {
         await engine.pause();
         return;
       }
-      _lastSyncAt = DateTime.now();
     } catch (e) {
       if (_loadedKey != key) return;
       _enginePlaying = false;
@@ -2890,6 +2969,7 @@ class AppController extends ChangeNotifier {
   void _enterOfflineMode([String? message]) {
     if (_offlineMode || _disposed) return;
     _offlineMode = true;
+    _lastServerStateAt = null;
     _log.warn(
       ClientLogCategory.network,
       message ?? '网络不可用，切换到离线播放模式（仅可播放已完整缓存的歌曲）',
@@ -2924,11 +3004,12 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  int? _nextOfflinePlayableIndex({
+  int? _nextLocalPlayableIndex({
     required int fromIndex,
     required int direction,
     required bool allowWrap,
     bool allowCurrentWhenOnly = true,
+    bool requireCached = true,
   }) {
     final queue = _player.queue;
     final length = queue.length;
@@ -2947,20 +3028,20 @@ class AppController extends ChangeNotifier {
       }
       final candidate = queue[index];
       if (_failedTrackIds.contains(candidate.id)) continue;
-      if (!isTrackCached(candidate)) continue;
+      if (requireCached && !isTrackCached(candidate)) continue;
       return index;
     }
     return null;
   }
 
-  int? _selectOfflineAutoNextIndex() {
+  int? _selectLocalAutoNextIndex({required bool requireCached}) {
     final queue = _player.queue;
     if (queue.isEmpty) return null;
     final current = _player.track;
     if (_player.mode == PlayMode.repeatOne) {
       if (current == null ||
           _failedTrackIds.contains(current.id) ||
-          !isTrackCached(current)) {
+          (requireCached && !isTrackCached(current))) {
         return null;
       }
       return _player.index.clamp(0, queue.length - 1);
@@ -2971,25 +3052,31 @@ class AppController extends ChangeNotifier {
         final track = queue[i];
         if (track.id == current?.id) continue;
         if (_failedTrackIds.contains(track.id)) continue;
-        if (!isTrackCached(track)) continue;
+        if (requireCached && !isTrackCached(track)) continue;
         candidates.add(i);
       }
       if (candidates.isEmpty) return null;
       return candidates[Random().nextInt(candidates.length)];
     }
-    return _nextOfflinePlayableIndex(
+    return _nextLocalPlayableIndex(
       fromIndex: _player.index,
       direction: 1,
       allowWrap: _player.mode == PlayMode.repeatAll,
       allowCurrentWhenOnly: _player.mode == PlayMode.repeatAll,
+      requireCached: requireCached,
     );
   }
 
-  bool _playOfflineIndex(int index, {bool notifyError = true}) {
+  bool _playOfflineIndex(
+    int index, {
+    bool notifyError = true,
+    bool requireCached = true,
+  }) {
     final queue = _player.queue;
     if (index < 0 || index >= queue.length) return false;
     final track = queue[index];
-    if (_failedTrackIds.contains(track.id) || !isTrackCached(track)) {
+    if (_failedTrackIds.contains(track.id) ||
+        (requireCached && !isTrackCached(track))) {
       if (notifyError) {
         _emitToast('当前网络不可用，只能播放已完整缓存的歌曲', error: true);
       }
@@ -3018,21 +3105,32 @@ class AppController extends ChangeNotifier {
     _applyLocalPlayingTrack(track, queue, index);
   }
 
-  bool _offlineAutoNext() {
-    final index = _selectOfflineAutoNextIndex();
+  bool _localAutoNext({required bool requireCached}) {
+    final index = _selectLocalAutoNextIndex(requireCached: requireCached);
     if (index != null) {
       _log.info(
         ClientLogCategory.playback,
-        '离线模式自动切换到下一首已缓存歌曲',
+        requireCached
+            ? '离线模式自动切换到下一首已缓存歌曲'
+            : '本机播放自动切换到下一首歌曲',
         fields: <String, Object?>{
           'track_id': _player.queue[index].id,
           'title': _player.queue[index].title,
         },
       );
-      _playOfflineIndex(index, notifyError: false);
+      _playOfflineIndex(
+        index,
+        notifyError: false,
+        requireCached: requireCached,
+      );
       return true;
     }
-    _log.info(ClientLogCategory.playback, '离线模式下没有可继续播放的已缓存歌曲，停止播放');
+    _log.info(
+      ClientLogCategory.playback,
+      requireCached
+          ? '离线模式下没有可继续播放的已缓存歌曲，停止播放'
+          : '本机播放队列已到末尾，停止播放',
+    );
     _applyPlayerState(
       _player.copyWith(
         playing: false,
@@ -3041,6 +3139,10 @@ class AppController extends ChangeNotifier {
       ),
     );
     return false;
+  }
+
+  void _playTrackLocal(Track track, List<Track> queue, int index) {
+    _applyLocalPlayingTrack(track, queue, index);
   }
 
   Future<void> _resumeLocalOffline() async {
@@ -3094,46 +3196,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _resyncPlayerToServer() async {
-    final api = _api;
-    if (api == null || _disposed) {
-      _offlineResyncPending = false;
-      return;
-    }
-    final player = _player;
-    final track = player.track;
-    try {
-      if (track != null && player.target == OutputTarget.local) {
-        var state = await api.play(
-          track: track,
-          queue: player.queue,
-          index: player.index,
-          target: OutputTarget.local,
-          deviceDid: '',
-        );
-        if (!player.playing) {
-          state = await api.pause();
-        } else {
-          final position = _loadedKey != null ? _localPosition : player.position;
-          if (position > 0.5) {
-            state = await api.seek(position);
-          }
-        }
-        if (displayVolume != player.volume) {
-          state = await api.setVolume(displayVolume);
-        }
-        if (state.mode != player.mode) {
-          await api.setMode(player.mode);
-        }
-      }
-    } catch (e) {
-      if (_isNetworkError(e)) {
-        _offlineMode = true;
-      }
-      _log.debug(ClientLogCategory.playback, '网络恢复后同步播放状态失败: $e');
-    } finally {
-      _offlineResyncPending = false;
-      if (!_disposed) notifyListeners();
-    }
+    // Local playback stays independent from server player state. Only smart
+    // speaker playback participates in server-side multi-device sync.
+    _offlineResyncPending = false;
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> _handleAutoNext() async {
@@ -3141,14 +3207,14 @@ class AppController extends ChangeNotifier {
     _autoNextPending = true;
     notifyListeners();
     try {
-      if (_offlineMode) {
-        _offlineAutoNext();
+      if (_offlineMode || _player.target == OutputTarget.local) {
+        _localAutoNext(requireCached: _offlineMode);
         return;
       }
       final api = _api;
       if (api == null) {
         _enterOfflineMode();
-        _offlineAutoNext();
+        _localAutoNext(requireCached: true);
         return;
       }
       try {
@@ -3160,7 +3226,7 @@ class AppController extends ChangeNotifier {
       } catch (e) {
         if (_isNetworkError(e)) {
           _enterOfflineMode();
-          _offlineAutoNext();
+          _localAutoNext(requireCached: true);
           return;
         }
         rethrow;
@@ -3181,8 +3247,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> playTrack(List<Track> queue, int index) async {
     if (queue.isEmpty) return;
-    final api = _api;
-    if (api == null) return;
     _resetFailureTracking();
     final safeIndex = index.clamp(0, queue.length - 1);
     var target = effectiveSelectionTarget;
@@ -3212,18 +3276,31 @@ class AppController extends ChangeNotifier {
         'index': safeIndex,
       },
     );
+    if (_offlineMode) {
+      _playTrackOffline(requestedTrack, queue, safeIndex, target);
+      return;
+    }
+    if (target == OutputTarget.local) {
+      _playTrackLocal(requestedTrack, queue, safeIndex);
+      return;
+    }
+    final api = _api;
+    if (api == null) {
+      _enterOfflineMode();
+      _playTrackOffline(requestedTrack, queue, safeIndex, target);
+      return;
+    }
     try {
-      if (_offlineMode) {
-        _playTrackOffline(requestedTrack, queue, safeIndex, target);
-        return;
-      }
-      final state = await api.play(
+      var state = await api.play(
         track: requestedTrack,
         queue: queue,
         index: safeIndex,
         target: target,
         deviceDid: deviceDid,
       );
+      if (!state.queueProvided) {
+        state = state.copyWith(queue: queue, queueProvided: true);
+      }
       _applyPlayerState(state);
     } catch (e) {
       if (_isNetworkError(e)) {
@@ -3255,8 +3332,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> playAll(List<Track> list, {bool shuffle = false}) async {
     if (list.isEmpty) return;
-    final api = _api;
-    if (api == null) return;
     _resetFailureTracking();
     final desiredMode = shuffle
         ? PlayMode.shuffle
@@ -3265,7 +3340,19 @@ class AppController extends ChangeNotifier {
               : PlayMode.shuffle);
     final randomStart = shuffle || _settings.playlistStartMode != 'first';
     final startIndex = randomStart ? Random().nextInt(list.length) : 0;
-    if (_offlineMode) {
+    final target = effectiveSelectionTarget;
+    if (_offlineMode || target == OutputTarget.local) {
+      if (_player.mode != desiredMode) {
+        _applyPlayerState(
+          _player.copyWith(mode: desiredMode, updatedAt: _nowIso()),
+        );
+      }
+      await playTrack(list, startIndex);
+      return;
+    }
+    final api = _api;
+    if (api == null) {
+      _enterOfflineMode();
       if (_player.mode != desiredMode) {
         _applyPlayerState(
           _player.copyWith(mode: desiredMode, updatedAt: _nowIso()),
@@ -3297,8 +3384,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> playPause() async {
-    final api = _api;
-    if (api == null) return;
     if (_player.track == null) {
       final list = filteredTracks.isNotEmpty ? filteredTracks : _tracks;
       if (list.isNotEmpty) {
@@ -3316,13 +3401,25 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _pausePlayback() async {
-    final api = _api;
-    if (api == null) return;
     _resetFailureTracking();
     if (_offlineMode) {
       _pauseLocalOffline();
       return;
     }
+    if (_player.target == OutputTarget.local) {
+      if (_player.track == null) return;
+      final position = _loadedKey != null ? _localPosition : _player.position;
+      _applyPlayerState(
+        _player.copyWith(
+          playing: false,
+          position: position,
+          updatedAt: _nowIso(),
+        ),
+      );
+      return;
+    }
+    final api = _api;
+    if (api == null) return;
     try {
       _applyPlayerState(await api.pause());
     } catch (e) {
@@ -3337,33 +3434,38 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _resumePlayback() async {
-    final api = _api;
-    if (api == null) return;
     _resetFailureTracking();
     if (_offlineMode) {
       await _resumeLocalOffline();
       return;
     }
+    if (_player.target == OutputTarget.local) {
+      if (_player.track == null) return;
+      _backgroundPlaybackStopped = false;
+      _failedKey = null;
+      final duration = displayDuration;
+      var position = _loadedKey != null ? _localPosition : _player.position;
+      if (duration > 0 && position >= duration - 0.5) {
+        _localPosition = 0;
+        position = 0;
+        if (_loadedKey != null) {
+          unawaited(_seekEngine(Duration.zero));
+        }
+      }
+      _applyPlayerState(
+        _player.copyWith(
+          playing: true,
+          position: position,
+          updatedAt: _nowIso(),
+        ),
+      );
+      return;
+    }
+    final api = _api;
+    if (api == null) return;
     try {
       _backgroundPlaybackStopped = false;
       _failedKey = null;
-      if (_player.target == OutputTarget.local) {
-        final duration = displayDuration;
-        final position = progressNotifier.value;
-        if (duration > 0 && position >= duration - 0.5) {
-          _localPosition = 0;
-          if (_loadedKey != null) {
-            await _seekEngine(Duration.zero);
-          }
-          try {
-            final state = await api.seek(0);
-            _applyPlayerState(state);
-          } catch (e) {
-            // Resume still works if seek is rejected.
-            _log.debug(ClientLogCategory.playback, '恢复播放前重置进度失败: $e');
-          }
-        }
-      }
       _applyPlayerState(await api.resume());
     } catch (e) {
       if (_isNetworkError(e)) {
@@ -3377,33 +3479,46 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> next() async {
-    final api = _api;
-    if (api == null) return;
     _resetFailureTracking();
-    if (_offlineMode) {
-      final index = _nextOfflinePlayableIndex(
+    if (_offlineMode || _player.target == OutputTarget.local) {
+      final requireCached = _offlineMode;
+      final index = _nextLocalPlayableIndex(
         fromIndex: _player.index,
         direction: 1,
         allowWrap: _player.mode != PlayMode.sequence,
         allowCurrentWhenOnly: _player.mode == PlayMode.repeatAll,
+        requireCached: requireCached,
       );
       if (index == null) {
-        _emitToast('当前没有更多已完整缓存的歌曲', error: true);
+        if (requireCached) {
+          _emitToast('当前没有更多已完整缓存的歌曲', error: true);
+        } else {
+          _applyPlayerState(
+            _player.copyWith(
+              playing: false,
+              position: _player.duration,
+              updatedAt: _nowIso(),
+            ),
+          );
+        }
         return;
       }
-      _playOfflineIndex(index);
+      _playOfflineIndex(index, requireCached: requireCached);
       return;
     }
+    final api = _api;
+    if (api == null) return;
     try {
       _applyPlayerState(await api.next(auto: false));
     } catch (e) {
       if (_isNetworkError(e)) {
         _enterOfflineMode();
-        final index = _nextOfflinePlayableIndex(
+        final index = _nextLocalPlayableIndex(
           fromIndex: _player.index,
           direction: 1,
           allowWrap: _player.mode != PlayMode.sequence,
           allowCurrentWhenOnly: _player.mode == PlayMode.repeatAll,
+          requireCached: true,
         );
         if (index != null) {
           _playOfflineIndex(index);
@@ -3418,19 +3533,19 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> previous() async {
-    final api = _api;
-    if (api == null) return;
     _resetFailureTracking();
-    if (_offlineMode) {
-      _offlinePrevious();
+    if (_offlineMode || _player.target == OutputTarget.local) {
+      _localPrevious(requireCached: _offlineMode);
       return;
     }
+    final api = _api;
+    if (api == null) return;
     try {
       _applyPlayerState(await api.prev());
     } catch (e) {
       if (_isNetworkError(e)) {
         _enterOfflineMode();
-        _offlinePrevious();
+        _localPrevious(requireCached: true);
         return;
       }
       _log.warn(ClientLogCategory.playback, '切到上一首失败: $e');
@@ -3438,9 +3553,11 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _offlinePrevious() {
+  void _localPrevious({required bool requireCached}) {
     final current = _player.track;
-    if (current != null && _localPosition > 3 && isTrackCached(current)) {
+    if (current != null &&
+        _localPosition > 3 &&
+        (!requireCached || isTrackCached(current))) {
       _applyLocalPlayingTrack(
         current,
         _player.queue,
@@ -3448,14 +3565,15 @@ class AppController extends ChangeNotifier {
       );
       return;
     }
-    final index = _nextOfflinePlayableIndex(
+    final index = _nextLocalPlayableIndex(
       fromIndex: _player.index,
       direction: -1,
       allowWrap: _player.mode != PlayMode.sequence,
       allowCurrentWhenOnly: false,
+      requireCached: requireCached,
     );
     if (index == null) {
-      if (current != null && isTrackCached(current)) {
+      if (current != null && (!requireCached || isTrackCached(current))) {
         _applyLocalPlayingTrack(
           current,
           _player.queue,
@@ -3466,18 +3584,18 @@ class AppController extends ChangeNotifier {
       }
       return;
     }
-    _playOfflineIndex(index);
+    _playOfflineIndex(index, requireCached: requireCached);
   }
 
   Future<void> stop() async {
-    final api = _api;
-    if (api == null) return;
     _resetFailureTracking();
     _backgroundPlaybackStopped = true;
-    if (_offlineMode) {
+    if (_offlineMode || _player.target == OutputTarget.local) {
       _stopLocalOffline();
       return;
     }
+    final api = _api;
+    if (api == null) return;
     try {
       _applyPlayerState(await api.stop());
     } catch (e) {
@@ -3494,13 +3612,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> cycleMode() async {
-    final api = _api;
-    if (api == null) return;
     final nextMode = _player.mode.next;
-    if (_offlineMode) {
+    if (_offlineMode || _player.target == OutputTarget.local) {
       _applyPlayerState(_player.copyWith(mode: nextMode, updatedAt: _nowIso()));
       return;
     }
+    final api = _api;
+    if (api == null) return;
     try {
       _applyPlayerState(await api.setMode(nextMode));
     } catch (e) {
@@ -3517,8 +3635,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> seek(double seconds) async {
-    final api = _api;
-    if (api == null || _player.track == null) return;
+    if (_player.track == null) return;
     if (_player.target == OutputTarget.speaker) {
       _emitToast('小爱音箱不支持拖动进度');
       return;
@@ -3534,26 +3651,9 @@ class AppController extends ChangeNotifier {
     if (_loadedKey != null) {
       await _seekEngine(Duration(milliseconds: (clamped * 1000).round()));
     }
-    _lastSyncAt = DateTime.now();
-    if (_offlineMode) {
-      _applyPlayerState(
-        _player.copyWith(position: clamped, updatedAt: _nowIso()),
-      );
-      return;
-    }
-    try {
-      _applyPlayerState(await api.seek(clamped));
-    } catch (e) {
-      if (_isNetworkError(e)) {
-        _enterOfflineMode();
-        _applyPlayerState(
-          _player.copyWith(position: clamped, updatedAt: _nowIso()),
-        );
-        return;
-      }
-      _log.warn(ClientLogCategory.playback, '调整播放进度失败: $e');
-      _emitToast(_errorMessage(e, '调整进度失败'), error: true);
-    }
+    _applyPlayerState(
+      _player.copyWith(position: clamped, updatedAt: _nowIso()),
+    );
   }
 
   void changeVolume(double value) {
@@ -3568,7 +3668,7 @@ class AppController extends ChangeNotifier {
     _volumeDebounce = Timer(const Duration(milliseconds: 240), () async {
       final pending = _volumeOverride;
       if (pending == null) return;
-      if (_offlineMode) {
+      if (_offlineMode || _player.target == OutputTarget.local) {
         _volumeOverride = null;
         _applyPlayerState(
           _player.copyWith(volume: pending, updatedAt: _nowIso()),
@@ -3607,8 +3707,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setTarget(OutputTarget target, {String? deviceDid}) async {
-    final api = _api;
-    if (api == null) return;
     if (target == OutputTarget.speaker) {
       if (!isLan) {
         _emitToast('小爱音箱仅支持局域网控制');
@@ -3643,11 +3741,40 @@ class AppController extends ChangeNotifier {
       );
       return;
     }
+    final api = _api;
+    if (api == null) {
+      if (target == OutputTarget.local) {
+        _enterOfflineMode();
+        _applyPlayerState(
+          _player.copyWith(target: OutputTarget.local, updatedAt: _nowIso()),
+        );
+      }
+      return;
+    }
     try {
-      final state = await api.setTarget(
-        target,
-        deviceDid: target == OutputTarget.speaker ? did : '',
-      );
+      final localTrack = _player.track;
+      final handoffToSpeaker =
+          target == OutputTarget.speaker &&
+          _player.target == OutputTarget.local &&
+          localTrack != null;
+      var state = handoffToSpeaker
+          ? await api.play(
+              track: localTrack,
+              queue: _player.queue.isEmpty ? <Track>[localTrack] : _player.queue,
+              index: _player.index.clamp(
+                0,
+                (_player.queue.isEmpty ? 1 : _player.queue.length) - 1,
+              ),
+              target: OutputTarget.speaker,
+              deviceDid: did,
+            )
+          : await api.setTarget(
+              target,
+              deviceDid: target == OutputTarget.speaker ? did : '',
+            );
+      if (handoffToSpeaker && !_player.playing) {
+        state = await api.pause();
+      }
       _applyPlayerState(state);
       _log.info(
         ClientLogCategory.playback,
@@ -3684,7 +3811,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> removeFromQueue(int index) async {
     _resetFailureTracking();
-    if (_offlineMode) {
+    if (_offlineMode || _player.target == OutputTarget.local) {
       _removeFromQueueOffline(index);
       return;
     }
@@ -3741,7 +3868,7 @@ class AppController extends ChangeNotifier {
             updatedAt: _nowIso(),
           ),
         );
-      } else if (isTrackCached(nextTrack)) {
+      } else if (!_offlineMode || isTrackCached(nextTrack)) {
         _applyLocalPlayingTrack(
           nextTrack,
           queue,
@@ -3775,7 +3902,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> clearQueue() async {
     _resetFailureTracking();
-    if (_offlineMode) {
+    if (_offlineMode || _player.target == OutputTarget.local) {
       _clearQueueOffline();
       return;
     }
@@ -3830,20 +3957,6 @@ class AppController extends ChangeNotifier {
   }
 
   void _onProgressTick() {
-    if (_player.target == OutputTarget.local) {
-      if (_loadedKey != null && _player.playing) {
-        final now = DateTime.now();
-        if (now.difference(_lastSyncAt) >= const Duration(seconds: 5) &&
-            _localPosition > 0.2) {
-          _lastSyncAt = now;
-          final position = _localPosition;
-          final api = _api;
-          if (api != null) {
-            unawaited(api.syncPosition(position).catchError((_) {}));
-          }
-        }
-      }
-    }
     _updateProgressNotifier();
   }
 

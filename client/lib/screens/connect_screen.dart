@@ -256,7 +256,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 icon: Icons.wifi_tethering_rounded,
               ),
               const SizedBox(height: 14),
-              Text('连接你的 MiniHomeMusic', style: pinDisplayStyle(size: 24)),
+              Text('连接你的 MiniHomeMusic', style: pinDisplayStyle(context, size: 24)),
               const SizedBox(height: 8),
               Text(
                 '输入运行 MiniHomeMusic 服务的地址。局域网内可直接填 IP 与端口；公网访问请使用 HTTPS 反向代理地址。',
@@ -388,7 +388,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               const SizedBox(height: 14),
               Text(
                 configured ? '登录 MiniHomeMusic' : '创建管理员账号',
-                style: pinDisplayStyle(size: 24),
+                style: pinDisplayStyle(context, size: 24),
               ),
               const SizedBox(height: 8),
               Text(
@@ -696,6 +696,7 @@ class _BrandPanel extends StatelessWidget {
               Text(
                 wide ? '把音乐放出来，\n也把音乐留在本机。' : '把音乐留在本机。',
                 style: pinDisplayStyle(
+                  context,
                   size: wide ? 38 : 25,
                   color: colors.onDeep,
                 ),

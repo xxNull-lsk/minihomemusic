@@ -1185,6 +1185,14 @@ func (s *Server) handleOnlineStream(w http.ResponseWriter, r *http.Request) {
 	svc.Stream(w, r, source, id)
 }
 
+func compactPlayerResponse(r *http.Request, state player.State) player.State {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("omit_queue"))) {
+	case "1", "true", "yes":
+		return state.WithoutQueue()
+	}
+	return state
+}
+
 func (s *Server) handlePlayerGet(w http.ResponseWriter, r *http.Request) {
 	state := s.player.State()
 	if !s.isLANRequest(r) {
@@ -1357,7 +1365,7 @@ func (s *Server) handlePlayerPlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, result))
 }
 
 func (s *Server) handlePlayerPause(w http.ResponseWriter, r *http.Request) {
@@ -1373,7 +1381,7 @@ func (s *Server) handlePlayerPause(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditPlaybackControl(r, "pause", "暂停播放", state)
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerResume(w http.ResponseWriter, r *http.Request) {
@@ -1389,7 +1397,7 @@ func (s *Server) handlePlayerResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditPlaybackControl(r, "resume", "继续播放", state)
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerStop(w http.ResponseWriter, r *http.Request) {
@@ -1405,7 +1413,7 @@ func (s *Server) handlePlayerStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditPlaybackControl(r, "stop", "停止播放", state)
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerNext(w http.ResponseWriter, r *http.Request) {
@@ -1434,7 +1442,7 @@ func (s *Server) handlePlayerNext(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerPrev(w http.ResponseWriter, r *http.Request) {
@@ -1451,7 +1459,7 @@ func (s *Server) handlePlayerPrev(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerMode(w http.ResponseWriter, r *http.Request) {
@@ -1480,7 +1488,7 @@ func (s *Server) handlePlayerMode(w http.ResponseWriter, r *http.Request) {
 			"target": state.Target,
 		},
 	})
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerVolume(w http.ResponseWriter, r *http.Request) {
@@ -1501,7 +1509,7 @@ func (s *Server) handlePlayerVolume(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerTarget(w http.ResponseWriter, r *http.Request) {
@@ -1546,7 +1554,7 @@ func (s *Server) handlePlayerTarget(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 	}
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerSeek(w http.ResponseWriter, r *http.Request) {
@@ -1565,7 +1573,7 @@ func (s *Server) handlePlayerSeek(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, state)
+	writeJSON(w, http.StatusOK, compactPlayerResponse(r, state))
 }
 
 func (s *Server) handlePlayerSync(w http.ResponseWriter, r *http.Request) {
@@ -1644,6 +1652,32 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	events, unsubscribe := s.broker.Subscribe()
 	defer unsubscribe()
 
+	compact := strings.TrimSpace(r.URL.Query().Get("compact")) == "1"
+	lan := s.isLANRequest(r)
+	initialPlayer := scrubPlayerStateForRemote(s.player.State(), lan)
+	lastQueueRevision := initialPlayer.QueueRevision
+	compactPlayerEvent := func(data []byte) []byte {
+		var state player.State
+		if err := json.Unmarshal(data, &state); err != nil {
+			return data
+		}
+		if !lan {
+			state.DeviceDID = ""
+		}
+		if compact {
+			if state.QueueRevision == lastQueueRevision {
+				state = state.WithoutQueue()
+			} else {
+				lastQueueRevision = state.QueueRevision
+			}
+		}
+		encoded, err := json.Marshal(state)
+		if err != nil {
+			return data
+		}
+		return encoded
+	}
+
 	sendInitial := func(name string, payload any) bool {
 		data, err := json.Marshal(payload)
 		if err != nil {
@@ -1655,10 +1689,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return true
 	}
-	if !sendInitial("player", scrubPlayerStateForRemote(s.player.State(), s.isLANRequest(r))) {
+	if !sendInitial("player", initialPlayer) {
 		return
 	}
-	lan := s.isLANRequest(r)
 	lib := s.getLibrary()
 	if lib != nil && !sendInitial("library", libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()}) {
 		return
@@ -1686,13 +1719,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			name := event.Name
 			data := event.Data
-			if !lan {
-				if name == "devices" {
-					continue
-				}
-				if name == "player" {
-					data = scrubPlayerEventData(data)
-				}
+			if name == "devices" && !lan {
+				continue
+			}
+			if name == "player" && (compact || !lan) {
+				data = compactPlayerEvent(data)
 			}
 			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data); err != nil {
 				return

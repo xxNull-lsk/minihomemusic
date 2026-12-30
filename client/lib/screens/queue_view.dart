@@ -277,7 +277,7 @@ class QueueSongDrawer extends StatelessWidget {
                           children: <Widget>[
                             Text(
                               '播放列表',
-                              style: pinDisplayStyle(size: 19),
+                              style: pinDisplayStyle(context, size: 19),
                             ),
                             const SizedBox(height: 1),
                             Text(
@@ -535,7 +535,7 @@ class _QueueCoverView extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: pinDisplayStyle(size: 21),
+                        style: pinDisplayStyle(context, size: 21),
                       ),
                     ),
                     const SizedBox(width: 6),

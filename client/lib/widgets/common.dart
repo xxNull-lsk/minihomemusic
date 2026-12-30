@@ -111,12 +111,10 @@ class SectionCard extends StatelessWidget {
                         children: <Widget>[
                           Text(
                             title!,
-                            style: TextStyle(
-                              fontSize: compact ? 20 : 22,
-                              fontWeight: FontWeight.w800,
+                            style: pinDisplayStyle(
+                              context,
+                              size: compact ? 20 : 22,
                               color: colors.ink,
-                              height: 1.2,
-                              letterSpacing: -0.35,
                             ),
                           ),
                           if (subtitle != null &&
@@ -129,7 +127,7 @@ class SectionCard extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: colors.muted,
-                                  height: 1.6,
+                                  height: colors.bodyHeight,
                                 ),
                               ),
                             ),

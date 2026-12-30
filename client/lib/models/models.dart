@@ -226,6 +226,41 @@ class Track {
   String toString() => 'Track($id, $title)';
 }
 
+class AutoMetadataResult {
+  const AutoMetadataResult({
+    this.ok = false,
+    this.trackId = '',
+    this.cover = '',
+    this.coverUpdated = false,
+    this.lyrics = '',
+    this.lyricsUpdated = false,
+    this.errors = const <String>[],
+  });
+
+  final bool ok;
+  final String trackId;
+  final String cover;
+  final bool coverUpdated;
+  final String lyrics;
+  final bool lyricsUpdated;
+  final List<String> errors;
+
+  factory AutoMetadataResult.fromJson(Map<String, dynamic> json) {
+    return AutoMetadataResult(
+      ok: asBool(json['ok']),
+      trackId: asString(json['track_id']),
+      cover: asString(json['cover']),
+      coverUpdated: asBool(json['cover_updated']),
+      lyrics: asString(json['lyrics']),
+      lyricsUpdated: asBool(json['lyrics_updated']),
+      errors: asJsonList(json['errors'])
+          .map((item) => item.toString())
+          .where((item) => item.trim().isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
 class Playlist {
   const Playlist({
     required this.id,
@@ -1093,6 +1128,7 @@ class PlayerState {
     required this.playToken,
     required this.updatedAt,
     this.deviceDid,
+    this.queueProvided = true,
   });
 
   final OutputTarget target;
@@ -1107,6 +1143,10 @@ class PlayerState {
   final double duration;
   final int playToken;
   final String updatedAt;
+
+  /// False when the server returned a compact player state without the queue
+  /// field; callers should keep their existing queue in that case.
+  final bool queueProvided;
 
   static const PlayerState empty = PlayerState(
     target: OutputTarget.local,
@@ -1123,9 +1163,12 @@ class PlayerState {
   );
 
   factory PlayerState.fromJson(Map<String, dynamic> json) {
-    final queue = asJsonList(
-      json['queue'],
-    ).map((item) => Track.fromJson(asJsonMap(item))).toList(growable: false);
+    final queueProvided = json.containsKey('queue') && json['queue'] != null;
+    final queue = queueProvided
+        ? asJsonList(
+            json['queue'],
+          ).map((item) => Track.fromJson(asJsonMap(item))).toList(growable: false)
+        : const <Track>[];
     final rawTrack = json['track'];
     return PlayerState(
       target: OutputTargetX.parse(json['target']),
@@ -1140,6 +1183,7 @@ class PlayerState {
       duration: asDouble(json['duration']),
       playToken: asInt(json['play_token']),
       updatedAt: asString(json['updated_at']),
+      queueProvided: queueProvided,
     );
   }
 
@@ -1156,6 +1200,7 @@ class PlayerState {
     double? duration,
     int? playToken,
     String? updatedAt,
+    bool? queueProvided,
     bool clearTrack = false,
   }) {
     return PlayerState(
@@ -1171,6 +1216,7 @@ class PlayerState {
       duration: duration ?? this.duration,
       playToken: playToken ?? this.playToken,
       updatedAt: updatedAt ?? this.updatedAt,
+      queueProvided: queueProvided ?? this.queueProvided,
     );
   }
 

@@ -69,6 +69,7 @@ type Server struct {
 
 	autoMetaMu        sync.Mutex
 	autoMetaAttempted map[string]bool
+	autoMetaRunning   map[string]bool
 
 	playbackAuditMu        sync.Mutex
 	lastPlaybackToken      int64
@@ -494,6 +495,7 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/library/lyrics", s.handleLyrics)
 	mux.HandleFunc("POST /api/library/lyrics", s.handleLibraryLyricsDownload)
 	mux.HandleFunc("POST /api/library/lyrics/preview", s.handleLibraryLyricsPreview)
+	mux.HandleFunc("POST /api/library/tracks/auto-metadata", s.handleLibraryAutoMetadata)
 	mux.HandleFunc("GET /api/favorites", s.handleFavoritesGet)
 	mux.HandleFunc("POST /api/favorites", s.handleFavoriteToggle)
 
@@ -588,6 +590,12 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 					return
 				}
 			}
+		}
+		if acceptsGzip(r) && strings.HasPrefix(r.URL.Path, "/api/") {
+			gw := newGzipResponseWriter(sw)
+			defer gw.Close()
+			next.ServeHTTP(gw, r)
+			return
 		}
 		next.ServeHTTP(sw, r)
 	})

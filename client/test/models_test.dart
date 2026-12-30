@@ -107,5 +107,39 @@ void main() {
       expect(boot.player.mode, PlayMode.shuffle);
       expect(boot.system.lanUrls.single, 'http://192.168.1.2:8090');
     });
+
+    test('Compact player state without queue is marked for merging', () {
+      final state = PlayerState.fromJson(<String, dynamic>{
+        'target': 'browser',
+        'playing': false,
+        'track': null,
+        'index': 0,
+        'mode': 'sequence',
+        'volume': 70,
+        'position': 0,
+        'duration': 0,
+        'play_token': 3,
+        'queue_revision': 2,
+        'updated_at': '2026-12-30T10:00:00Z',
+      });
+      expect(state.queueProvided, isFalse);
+      expect(state.queue, isEmpty);
+      expect(state.playToken, 3);
+
+      final full = PlayerState.fromJson(<String, dynamic>{
+        'target': 'browser',
+        'playing': true,
+        'track': null,
+        'queue': <dynamic>[],
+        'index': 0,
+        'mode': 'sequence',
+        'volume': 70,
+        'position': 0,
+        'duration': 0,
+        'play_token': 4,
+        'updated_at': '2026-12-30T10:00:01Z',
+      });
+      expect(full.queueProvided, isTrue);
+    });
   });
 }

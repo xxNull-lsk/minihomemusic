@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 /// Built-in appearance presets offered by the client.
@@ -93,6 +94,15 @@ class AppIcons {
   const AppIcons(this.style);
 
   final AppIconStyle style;
+
+  /// Picks the variant matching the active icon language from an explicit
+  /// outlined/rounded/sharp triplet.
+  IconData pick({
+    required IconData outlined,
+    required IconData rounded,
+    required IconData sharp,
+    bool active = false,
+  }) => _pick(outlined, rounded, sharp, active: active);
 
   IconData _pick(
     IconData outlined,
@@ -298,6 +308,90 @@ class AppIcons {
     Icons.refresh_sharp,
     active: active,
   );
+
+  IconData musicNote({bool active = false}) => _pick(
+    Icons.music_note_outlined,
+    Icons.music_note_rounded,
+    Icons.music_note_sharp,
+    active: active,
+  );
+
+  IconData image({bool active = false}) => _pick(
+    Icons.image_outlined,
+    Icons.image_rounded,
+    Icons.image_sharp,
+    active: active,
+  );
+
+  IconData lyrics({bool active = false}) => _pick(
+    Icons.lyrics_outlined,
+    Icons.lyrics_rounded,
+    Icons.lyrics_sharp,
+    active: active,
+  );
+
+  IconData folder({bool active = false}) => _pick(
+    Icons.folder_outlined,
+    Icons.folder_rounded,
+    Icons.folder_sharp,
+    active: active,
+  );
+
+  IconData deleteSweep({bool active = false}) => _pick(
+    Icons.delete_sweep_outlined,
+    Icons.delete_sweep_rounded,
+    Icons.delete_sweep_sharp,
+    active: active,
+  );
+
+  IconData info({bool active = false}) => _pick(
+    Icons.info_outline,
+    Icons.info_outline_rounded,
+    Icons.info_outline_sharp,
+    active: active,
+  );
+
+  IconData warning({bool active = false}) => _pick(
+    Icons.warning_amber_outlined,
+    Icons.warning_amber_rounded,
+    Icons.warning_amber_sharp,
+    active: active,
+  );
+
+  IconData link({bool active = false}) => _pick(
+    Icons.link_outlined,
+    Icons.link_rounded,
+    Icons.link_sharp,
+    active: active,
+  );
+
+  IconData dns({bool active = false}) => _pick(
+    Icons.dns_outlined,
+    Icons.dns_rounded,
+    Icons.dns_sharp,
+    active: active,
+  );
+
+  IconData logout({bool active = false}) => _pick(
+    Icons.logout_outlined,
+    Icons.logout_rounded,
+    Icons.logout_sharp,
+    active: active,
+  );
+
+  IconData receipt({bool active = false}) => _pick(
+    Icons.receipt_long_outlined,
+    Icons.receipt_long_rounded,
+    Icons.receipt_long_sharp,
+    active: active,
+  );
+
+  IconData sync({bool active = false}) => _pick(
+    Icons.sync_outlined,
+    Icons.sync_rounded,
+    Icons.sync_sharp,
+    active: active,
+  );
 }
 
 /// Every colour token used by the client, resolved for one appearance preset.
@@ -356,6 +450,12 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.cardRadius,
     required this.controlRadius,
     required this.iconStyle,
+    required this.fontFamily,
+    required this.fontFamilyFallback,
+    required this.headingWeight,
+    required this.displayLetterSpacing,
+    required this.bodyLetterSpacing,
+    required this.bodyHeight,
   });
 
   final AppThemeId id;
@@ -422,6 +522,14 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final double cardRadius;
   final double controlRadius;
   final AppIconStyle iconStyle;
+
+  // Typography scale baked into the preset.
+  final String? fontFamily;
+  final List<String> fontFamilyFallback;
+  final FontWeight headingWeight;
+  final double displayLetterSpacing;
+  final double bodyLetterSpacing;
+  final double bodyHeight;
 
   bool get isLiquidGlass => id == AppThemeId.liquidGlass;
 
@@ -521,6 +629,20 @@ class AppPalette extends ThemeExtension<AppPalette> {
       cardRadius: mixDouble(cardRadius, other.cardRadius),
       controlRadius: mixDouble(controlRadius, other.controlRadius),
       iconStyle: t < 0.5 ? iconStyle : other.iconStyle,
+      fontFamily: t < 0.5 ? fontFamily : other.fontFamily,
+      fontFamilyFallback: t < 0.5
+          ? fontFamilyFallback
+          : other.fontFamilyFallback,
+      headingWeight: t < 0.5 ? headingWeight : other.headingWeight,
+      displayLetterSpacing: mixDouble(
+        displayLetterSpacing,
+        other.displayLetterSpacing,
+      ),
+      bodyLetterSpacing: mixDouble(
+        bodyLetterSpacing,
+        other.bodyLetterSpacing,
+      ),
+      bodyHeight: mixDouble(bodyHeight, other.bodyHeight),
     );
   }
 }
@@ -879,6 +1001,12 @@ AppPalette _applyHue(AppPalette base, AppHueSpec hue) {
     cardRadius: base.cardRadius,
     controlRadius: base.controlRadius,
     iconStyle: base.iconStyle,
+    fontFamily: base.fontFamily,
+    fontFamilyFallback: base.fontFamilyFallback,
+    headingWeight: base.headingWeight,
+    displayLetterSpacing: base.displayLetterSpacing,
+    bodyLetterSpacing: base.bodyLetterSpacing,
+    bodyHeight: base.bodyHeight,
   );
 }
 
@@ -906,7 +1034,7 @@ class AppThemes {
   static const AppThemeSpec aurora = AppThemeSpec(
     id: AppThemeId.aurora,
     label: '极光',
-    description: '霓虹渐变与磨砂光晕',
+    description: '霓虹渐变 · 磨砂光晕 · 线性图标',
     palette: AppPalette(
       id: AppThemeId.aurora,
       brightness: Brightness.dark,
@@ -980,6 +1108,12 @@ class AppThemes {
       cardRadius: 22,
       controlRadius: 12,
       iconStyle: AppIconStyle.outlined,
+      fontFamily: null,
+      fontFamilyFallback: <String>[],
+      headingWeight: FontWeight.w800,
+      displayLetterSpacing: 0.6,
+      bodyLetterSpacing: 0.25,
+      bodyHeight: 1.35,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF0066CC), Color(0xFF0A1B4D)],
         <Color>[Color(0xFF7B2FFF), Color(0xFF1B1046)],
@@ -994,7 +1128,7 @@ class AppThemes {
   static const AppThemeSpec liquidGlass = AppThemeSpec(
     id: AppThemeId.liquidGlass,
     label: '液态玻璃',
-    description: '通透玻璃与冰蓝折射',
+    description: '通透玻璃 · 冰蓝渐变 · 轻盈字距',
     palette: AppPalette(
       id: AppThemeId.liquidGlass,
       brightness: Brightness.light,
@@ -1072,6 +1206,12 @@ class AppThemes {
       cardRadius: 28,
       controlRadius: 16,
       iconStyle: AppIconStyle.rounded,
+      fontFamily: null,
+      fontFamilyFallback: <String>[],
+      headingWeight: FontWeight.w600,
+      displayLetterSpacing: 1.4,
+      bodyLetterSpacing: 0.4,
+      bodyHeight: 1.45,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF2F7BD9), Color(0xFF0E2C63)],
         <Color>[Color(0xFF6C5CE7), Color(0xFF241C55)],
@@ -1086,7 +1226,7 @@ class AppThemes {
   static const AppThemeSpec warm = AppThemeSpec(
     id: AppThemeId.warm,
     label: '暖阳',
-    description: '暖纸渐变与柔影棱角',
+    description: '暖纸渐变 · 书卷衬线 · 柔影棱角',
     palette: AppPalette(
       id: AppThemeId.warm,
       brightness: Brightness.light,
@@ -1154,6 +1294,20 @@ class AppThemes {
       cardRadius: 20,
       controlRadius: 12,
       iconStyle: AppIconStyle.sharp,
+      fontFamily: 'serif',
+      fontFamilyFallback: <String>[
+        'Noto Serif CJK SC',
+        'Noto Serif SC',
+        'Source Han Serif SC',
+        'Songti SC',
+        'SimSun',
+        'Times New Roman',
+        'serif',
+      ],
+      headingWeight: FontWeight.w700,
+      displayLetterSpacing: 0.3,
+      bodyLetterSpacing: 0.15,
+      bodyHeight: 1.42,
       coverTones: <List<Color>>[
         <Color>[Color(0xFFC76A2B), Color(0xFF5A2715)],
         <Color>[Color(0xFFE0A04A), Color(0xFF7A4A1C)],
@@ -1168,7 +1322,7 @@ class AppThemes {
   static const AppThemeSpec dark = AppThemeSpec(
     id: AppThemeId.dark,
     label: '暗色',
-    description: '深灰扁平与线性图标',
+    description: '深灰扁平 · 紧凑窄体 · 线性图标',
     palette: AppPalette(
       id: AppThemeId.dark,
       brightness: Brightness.dark,
@@ -1224,6 +1378,16 @@ class AppThemes {
       cardRadius: 14,
       controlRadius: 10,
       iconStyle: AppIconStyle.outlined,
+      fontFamily: 'sans-serif-condensed',
+      fontFamilyFallback: <String>[
+        'Roboto Condensed',
+        'Arial Narrow',
+        'sans-serif',
+      ],
+      headingWeight: FontWeight.w800,
+      displayLetterSpacing: -0.5,
+      bodyLetterSpacing: 0,
+      bodyHeight: 1.22,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF3B82F6), Color(0xFF1D4ED8)],
         <Color>[Color(0xFF10B981), Color(0xFF047857)],
@@ -1238,7 +1402,7 @@ class AppThemes {
   static const AppThemeSpec light = AppThemeSpec(
     id: AppThemeId.light,
     label: '亮色',
-    description: '明亮扁平与圆润图标',
+    description: '明亮扁平 · 清爽无衬线 · 圆润图标',
     palette: AppPalette(
       id: AppThemeId.light,
       brightness: Brightness.light,
@@ -1294,6 +1458,12 @@ class AppThemes {
       cardRadius: 14,
       controlRadius: 10,
       iconStyle: AppIconStyle.rounded,
+      fontFamily: 'sans-serif',
+      fontFamilyFallback: <String>['Roboto', 'Arial', 'Helvetica Neue', 'sans-serif'],
+      headingWeight: FontWeight.w700,
+      displayLetterSpacing: -0.05,
+      bodyLetterSpacing: 0.05,
+      bodyHeight: 1.38,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF3B82F6), Color(0xFF1D4ED8)],
         <Color>[Color(0xFF10B981), Color(0xFF047857)],
@@ -1380,6 +1550,45 @@ ButtonStyle solidFilledButtonStyle({
   );
 }
 
+TextTheme _buildTextTheme(AppPalette p, Brightness brightness) {
+  final typography = Typography.material2021(platform: defaultTargetPlatform);
+  final base = (brightness == Brightness.dark
+          ? typography.white
+          : typography.black)
+      .apply(
+        fontFamily: p.fontFamily,
+        fontFamilyFallback: p.fontFamilyFallback,
+        bodyColor: p.ink,
+        displayColor: p.ink,
+      );
+  TextStyle? styled(TextStyle? style, {bool display = false}) {
+    if (style == null) return null;
+    return style.copyWith(
+      fontWeight: display ? p.headingWeight : style.fontWeight,
+      letterSpacing: display ? p.displayLetterSpacing : p.bodyLetterSpacing,
+      height: display ? 1.22 : p.bodyHeight,
+    );
+  }
+
+  return base.copyWith(
+    displayLarge: styled(base.displayLarge, display: true),
+    displayMedium: styled(base.displayMedium, display: true),
+    displaySmall: styled(base.displaySmall, display: true),
+    headlineLarge: styled(base.headlineLarge, display: true),
+    headlineMedium: styled(base.headlineMedium, display: true),
+    headlineSmall: styled(base.headlineSmall, display: true),
+    titleLarge: styled(base.titleLarge, display: true),
+    titleMedium: styled(base.titleMedium),
+    titleSmall: styled(base.titleSmall),
+    bodyLarge: styled(base.bodyLarge),
+    bodyMedium: styled(base.bodyMedium),
+    bodySmall: styled(base.bodySmall),
+    labelLarge: styled(base.labelLarge),
+    labelMedium: styled(base.labelMedium),
+    labelSmall: styled(base.labelSmall),
+  );
+}
+
 ThemeData buildAppTheme(AppThemeSpec spec) {
   final p = spec.palette;
   final glass = p.isLiquidGlass;
@@ -1427,6 +1636,9 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
     useMaterial3: true,
     brightness: spec.brightness,
     colorScheme: scheme,
+    fontFamily: p.fontFamily,
+    fontFamilyFallback: p.fontFamilyFallback,
+    textTheme: _buildTextTheme(p, spec.brightness),
     scaffoldBackgroundColor: p.glowOpacity > 0 ? Colors.transparent : p.fog,
     visualDensity: VisualDensity.standard,
     extensions: <ThemeExtension<dynamic>>[p],
@@ -1646,17 +1858,22 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
 }
 
 /// Display style for titles. A null [color] inherits the ambient text colour,
-/// which keeps headings legible across light and dark presets.
-TextStyle pinDisplayStyle({
+/// which keeps headings legible across light and dark presets. Typography
+/// (family, weight and tracking) comes from the active theme preset.
+TextStyle pinDisplayStyle(
+  BuildContext context, {
   double size = 22,
-  FontWeight weight = FontWeight.w800,
+  FontWeight? weight,
   Color? color,
 }) {
+  final colors = context.appColors;
   return TextStyle(
+    fontFamily: colors.fontFamily,
+    fontFamilyFallback: colors.fontFamilyFallback,
     fontSize: size,
-    fontWeight: weight,
+    fontWeight: weight ?? colors.headingWeight,
     color: color,
-    letterSpacing: -0.35,
+    letterSpacing: colors.displayLetterSpacing,
     height: 1.18,
   );
 }

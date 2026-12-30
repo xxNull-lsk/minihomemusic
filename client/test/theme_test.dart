@@ -223,6 +223,92 @@ void main() {
     }
   });
 
+  test('themes define distinct typography and icon languages', () {
+    final byId = <AppThemeId, AppPalette>{
+      for (final spec in AppThemes.all) spec.id: spec.palette,
+    };
+    final warm = byId[AppThemeId.warm]!;
+    final dark = byId[AppThemeId.dark]!;
+    final glass = byId[AppThemeId.liquidGlass]!;
+    final aurora = byId[AppThemeId.aurora]!;
+    final light = byId[AppThemeId.light]!;
+
+    expect(warm.fontFamily, 'serif');
+    expect(warm.fontFamilyFallback, contains('Songti SC'));
+    expect(dark.fontFamily, 'sans-serif-condensed');
+    expect(dark.fontFamilyFallback, contains('Roboto Condensed'));
+    expect(glass.fontFamily, isNull);
+    expect(light.fontFamily, 'sans-serif');
+
+    expect(
+      <FontWeight>{
+        for (final spec in AppThemes.all) spec.palette.headingWeight,
+      }.length,
+      greaterThanOrEqualTo(3),
+    );
+    expect(
+      <double>{
+        for (final spec in AppThemes.all) spec.palette.displayLetterSpacing,
+      }.length,
+      AppThemes.all.length,
+    );
+    expect(
+      <double>{
+        for (final spec in AppThemes.all) spec.palette.bodyLetterSpacing,
+      }.length,
+      AppThemes.all.length,
+    );
+    expect(
+      <double>{for (final spec in AppThemes.all) spec.palette.bodyHeight}.length,
+      AppThemes.all.length,
+    );
+    expect(glass.bodyLetterSpacing, greaterThan(aurora.bodyLetterSpacing));
+    expect(dark.displayLetterSpacing, lessThan(aurora.displayLetterSpacing));
+
+    for (final spec in AppThemes.all) {
+      final p = spec.palette;
+      final theme = buildAppTheme(spec);
+      final appliedFont = theme.textTheme.bodyMedium?.fontFamily;
+      if (p.fontFamily != null) {
+        expect(appliedFont, p.fontFamily, reason: '${spec.label} body font');
+      } else {
+        expect(appliedFont, isNotNull, reason: '${spec.label} system body font');
+      }
+      expect(
+        theme.textTheme.bodyMedium?.letterSpacing,
+        p.bodyLetterSpacing,
+        reason: '${spec.label} body spacing',
+      );
+      expect(
+        theme.textTheme.bodyMedium?.height,
+        p.bodyHeight,
+        reason: '${spec.label} body height',
+      );
+      expect(
+        theme.textTheme.titleLarge?.fontWeight,
+        p.headingWeight,
+        reason: '${spec.label} display weight',
+      );
+      expect(
+        theme.textTheme.titleLarge?.letterSpacing,
+        p.displayLetterSpacing,
+        reason: '${spec.label} display spacing',
+      );
+    }
+
+    final icons = const AppIcons(AppIconStyle.sharp);
+    expect(icons.musicNote(), Icons.music_note_sharp);
+    expect(icons.folder(), Icons.folder_sharp);
+    expect(
+      const AppIcons(AppIconStyle.outlined).musicNote(),
+      Icons.music_note_outlined,
+    );
+    expect(
+      const AppIcons(AppIconStyle.rounded).musicNote(),
+      Icons.music_note_rounded,
+    );
+  });
+
   test('every theme and hue combination stays readable and preserves surfaces', () {
     for (final theme in AppThemes.all) {
       final base = theme.palette;
@@ -239,6 +325,28 @@ void main() {
         expect(p.clay, base.clay, reason: '$label keeps error colour');
         expect(p.jade, base.jade, reason: '$label keeps success colour');
         expect(p.iconStyle, base.iconStyle, reason: '$label keeps icon style');
+        expect(p.fontFamily, base.fontFamily, reason: '$label keeps font');
+        expect(
+          p.fontFamilyFallback,
+          base.fontFamilyFallback,
+          reason: '$label keeps font fallback',
+        );
+        expect(
+          p.headingWeight,
+          base.headingWeight,
+          reason: '$label keeps heading weight',
+        );
+        expect(
+          p.displayLetterSpacing,
+          base.displayLetterSpacing,
+          reason: '$label keeps display spacing',
+        );
+        expect(
+          p.bodyLetterSpacing,
+          base.bodyLetterSpacing,
+          reason: '$label keeps body spacing',
+        );
+        expect(p.bodyHeight, base.bodyHeight, reason: '$label keeps body height');
         expect(p.surfaceBlur, base.surfaceBlur, reason: '$label keeps blur');
         expect(
           p.surfaceOpacity,

@@ -206,6 +206,18 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
       await player.setReleaseMode(audioplayers.ReleaseMode.stop);
     } catch (_) {}
     try {
+      // BackgroundPlaybackService owns Android audio focus. Keeping the
+      // fallback player from requesting focus avoids a self-inflicted focus
+      // loss that would pause playback right after starting a track.
+      await player.setAudioContext(
+        audioplayers.AudioContext(
+          android: const audioplayers.AudioContextAndroid(
+            audioFocus: audioplayers.AndroidAudioFocus.none,
+          ),
+        ),
+      );
+    } catch (_) {}
+    try {
       await player.setVolume(_volume);
     } catch (_) {}
     _fallbackPositionSub = player.onPositionChanged.listen((position) {

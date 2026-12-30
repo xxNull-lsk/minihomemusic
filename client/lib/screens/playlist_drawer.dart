@@ -68,7 +68,7 @@ class PlaylistDrawer extends StatelessWidget {
                     color: context.appColors.pine700,
                   ),
                   const SizedBox(width: 9),
-                  Text('选择歌单', style: pinDisplayStyle(size: 19)),
+                  Text('选择歌单', style: pinDisplayStyle(context, size: 19)),
                   const Spacer(),
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
