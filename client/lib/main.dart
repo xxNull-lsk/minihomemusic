@@ -1,19 +1,52 @@
 import 'dart:async';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'screens/connect_screen.dart';
 import 'screens/home_shell.dart';
+import 'services/client_log.dart';
 import 'state/app_controller.dart';
 import 'theme.dart';
 import 'widgets/brand_mark.dart';
 import 'widgets/hero_backdrop.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final log = ClientLogService.instance;
+  try {
+    await log.initialize();
+  } catch (e) {
+    // Keep the app usable even when the log directory cannot be created;
+    // the service continues to keep entries in memory.
+    log.warn(ClientLogCategory.app, '本地日志初始化异常: $e');
+  }
+  _installClientLogErrorHandlers(log);
   runApp(const MiniHomeMusicApp());
+}
+
+void _installClientLogErrorHandlers(ClientLogService log) {
+  FlutterError.onError = (FlutterErrorDetails details) {
+    log.error(
+      ClientLogCategory.ui,
+      'Flutter 框架异常: ${details.exceptionAsString()}',
+      fields: <String, Object?>{
+        'library': details.library,
+        if (details.context != null) 'context': details.context.toString(),
+        'stack': details.stack?.toString(),
+      },
+    );
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    log.error(
+      ClientLogCategory.app,
+      '未捕获异常: $error',
+      fields: <String, Object?>{'stack': stack.toString()},
+    );
+    return true;
+  };
 }
 
 class MiniHomeMusicApp extends StatefulWidget {
@@ -35,6 +68,7 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
       GlobalKey<ScaffoldMessengerState>();
   late final AppController _controller;
   late final bool _ownsController;
+  late final ClientLogService _log;
   StreamSubscription<ToastEvent>? _toastSub;
   late final AppLifecycleListener _lifecycleListener;
 
@@ -43,11 +77,28 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp> {
     super.initState();
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? AppController();
+    _log = _controller.clientLogs;
     _toastSub = _controller.toasts.listen(_showToast);
     _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        try {
+          _controller.onAppResumed();
+        } catch (e) {
+          _log.warn(ClientLogCategory.lifecycle, '应用恢复前台处理失败: $e');
+        }
+      },
+      onPause: () {
+        _log.info(ClientLogCategory.lifecycle, '应用进入后台');
+      },
       onExitRequested: () async {
+        _log.info(ClientLogCategory.lifecycle, '应用退出请求');
         try {
           _controller.prepareForExit();
+        } catch (e) {
+          _log.warn(ClientLogCategory.lifecycle, '退出前清理失败: $e');
+        }
+        try {
+          await _log.flush();
         } catch (_) {}
         return AppExitResponse.exit;
       },

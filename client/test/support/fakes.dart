@@ -10,6 +10,7 @@ import 'package:minihomemusic_client/models/admin_models.dart';
 import 'package:minihomemusic_client/models/models.dart';
 import 'package:minihomemusic_client/services/audio_engine.dart';
 import 'package:minihomemusic_client/services/background_playback.dart';
+import 'package:minihomemusic_client/services/client_log.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -213,6 +214,7 @@ class FakeServer {
   bool enforceCsrf = true;
   String csrf = csrfValue;
   bool streamUnauthorized = false;
+  final Map<String, int> streamErrors = <String, int>{};
 
   List<Track> tracks;
   List<Track> favorites;
@@ -1001,6 +1003,13 @@ class FakeServer {
       }
       final key = request.url.queryParameters['id'] ?? request.url.path;
       streamRequests.add(request.url.toString());
+      final errorStatus = streamErrors[key];
+      if (errorStatus != null) {
+        return _json(<String, dynamic>{
+          'error': '音频文件不可用',
+          'code': 'stream_unavailable',
+        }, status: errorStatus);
+      }
       streamHits[key] = (streamHits[key] ?? 0) + 1;
       final bytes = audioOverrides[key] ?? defaultAudio;
       return http.Response.bytes(
@@ -1423,6 +1432,7 @@ class FakeAudioEngine implements AudioEngine {
   int resumeCalls = 0;
   int pauseCalls = 0;
   int stopCalls = 0;
+  int resumeFailuresRemaining = 0;
   bool disposed = false;
 
   @override
@@ -1446,6 +1456,10 @@ class FakeAudioEngine implements AudioEngine {
   @override
   Future<void> resume() async {
     resumeCalls += 1;
+    if (resumeFailuresRemaining > 0) {
+      resumeFailuresRemaining -= 1;
+      throw StateError('模拟音频播放失败');
+    }
   }
 
   @override
@@ -1519,21 +1533,25 @@ class TestHarness {
     required this.engine,
     required this.cacheDir,
     required this.controller,
+    required this.log,
   });
 
   final FakeServer server;
   final FakeAudioEngine engine;
   final Directory cacheDir;
   final AppController controller;
+  final ClientLogService log;
 
   static Future<TestHarness> create({
     FakeServer? server,
     BackgroundPlaybackService? backgroundPlayback,
     Duration waitAfterReady = const Duration(milliseconds: 20),
     Map<String, Object> extraPreferences = const <String, Object>{},
+    ClientLogService? logger,
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final fake = server ?? FakeServer();
+    final log = logger ?? ClientLogService();
     SharedPreferences.setMockInitialValues(<String, Object>{
       'mhm_server_url': 'http://music.test:8090',
       'mhm_session_cookie': FakeServer.cookieValue,
@@ -1550,6 +1568,7 @@ class TestHarness {
       audioEngineFactory: () async => engine,
       cacheDirectoryProvider: () async => cacheDir,
       backgroundPlayback: backgroundPlayback,
+      logger: log,
     );
     await controller.initialize();
     await waitFor(
@@ -1570,6 +1589,7 @@ class TestHarness {
       engine: engine,
       cacheDir: cacheDir,
       controller: controller,
+      log: log,
     );
   }
 

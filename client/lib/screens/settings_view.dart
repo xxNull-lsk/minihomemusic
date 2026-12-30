@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import '../app_info.dart';
 import '../models/models.dart';
 import '../services/audio_cache.dart';
+import '../services/client_log.dart';
 import '../state/app_controller.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
 import '../widgets/theme_picker.dart';
+import 'client_log_view.dart';
 
 String _cacheLimitLabel(int bytes) {
   const mib = AppController.mib;
@@ -128,6 +130,8 @@ class SettingsView extends StatelessWidget {
                   ],
                   const SizedBox(height: 14),
                   _buildAccountCard(context),
+                  const SizedBox(height: 14),
+                  _buildClientLogCard(context),
                   const SizedBox(height: 14),
                   _buildAboutCard(context),
                 ],
@@ -587,6 +591,236 @@ class SettingsView extends StatelessWidget {
     );
   }
 
+  void _openClientLogs(BuildContext context) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ClientLogView(log: controller.clientLogs),
+      ),
+    );
+  }
+
+  Future<void> _exportClientLogs(BuildContext context) async {
+    ClientLogExportResult? result;
+    String? thrown;
+    try {
+      result = await controller.clientLogs.exportToFile(
+        format: ClientLogExportFormat.text,
+      );
+    } catch (e) {
+      thrown = '$e';
+    }
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (result == null) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('导出客户端日志失败：${thrown ?? '未知错误'}')),
+      );
+      return;
+    }
+    if (result.cancelled) return;
+    if (result.succeeded) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('已导出客户端日志：${result.savedPath}')),
+      );
+      return;
+    }
+    messenger?.showSnackBar(
+      SnackBar(content: Text('导出客户端日志失败：${result.error ?? '未知错误'}')),
+    );
+  }
+
+  Future<void> _confirmClearClientLogs(BuildContext context) async {
+    final count = controller.clientLogs.count;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final colors = dialogContext.appColors;
+        return AlertDialog(
+          title: const Text('清空客户端日志？'),
+          content: Text('将删除这台设备上保存的全部客户端日志（共 $count 条），此操作无法撤销。'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.clay,
+                foregroundColor: readableOnColor(colors.clay),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('清空'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true) return;
+    try {
+      await controller.clientLogs.clear();
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('清空客户端日志失败：$e')));
+      return;
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(const SnackBar(content: Text('已清空客户端日志')));
+  }
+
+  Widget _buildClientLogCard(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller.clientLogs,
+      builder: (context, _) {
+        final logs = controller.clientLogs;
+        final colors = context.appColors;
+        final entries = logs.entries;
+        final recent = entries.length <= 3
+            ? entries.reversed.toList(growable: false)
+            : entries.sublist(entries.length - 3).reversed.toList(
+                growable: false,
+              );
+        final hasErrors = logs.errorCount > 0;
+        final hasLogs = logs.count > 0;
+        return SectionCard(
+          icon: Icons.receipt_long_rounded,
+          title: '客户端日志',
+          subtitle: '记录本机的连接、播放、缓存与错误信息，仅保存在当前设备，便于排查和反馈问题。',
+          trailing: PillBadge(
+            label: hasErrors
+                ? '${logs.count} 条 · ${logs.errorCount} 个错误'
+                : '${logs.count} 条',
+            icon: Icons.receipt_long_rounded,
+            foreground: hasErrors ? colors.clay : null,
+            background: hasErrors ? colors.claySoft : null,
+            compact: true,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (logs.writeError != null) ...<Widget>[
+                ErrorBanner(message: logs.writeError!),
+                const SizedBox(height: 12),
+              ],
+              if (logs.directoryPath.isNotEmpty) ...<Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        Icons.folder_outlined,
+                        size: 15,
+                        color: colors.mutedLight,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: SelectableText(
+                        logs.directoryPath,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: colors.mutedLight,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (recent.isEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 16,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.fog,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.inbox_outlined,
+                        size: 20,
+                        color: colors.mutedLight,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '暂无客户端日志。连接、播放、缓存和后台播放等操作产生的记录会显示在这里。',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.muted,
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Container(
+                  decoration: BoxDecoration(
+                    color: colors.fog,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: <Widget>[
+                      for (var i = 0; i < recent.length; i++) ...<Widget>[
+                        _ClientLogPreviewRow(entry: recent[i]),
+                        if (i != recent.length - 1)
+                          const Divider(height: 1, indent: 12, endIndent: 12),
+                      ],
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  OutlinedButton.icon(
+                    onPressed: () => _openClientLogs(context),
+                    icon: const Icon(Icons.article_outlined, size: 18),
+                    label: const Text('查看全部日志'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: hasLogs
+                        ? () => _exportClientLogs(context)
+                        : null,
+                    icon: const Icon(Icons.file_download_outlined, size: 18),
+                    label: const Text('导出日志'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: hasLogs
+                        ? () => _confirmClearClientLogs(context)
+                        : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.clay,
+                      side: BorderSide(
+                        color: colors.clay.withValues(
+                          alpha: hasLogs ? 0.35 : 0.15,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                    label: const Text('清空'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildAboutCard(BuildContext context) {
     final enabledPlugins = controller.plugins
         .where((plugin) => plugin.enabled)
@@ -799,6 +1033,69 @@ class _TargetOption extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ClientLogPreviewRow extends StatelessWidget {
+  const _ClientLogPreviewRow({required this.entry});
+
+  final ClientLogEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final (Color levelFg, Color levelBg) = switch (entry.level) {
+      ClientLogLevel.debug => (colors.muted, colors.fogDeep),
+      ClientLogLevel.info => (colors.pine700, colors.jadeSoft),
+      ClientLogLevel.warn => (colors.amberDeep, colors.amberSoft),
+      ClientLogLevel.error => (colors.clay, colors.claySoft),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Text(
+                entry.formattedTime,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: colors.muted,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              PillBadge(
+                label: entry.level.label,
+                foreground: levelFg,
+                background: levelBg,
+                compact: true,
+              ),
+              PillBadge(
+                label: entry.category.label,
+                foreground: colors.muted,
+                background: colors.fogDeep,
+                compact: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            entry.message.isEmpty ? '（无消息内容）' : entry.message,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: colors.inkSoft,
+              height: 1.4,
+            ),
+          ),
+        ],
       ),
     );
   }

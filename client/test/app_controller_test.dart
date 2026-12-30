@@ -26,6 +26,11 @@ class _FakeBackgroundPlayback implements BackgroundPlaybackService {
   Future<void> stop() async {
     stopCalls += 1;
   }
+
+  @override
+  Future<BackgroundNotificationPermission> requestNotificationPermission() async {
+    return BackgroundNotificationPermission.granted;
+  }
 }
 
 void main() {
@@ -202,6 +207,23 @@ void main() {
         () => !controller.player.playing && background.stopCalls >= 1,
         description: 'stopped from media notification',
       );
+      final updatesAfterStop = background.updates.length;
+      controller.onAppResumed();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(
+        background.updates.length,
+        updatesAfterStop,
+        reason: 'stop must not resurrect the notification',
+      );
+
+      await background.handler!('play', null);
+      await waitFor(
+        () =>
+            controller.player.playing &&
+            background.updates.last.active &&
+            background.updates.last.playing,
+        description: 'resumed after stop',
+      );
     },
   );
 
@@ -254,6 +276,192 @@ void main() {
       expect(controller.player.track, isNull);
       expect(controller.tracks, isEmpty);
       expect(controller.cacheEntries, isEmpty);
+    },
+  );
+
+  test(
+    'local playback failure reports an error and tries the next track',
+    () async {
+      final server = FakeServer(
+        tracks: <Track>[
+          makeLocalTrack('local:a', '晚风'),
+          makeLocalTrack('local:b', '星河'),
+          makeLocalTrack('local:c', '晨光'),
+        ],
+      );
+      server.streamErrors['local:a'] = 404;
+      final harness = await TestHarness.create(server: server);
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final toasts = <ToastEvent>[];
+      final toastSub = controller.toasts.listen(toasts.add);
+      addTearDown(toastSub.cancel);
+      final tracks = controller.tracks;
+      expect(tracks, hasLength(3));
+
+      await controller.playTrack(tracks, 0);
+      await waitFor(
+        () =>
+            controller.player.track?.id == tracks[1].id &&
+            controller.player.playing &&
+            !controller.isPreparingCurrent &&
+            controller.isTrackCached(tracks[1]) &&
+            harness.engine.resumeCalls >= 1,
+        description: 'next track plays after first track failed',
+      );
+
+      expect(controller.player.index, 1);
+      expect(server.totalNextCalls, 1);
+      expect(
+        server.requestsTo('POST', '/api/player/next').single.json['auto'],
+        isFalse,
+      );
+      expect(
+        toasts.any(
+          (toast) =>
+              toast.error && toast.message.contains('无法播放《晚风》'),
+        ),
+        isTrue,
+      );
+      expect(server.streamHits.containsKey(tracks[0].id), isFalse);
+      expect(server.streamHits[tracks[1].id], 1);
+      expect(
+        harness.log.entries.any(
+          (entry) => entry.message == '播放失败后已自动切换到下一首',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'repeated playback failures skip failed tracks and play the next good one',
+    () async {
+      final server = FakeServer(
+        tracks: <Track>[
+          makeLocalTrack('local:a', '晚风'),
+          makeLocalTrack('local:b', '星河'),
+          makeLocalTrack('local:c', '晨光'),
+        ],
+      );
+      server.streamErrors['local:a'] = 404;
+      server.streamErrors['local:b'] = 500;
+      final harness = await TestHarness.create(server: server);
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final toasts = <ToastEvent>[];
+      final toastSub = controller.toasts.listen(toasts.add);
+      addTearDown(toastSub.cancel);
+      final tracks = controller.tracks;
+
+      await controller.playTrack(tracks, 0);
+      await waitFor(
+        () =>
+            controller.player.track?.id == tracks[2].id &&
+            controller.player.playing &&
+            !controller.isPreparingCurrent &&
+            controller.isTrackCached(tracks[2]) &&
+            harness.engine.resumeCalls >= 1,
+        description: 'third track plays after two failures',
+      );
+
+      expect(controller.player.index, 2);
+      expect(server.totalNextCalls, 2);
+      expect(server.streamHits.containsKey(tracks[0].id), isFalse);
+      expect(server.streamHits.containsKey(tracks[1].id), isFalse);
+      expect(server.streamHits[tracks[2].id], 1);
+      final errorToasts = toasts
+          .where((toast) => toast.error)
+          .map((toast) => toast.message)
+          .toList();
+      expect(
+        errorToasts.any((message) => message.contains('无法播放《晚风》')),
+        isTrue,
+      );
+      expect(
+        errorToasts.any((message) => message.contains('无法播放《星河》')),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'playback stops only after every track in the queue failed',
+    () async {
+      final server = FakeServer(
+        tracks: <Track>[
+          makeLocalTrack('local:a', '晚风'),
+          makeLocalTrack('local:b', '星河'),
+        ],
+      );
+      server.streamErrors['local:a'] = 404;
+      server.streamErrors['local:b'] = 500;
+      server.player = server.player.copyWith(mode: PlayMode.repeatAll);
+      final harness = await TestHarness.create(server: server);
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final tracks = controller.tracks;
+
+      await controller.playTrack(tracks, 0);
+      await waitFor(
+        () =>
+            !controller.player.playing &&
+            server.requestsTo('POST', '/api/player/pause').isNotEmpty &&
+            harness.log.entries.any(
+              (entry) => entry.message == '队列中所有歌曲均无法播放，停止自动跳过',
+            ),
+        description: 'all tracks failed and playback stopped',
+      );
+
+      expect(server.totalNextCalls, 1);
+      expect(server.streamRequests, hasLength(2));
+      expect(server.streamHits, isEmpty);
+      expect(controller.isPreparingCurrent, isFalse);
+      expect(controller.loadedFromCache, isFalse);
+    },
+  );
+
+  test(
+    'audio engine failure reports an error and tries the next track',
+    () async {
+      final harness = await TestHarness.create();
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final engine = harness.engine;
+      final trackA = controller.tracks[0];
+      final trackB = controller.tracks[1];
+      final toasts = <ToastEvent>[];
+      final toastSub = controller.toasts.listen(toasts.add);
+      addTearDown(toastSub.cancel);
+
+      engine.resumeFailuresRemaining = 1;
+      await controller.playTrack(controller.tracks, 0);
+      await waitFor(
+        () =>
+            controller.player.track?.id == trackB.id &&
+            controller.player.playing &&
+            !controller.isPreparingCurrent &&
+            controller.isTrackCached(trackB) &&
+            engine.resumeCalls >= 2,
+        description: 'next track plays after engine failure',
+      );
+
+      expect(engine.sourcePaths, hasLength(2));
+      expect(
+        toasts.any(
+          (toast) =>
+              toast.error &&
+              toast.message.contains('无法播放《${trackA.title}》') &&
+              toast.message.contains('模拟音频播放失败'),
+        ),
+        isTrue,
+      );
+      expect(
+        harness.log.entries.any(
+          (entry) => entry.message == '播放失败后已自动切换到下一首',
+        ),
+        isTrue,
+      );
     },
   );
 

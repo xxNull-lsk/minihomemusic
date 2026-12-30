@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
 
+import 'client_log.dart';
+
 /// Real-time audio spectrum snapshot from the playback engine.
 class AudioSpectrum {
   const AudioSpectrum({this.fft, this.wave});
@@ -45,7 +47,9 @@ abstract class StreamingAudioEngine implements AudioEngine {
 }
 
 class SoLoudAudioEngine implements StreamingAudioEngine {
-  SoLoudAudioEngine._();
+  SoLoudAudioEngine._(this._log);
+
+  final ClientLogService _log;
 
   final StreamController<Duration> _position =
       StreamController<Duration>.broadcast();
@@ -67,21 +71,33 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
   bool _playing = false;
   bool _disposed = false;
   bool _streaming = false;
+  bool _streamErrorLogged = false;
   final Stopwatch _streamClock = Stopwatch();
   Duration _streamPositionBase = Duration.zero;
   Duration _pendingSeek = Duration.zero;
 
-  static Future<SoLoudAudioEngine> create() async {
+  static Future<SoLoudAudioEngine> create({ClientLogService? logger}) async {
+    final log = logger ?? ClientLogService.instance;
     final soloud = SoLoud.instance;
-    if (!soloud.isInitialized) {
-      await soloud.init(bufferSize: 1024);
+    try {
+      if (!soloud.isInitialized) {
+        await soloud.init(bufferSize: 1024);
+      }
+      soloud.setVisualizationEnabled(true);
+      soloud.setFftSmoothing(0.55);
+      final engine = SoLoudAudioEngine._(log);
+      engine._audioData = AudioData(GetSamplesKind.linear);
+      engine._startTimers();
+      log.info(ClientLogCategory.audio, 'SoLoud 音频引擎已初始化');
+      return engine;
+    } catch (e, stackTrace) {
+      log.error(
+        ClientLogCategory.audio,
+        'SoLoud 音频引擎初始化失败: $e',
+        fields: <String, Object?>{'stack': stackTrace.toString()},
+      );
+      rethrow;
     }
-    soloud.setVisualizationEnabled(true);
-    soloud.setFftSmoothing(0.55);
-    final engine = SoLoudAudioEngine._();
-    engine._audioData = AudioData(GetSamplesKind.linear);
-    engine._startTimers();
-    return engine;
   }
 
   @override
@@ -178,7 +194,21 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
     }
     await _disposeSource();
     _pendingSeek = Duration.zero;
-    final source = await SoLoud.instance.loadFile(path);
+    final AudioSource source;
+    try {
+      source = await SoLoud.instance.loadFile(path);
+    } catch (e, stackTrace) {
+      _log.error(
+        ClientLogCategory.audio,
+        '加载音频文件失败: $e',
+        fields: <String, Object?>{
+          'file': path.split(RegExp(r'[\\/]')).last,
+          'mime_type': mimeType,
+          'stack': stackTrace.toString(),
+        },
+      );
+      rethrow;
+    }
     if (_disposed) {
       try {
         await SoLoud.instance.disposeSource(source);
@@ -186,12 +216,23 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
       return;
     }
     _source = source;
+    var durationMs = 0;
     try {
       final length = SoLoud.instance.getLength(source);
+      durationMs = length.inMilliseconds;
       if (length > Duration.zero && !_duration.isClosed) {
         _duration.add(length);
       }
     } catch (_) {}
+    _log.debug(
+      ClientLogCategory.audio,
+      '音频源已加载',
+      fields: <String, Object?>{
+        'file': path.split(RegExp(r'[\\/]')).last,
+        'mime_type': mimeType,
+        'duration_ms': durationMs,
+      },
+    );
     _listenSourceEvents(source);
   }
 
@@ -357,11 +398,19 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
     }
     _source = source;
     _streaming = true;
+    _streamErrorLogged = false;
     if (duration != null &&
         duration > Duration.zero &&
         !_duration.isClosed) {
       _duration.add(duration);
     }
+    _log.debug(
+      ClientLogCategory.audio,
+      '开始流式播放',
+      fields: <String, Object?>{
+        if (duration != null) 'duration_ms': duration.inMilliseconds,
+      },
+    );
     _listenSourceEvents(source);
   }
 
@@ -371,7 +420,16 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
     if (!_streaming || source == null || chunk.isEmpty) return;
     try {
       SoLoud.instance.addAudioDataStream(source, chunk);
-    } catch (_) {}
+    } catch (e) {
+      if (!_streamErrorLogged) {
+        _streamErrorLogged = true;
+        _log.warn(
+          ClientLogCategory.audio,
+          '写入流式音频数据失败: $e',
+          fields: <String, Object?>{'chunk_bytes': chunk.length},
+        );
+      }
+    }
   }
 
   @override
@@ -380,10 +438,12 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
     if (!_streaming || source == null) return;
     try {
       SoLoud.instance.setDataIsEnded(source);
-    } catch (_) {}
+    } catch (e) {
+      _log.warn(ClientLogCategory.audio, '结束流式音频失败: $e');
+    }
   }
 
-  /// Fast, synchronous shutdown used when the desktop window is closing.  /// Fast, synchronous shutdown used when the desktop window is closing.
+  /// Fast, synchronous shutdown used when the desktop window is closing.
   void shutdownForExitSync() {
     if (_disposed) return;
     _disposed = true;

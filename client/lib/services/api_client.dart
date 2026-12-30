@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/models.dart';
 import '../models/admin_models.dart';
+import 'client_log.dart';
 
 part 'api_admin.dart';
 
@@ -23,15 +24,18 @@ class ApiClient {
     required String baseUrl,
     http.Client? client,
     http.Client Function()? sseClientFactory,
+    ClientLogService? logger,
     this.onUnauthorized,
     this.onSessionChanged,
   }) : _client = client ?? http.Client(),
        _sseClientFactory = sseClientFactory ?? http.Client.new,
+       logger = logger ?? ClientLogService.instance,
        baseUrl = normalizeBaseUrl(baseUrl);
 
   String baseUrl;
   final http.Client _client;
   final http.Client Function() _sseClientFactory;
+  final ClientLogService logger;
   http.Client? _activeSseClient;
 
   UnauthorizedHandler? onUnauthorized;
@@ -256,8 +260,56 @@ class ApiClient {
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode(body);
     }
-    final response = await _sendRaw(request, timeout: timeout);
-    return _decodeResponse(response, path);
+    final stopwatch = Stopwatch()..start();
+    try {
+      final response = await _sendRaw(request, timeout: timeout);
+      final data = _decodeResponse(response, path);
+      logger.debug(
+        ClientLogCategory.network,
+        '$method $path → ${response.statusCode} '
+        '(${stopwatch.elapsedMilliseconds} ms)',
+        fields: <String, Object?>{
+          'method': method,
+          'path': path,
+          'status': response.statusCode,
+          'duration_ms': stopwatch.elapsedMilliseconds,
+        },
+      );
+      return data;
+    } on ApiError catch (error) {
+      final status = error.status;
+      final detail =
+          '$method $path 失败'
+          '${status > 0 ? '（HTTP $status）' : ''}: ${error.message}'
+          ' (${stopwatch.elapsedMilliseconds} ms)';
+      final fields = <String, Object?>{
+        'method': method,
+        'path': path,
+        'status': status,
+        if (error.code != null && error.code!.isNotEmpty) 'code': error.code,
+        'duration_ms': stopwatch.elapsedMilliseconds,
+      };
+      if (status == 401) {
+        logger.warn(ClientLogCategory.auth, detail, fields: fields);
+      } else if (status == 0 || status >= 500) {
+        logger.error(ClientLogCategory.network, detail, fields: fields);
+      } else {
+        logger.warn(ClientLogCategory.network, detail, fields: fields);
+      }
+      rethrow;
+    } catch (error, stackTrace) {
+      logger.error(
+        ClientLogCategory.network,
+        '$method $path 请求异常: $error',
+        fields: <String, Object?>{
+          'method': method,
+          'path': path,
+          'duration_ms': stopwatch.elapsedMilliseconds,
+          'stack': stackTrace.toString(),
+        },
+      );
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> _requestMap(
@@ -287,9 +339,36 @@ class ApiClient {
     if (_cookie.isNotEmpty) {
       request.headers['Cookie'] = 'mhm_session=$_cookie';
     }
-    final response = await _sendRaw(request, timeout: timeout);
-    final data = _decodeResponse(response, path);
-    return data is String ? data : (data == null ? '' : jsonEncode(data));
+    final stopwatch = Stopwatch()..start();
+    try {
+      final response = await _sendRaw(request, timeout: timeout);
+      final data = _decodeResponse(response, path);
+      logger.debug(
+        ClientLogCategory.network,
+        'GET $path → ${response.statusCode} '
+        '(${stopwatch.elapsedMilliseconds} ms)',
+        fields: <String, Object?>{
+          'method': 'GET',
+          'path': path,
+          'status': response.statusCode,
+          'duration_ms': stopwatch.elapsedMilliseconds,
+        },
+      );
+      return data is String ? data : (data == null ? '' : jsonEncode(data));
+    } on ApiError catch (error) {
+      logger.warn(
+        ClientLogCategory.network,
+        'GET $path 失败'
+        '${error.status > 0 ? '（HTTP ${error.status}）' : ''}: ${error.message}',
+        fields: <String, Object?>{
+          'method': 'GET',
+          'path': path,
+          'status': error.status,
+          'duration_ms': stopwatch.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> _requestMultipart(
@@ -312,9 +391,42 @@ class ApiClient {
     request.files.add(
       http.MultipartFile.fromBytes(fileField, bytes, filename: filename),
     );
-    final response = await _sendRaw(request, timeout: timeout);
-    final data = _decodeResponse(response, path);
-    return data is Map ? asJsonMap(data) : <String, dynamic>{};
+    logger.info(
+      ClientLogCategory.network,
+      '上传文件 $filename → $path',
+      fields: <String, Object?>{'path': path, 'bytes': bytes.length},
+    );
+    final stopwatch = Stopwatch()..start();
+    try {
+      final response = await _sendRaw(request, timeout: timeout);
+      final data = _decodeResponse(response, path);
+      logger.debug(
+        ClientLogCategory.network,
+        'POST $path → ${response.statusCode} '
+        '(${stopwatch.elapsedMilliseconds} ms)',
+        fields: <String, Object?>{
+          'method': 'POST',
+          'path': path,
+          'status': response.statusCode,
+          'duration_ms': stopwatch.elapsedMilliseconds,
+          'bytes': bytes.length,
+        },
+      );
+      return data is Map ? asJsonMap(data) : <String, dynamic>{};
+    } on ApiError catch (error) {
+      logger.error(
+        ClientLogCategory.network,
+        '上传文件 $filename 到 $path 失败'
+        '${error.status > 0 ? '（HTTP ${error.status}）' : ''}: ${error.message}',
+        fields: <String, Object?>{
+          'path': path,
+          'status': error.status,
+          'bytes': bytes.length,
+          'duration_ms': stopwatch.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> health() {

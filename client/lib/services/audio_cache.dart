@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../models/models.dart';
+import 'client_log.dart';
 
 typedef CacheProgressCallback = void Function(int received, int? total);
 typedef CacheChunkCallback =
@@ -134,10 +135,12 @@ class AudioCache {
     required CacheUriResolver uriResolver,
     required CacheHeadersProvider headersProvider,
     required int maxBytes,
+    required ClientLogService logger,
   }) : _client = client,
        _uriResolver = uriResolver,
        _headersProvider = headersProvider,
-       _maxBytes = maxBytes;
+       _maxBytes = maxBytes,
+       _logger = logger;
 
   static const int indexVersion = 1;
   static const _maxPartAge = Duration(days: 14);
@@ -146,6 +149,7 @@ class AudioCache {
   final http.Client _client;
   final CacheUriResolver _uriResolver;
   final CacheHeadersProvider _headersProvider;
+  final ClientLogService _logger;
 
   final Map<String, CacheEntry> _entries = <String, CacheEntry>{};
   final Map<String, String> _keyMemo = <String, String>{};
@@ -166,6 +170,7 @@ class AudioCache {
     required CacheUriResolver uriResolver,
     required CacheHeadersProvider headersProvider,
     required int maxBytes,
+    ClientLogService? logger,
   }) async {
     final dir = Directory(directoryPath);
     await dir.create(recursive: true);
@@ -175,6 +180,7 @@ class AudioCache {
       uriResolver: uriResolver,
       headersProvider: headersProvider,
       maxBytes: maxBytes,
+      logger: logger ?? ClientLogService.instance,
     );
     await cache._loadIndex();
     await cache._cleanOldParts();
@@ -238,9 +244,14 @@ class AudioCache {
         }
       }
       if (dirty) await _persistIndex();
-    } catch (_) {
+    } catch (e) {
       // A damaged index is rebuilt by dropping unknown entries; audio files
       // remain available as ordinary cache misses and are replaced on demand.
+      _logger.warn(
+        ClientLogCategory.cache,
+        '音频缓存索引损坏，已重置索引',
+        fields: <String, Object?>{'error': '$e'},
+      );
       _entries.clear();
       await _indexFile().delete().catchError((_) => _indexFile());
     }
@@ -258,8 +269,13 @@ class AudioCache {
           await entity.delete().catchError((_) => entity);
         }
       }
-    } catch (_) {
+    } catch (e) {
       // Cleanup is best-effort.
+      _logger.debug(
+        ClientLogCategory.cache,
+        '清理过期缓存临时文件失败',
+        fields: <String, Object?>{'error': '$e'},
+      );
     }
   }
 
@@ -280,8 +296,13 @@ class AudioCache {
           }
           await temp.rename(indexFile.path);
         })
-        .catchError((_) {
+        .catchError((Object e) {
           // Persistence failures must not break playback.
+          _logger.warn(
+            ClientLogCategory.cache,
+            '音频缓存索引写入失败',
+            fields: <String, Object?>{'error': '$e'},
+          );
         });
     return _persistChain;
   }
@@ -301,6 +322,16 @@ class AudioCache {
         );
         _entries[key] = touched;
         unawaited(_persistIndex());
+        _logger.debug(
+          ClientLogCategory.cache,
+          '音频缓存命中',
+          fields: <String, Object?>{
+            'track_id': track.id,
+            'title': track.title,
+            'size': touched.size,
+            'content_type': touched.contentType,
+          },
+        );
         return Future<CacheResult>.value(
           CacheResult(entry: touched, path: file.path, cacheHit: true),
         );
@@ -311,6 +342,11 @@ class AudioCache {
 
     final running = _inFlight[key];
     if (running != null) {
+      _logger.debug(
+        ClientLogCategory.cache,
+        '复用进行中的缓存下载',
+        fields: <String, Object?>{'track_id': track.id, 'title': track.title},
+      );
       return running.future;
     }
 
@@ -332,6 +368,11 @@ class AudioCache {
   ) async {
     final resolved = _uriResolver(track.streamUrl);
     if (resolved == null) {
+      _logger.warn(
+        ClientLogCategory.cache,
+        '歌曲没有可用的音频地址',
+        fields: <String, Object?>{'track_id': track.id, 'title': track.title},
+      );
       throw CacheDownloadException('歌曲没有可用的音频地址');
     }
     final epoch = _epoch;
@@ -339,6 +380,15 @@ class AudioCache {
     final metaFile = _partMetaFile(key);
     final firstAttemptHadPartial =
         await partFile.exists() && await partFile.length() > 0;
+    _logger.info(
+      ClientLogCategory.cache,
+      '开始下载音频',
+      fields: <String, Object?>{
+        'track_id': track.id,
+        'title': track.title,
+        'has_partial': firstAttemptHadPartial,
+      },
+    );
     try {
       return await _performDownload(
         track: track,
@@ -352,19 +402,70 @@ class AudioCache {
       );
     } on CacheDownloadException catch (e) {
       if (e.statusCode == 416 && firstAttemptHadPartial) {
+        _logger.warn(
+          ClientLogCategory.cache,
+          '音频续传范围失效，重新下载',
+          fields: <String, Object?>{
+            'track_id': track.id,
+            'title': track.title,
+          },
+        );
         await _deleteIfExists(partFile);
         await _deleteIfExists(metaFile);
-        return _performDownload(
-          track: track,
-          key: key,
-          uri: resolved,
-          partFile: partFile,
-          metaFile: metaFile,
-          onProgress: onProgress,
-          onChunk: onChunk,
-          epoch: epoch,
+        try {
+          return await _performDownload(
+            track: track,
+            key: key,
+            uri: resolved,
+            partFile: partFile,
+            metaFile: metaFile,
+            onProgress: onProgress,
+            onChunk: onChunk,
+            epoch: epoch,
+          );
+        } on CacheDownloadException catch (retryError) {
+          _logger.warn(
+            ClientLogCategory.cache,
+            '音频下载失败: ${retryError.message}',
+            fields: <String, Object?>{
+              'track_id': track.id,
+              'title': track.title,
+              if (retryError.statusCode != null)
+                'status': retryError.statusCode,
+              'aborted': retryError.aborted,
+            },
+          );
+          rethrow;
+        }
+      }
+      if (e.aborted) {
+        _logger.debug(
+          ClientLogCategory.cache,
+          '音频下载已取消',
+          fields: <String, Object?>{'track_id': track.id, 'title': track.title},
+        );
+      } else {
+        _logger.warn(
+          ClientLogCategory.cache,
+          '音频下载失败: ${e.message}',
+          fields: <String, Object?>{
+            'track_id': track.id,
+            'title': track.title,
+            if (e.statusCode != null) 'status': e.statusCode,
+          },
         );
       }
+      rethrow;
+    } catch (e, stackTrace) {
+      _logger.error(
+        ClientLogCategory.cache,
+        '音频下载异常: $e',
+        fields: <String, Object?>{
+          'track_id': track.id,
+          'title': track.title,
+          'stack': stackTrace.toString(),
+        },
+      );
       rethrow;
     }
   }
@@ -441,11 +542,30 @@ class AudioCache {
       final totalValue = int.tryParse(range.group(3) ?? '');
       total = totalValue ?? meta?.total;
       append = existingBytes > 0;
+      _logger.info(
+        ClientLogCategory.cache,
+        '音频断点续传',
+        fields: <String, Object?>{
+          'track_id': track.id,
+          'title': track.title,
+          'existing_bytes': existingBytes,
+          'total': total,
+        },
+      );
     } else if (response.statusCode == 200) {
       total =
           response.contentLength ??
           int.tryParse(response.headers['content-length'] ?? '');
       if (existingBytes > 0) {
+        _logger.debug(
+          ClientLogCategory.cache,
+          '服务器返回完整音频，重新开始写入',
+          fields: <String, Object?>{
+            'track_id': track.id,
+            'title': track.title,
+            'dropped_bytes': existingBytes,
+          },
+        );
         await _deleteIfExists(partFile);
         existingBytes = 0;
       }
@@ -552,6 +672,17 @@ class AudioCache {
     );
     _entries[key] = entry;
     await _persistIndex();
+    _logger.info(
+      ClientLogCategory.cache,
+      '音频下载完成',
+      fields: <String, Object?>{
+        'track_id': track.id,
+        'title': track.title,
+        'size': actualSize,
+        'content_type': contentType,
+        'file_name': fileName,
+      },
+    );
     await _evict(protectKey: key);
     return CacheResult(entry: entry, path: finalFile.path, cacheHit: false);
   }
@@ -650,18 +781,48 @@ class AudioCache {
             .toList()
           ..sort((a, b) => a.lastAccessedMs.compareTo(b.lastAccessedMs));
     var changed = false;
+    var removedCount = 0;
+    var removedBytes = 0;
     for (final candidate in candidates) {
       if (total <= _maxBytes) break;
       await _deleteIfExists(_entryFile(candidate));
       _entries.remove(candidate.key);
       total -= candidate.size;
+      removedCount += 1;
+      removedBytes += candidate.size;
       changed = true;
+      _logger.info(
+        ClientLogCategory.cache,
+        'LRU 淘汰缓存条目',
+        fields: <String, Object?>{
+          'track_id': candidate.trackId,
+          'title': candidate.title,
+          'size': candidate.size,
+        },
+      );
     }
-    if (changed) await _persistIndex();
+    if (changed) {
+      _logger.info(
+        ClientLogCategory.cache,
+        '缓存空间已清理',
+        fields: <String, Object?>{
+          'removed_count': removedCount,
+          'removed_bytes': removedBytes,
+          'total_bytes': total,
+          'limit_bytes': _maxBytes,
+        },
+      );
+      await _persistIndex();
+    }
   }
 
   Future<void> setMaxBytes(int value) async {
     _maxBytes = value < 0 ? 0 : value;
+    _logger.info(
+      ClientLogCategory.cache,
+      '调整缓存空间上限',
+      fields: <String, Object?>{'limit_bytes': _maxBytes},
+    );
     await _evict(protectKey: '', extraProtect: _inFlight.keys.toSet());
   }
 
@@ -670,9 +831,19 @@ class AudioCache {
     if (entry == null) return;
     await _deleteIfExists(_entryFile(entry));
     await _persistIndex();
+    _logger.info(
+      ClientLogCategory.cache,
+      '删除缓存条目',
+      fields: <String, Object?>{
+        'track_id': entry.trackId,
+        'title': entry.title,
+        'size': entry.size,
+      },
+    );
   }
 
   Future<void> clear() async {
+    final removedCount = _entries.length;
     _epoch += 1;
     _entries.clear();
     _keyMemo.clear();
@@ -688,10 +859,20 @@ class AudioCache {
           }
         }
       }
-    } catch (_) {
+    } catch (e) {
       // Best-effort clear.
+      _logger.debug(
+        ClientLogCategory.cache,
+        '清理缓存目录文件失败',
+        fields: <String, Object?>{'error': '$e'},
+      );
     }
     await _persistIndex();
+    _logger.info(
+      ClientLogCategory.cache,
+      '已清空音频缓存',
+      fields: <String, Object?>{'removed_count': removedCount},
+    );
   }
 
   CacheSnapshot snapshot() {

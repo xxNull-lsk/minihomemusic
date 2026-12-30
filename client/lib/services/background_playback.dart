@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'client_log.dart';
+
 /// Snapshot sent from the playback controller to the platform notification
 /// service. It is intentionally small so Android can render lock-screen and
 /// notification controls even while the app is in the background.
@@ -50,12 +52,15 @@ class BackgroundPlaybackState {
 typedef BackgroundPlaybackActionHandler =
     FutureOr<void> Function(String action, double? positionSeconds);
 
+enum BackgroundNotificationPermission { granted, requested, denied, unsupported }
+
 /// Platform bridge for background playback, foreground service and media
 /// controls. Desktop platforms use [NoopBackgroundPlaybackService].
 abstract class BackgroundPlaybackService {
   void setActionHandler(BackgroundPlaybackActionHandler? handler);
   Future<void> update(BackgroundPlaybackState state);
   Future<void> stop();
+  Future<BackgroundNotificationPermission> requestNotificationPermission();
 }
 
 class NoopBackgroundPlaybackService implements BackgroundPlaybackService {
@@ -69,14 +74,24 @@ class NoopBackgroundPlaybackService implements BackgroundPlaybackService {
 
   @override
   Future<void> stop() async {}
+
+  @override
+  Future<BackgroundNotificationPermission> requestNotificationPermission() async =>
+      BackgroundNotificationPermission.unsupported;
 }
 
 class AndroidBackgroundPlaybackService implements BackgroundPlaybackService {
+  AndroidBackgroundPlaybackService({ClientLogService? logger})
+    : _log = logger ?? ClientLogService.instance;
+
   static const MethodChannel _channel = MethodChannel(
     'minihomemusic/background_playback',
   );
 
+  final ClientLogService _log;
   BackgroundPlaybackActionHandler? _handler;
+  bool _missingPluginLogged = false;
+  bool _updateErrorLogged = false;
 
   @override
   void setActionHandler(BackgroundPlaybackActionHandler? handler) {
@@ -97,7 +112,23 @@ class AndroidBackgroundPlaybackService implements BackgroundPlaybackService {
       action = arguments;
     }
     if (action.isEmpty) return null;
-    await _handler?.call(action, positionSeconds);
+    _log.info(
+      ClientLogCategory.background,
+      '收到后台媒体控制动作',
+      fields: <String, Object?>{
+        'action': action,
+        if (positionSeconds != null) 'position': positionSeconds,
+      },
+    );
+    try {
+      await _handler?.call(action, positionSeconds);
+    } catch (e, stackTrace) {
+      _log.error(
+        ClientLogCategory.background,
+        '处理后台媒体控制动作失败: $e',
+        fields: <String, Object?>{'action': action, 'stack': stackTrace.toString()},
+      );
+    }
     return null;
   }
 
@@ -105,10 +136,30 @@ class AndroidBackgroundPlaybackService implements BackgroundPlaybackService {
   Future<void> update(BackgroundPlaybackState state) async {
     try {
       await _channel.invokeMethod<void>('update', state.toMap());
+      _updateErrorLogged = false;
     } on MissingPluginException {
       // Running without the Android host (for example in a widget test).
-    } catch (_) {
+      if (!_missingPluginLogged) {
+        _missingPluginLogged = true;
+        _log.debug(
+          ClientLogCategory.background,
+          'Android 宿主不可用，忽略后台播放通知更新',
+        );
+      }
+    } catch (e) {
       // Playback must keep working even if notification updates fail.
+      if (!_updateErrorLogged) {
+        _updateErrorLogged = true;
+        _log.warn(
+          ClientLogCategory.background,
+          '后台播放通知更新失败: $e',
+          fields: <String, Object?>{
+            'active': state.active,
+            'playing': state.playing,
+            'preparing': state.preparing,
+          },
+        );
+      }
     }
   }
 
@@ -118,13 +169,56 @@ class AndroidBackgroundPlaybackService implements BackgroundPlaybackService {
       await _channel.invokeMethod<void>('stop');
     } on MissingPluginException {
       // Ignore.
-    } catch (_) {
-      // Ignore.
+    } catch (e) {
+      _log.debug(
+        ClientLogCategory.background,
+        '停止后台播放服务失败: $e',
+      );
     }
+  }
+
+  @override
+  Future<BackgroundNotificationPermission> requestNotificationPermission() async {
+    try {
+      final status = await _channel.invokeMethod<String>(
+        'requestNotificationPermission',
+      );
+      switch (status) {
+        case 'granted':
+          _log.debug(ClientLogCategory.background, '通知权限：已允许');
+          return BackgroundNotificationPermission.granted;
+        case 'requested':
+          _log.info(ClientLogCategory.background, '已请求通知权限');
+          return BackgroundNotificationPermission.requested;
+        case 'denied':
+          _log.warn(ClientLogCategory.background, '通知权限被拒绝或尚未允许');
+          return BackgroundNotificationPermission.denied;
+      }
+    } on MissingPluginException {
+      // Running without the Android host (for example in a widget test).
+      if (!_missingPluginLogged) {
+        _missingPluginLogged = true;
+        _log.debug(
+          ClientLogCategory.background,
+          'Android 宿主不可用，无法请求通知权限',
+        );
+      }
+    } catch (e) {
+      // Treat permission lookup failures as unavailable; playback still works.
+      _log.warn(
+        ClientLogCategory.background,
+        '查询通知权限失败: $e',
+      );
+    }
+    return BackgroundNotificationPermission.unsupported;
   }
 }
 
-BackgroundPlaybackService createBackgroundPlaybackService() {
-  if (Platform.isAndroid) return AndroidBackgroundPlaybackService();
+BackgroundPlaybackService createBackgroundPlaybackService({
+  ClientLogService? logger,
+}) {
+  if (Platform.isAndroid) {
+    return AndroidBackgroundPlaybackService(logger: logger);
+  }
   return const NoopBackgroundPlaybackService();
 }

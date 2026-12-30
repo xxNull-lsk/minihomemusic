@@ -8,16 +8,20 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_info.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/audio_cache.dart';
 import '../services/audio_engine.dart';
 import '../services/background_playback.dart';
+import '../services/client_log.dart';
 import '../theme.dart';
 
 enum AppStage { booting, needServer, needAuth, ready }
 
 enum AppSection { library, search, queue, settings, admin }
+
+enum _FailureSkipOutcome { applied, stopped, invalidated }
 
 class ToastEvent {
   const ToastEvent(this.message, {this.error = false});
@@ -37,15 +41,20 @@ class AppController extends ChangeNotifier {
     AudioEngineFactory? audioEngineFactory,
     CacheDirectoryProvider? cacheDirectoryProvider,
     BackgroundPlaybackService? backgroundPlayback,
-  }) : _preferencesLoader = preferencesLoader ?? SharedPreferences.getInstance,
+    ClientLogService? logger,
+  }) : _log = logger ?? ClientLogService.instance,
+       _preferencesLoader = preferencesLoader ?? SharedPreferences.getInstance,
        _apiClientFactory = apiClientFactory ?? http.Client.new,
        _sseClientFactory = sseClientFactory ?? http.Client.new,
        _cacheClient = cacheClient,
-       _audioEngineFactory = audioEngineFactory ?? SoLoudAudioEngine.create,
+       _audioEngineFactory =
+           audioEngineFactory ??
+           (() => SoLoudAudioEngine.create(logger: logger)),
        _cacheDirectoryProvider =
            cacheDirectoryProvider ?? _defaultCacheDirectory,
        _backgroundPlayback =
-           backgroundPlayback ?? createBackgroundPlaybackService() {
+           backgroundPlayback ??
+           createBackgroundPlaybackService(logger: logger) {
     _backgroundPlayback.setActionHandler(_handleBackgroundPlaybackAction);
   }
 
@@ -64,6 +73,7 @@ class AppController extends ChangeNotifier {
     4096 * mib,
   ];
 
+  final ClientLogService _log;
   final Future<SharedPreferences> Function() _preferencesLoader;
   final http.Client Function() _apiClientFactory;
   final http.Client Function() _sseClientFactory;
@@ -71,6 +81,8 @@ class AppController extends ChangeNotifier {
   final AudioEngineFactory _audioEngineFactory;
   final CacheDirectoryProvider _cacheDirectoryProvider;
   final BackgroundPlaybackService _backgroundPlayback;
+
+  ClientLogService get clientLogs => _log;
 
   SharedPreferences? _prefs;
   ApiClient? _api;
@@ -152,6 +164,10 @@ class AppController extends ChangeNotifier {
   int _prepareGeneration = 0;
   String? _prefetchingKey;
   String? _failedKey;
+  final Set<String> _failedTrackIds = <String>{};
+  bool _failureSkipPending = false;
+  String? _lastAppliedSkipTrackId;
+  int _playbackIntent = 0;
   bool _enginePlaying = false;
   double _localPosition = 0;
   double _localDuration = 0;
@@ -164,6 +180,8 @@ class AppController extends ChangeNotifier {
   bool _cacheClearing = false;
   bool _disposed = false;
   bool _backgroundPlaybackActive = false;
+  bool _backgroundPlaybackStopped = false;
+  bool _notificationPermissionWarned = false;
   DateTime? _lastBackgroundPlaybackUpdate;
 
   // --- Read-only state exposed to the UI -----------------------------------
@@ -325,7 +343,30 @@ class AppController extends ChangeNotifier {
     return 2048 * mib;
   }
 
+  /// Called when the app returns to the foreground. Re-syncs notification
+  /// state (retrying a foreground service start that may have been blocked
+  /// while backgrounded), re-checks notification permission and restores SSE.
+  void onAppResumed() {
+    if (_disposed) return;
+    if (_stage != AppStage.ready) return;
+    _log.info(ClientLogCategory.lifecycle, '应用回到前台');
+    unawaited(_requestNotificationPermission());
+    _syncBackgroundPlayback(force: true);
+    if (!_realtimeConnected) {
+      _startEvents();
+    }
+  }
+
   Future<void> initialize() async {
+    _log.info(
+      ClientLogCategory.lifecycle,
+      '客户端启动',
+      fields: <String, Object?>{
+        'version': kClientVersion,
+        'platform': Platform.operatingSystem,
+        'platform_version': Platform.operatingSystemVersion,
+      },
+    );
     try {
       _prefs = await _preferencesLoader();
       _savedServerUrl = _prefs?.getString(_kServerUrl) ?? '';
@@ -342,10 +383,21 @@ class AppController extends ChangeNotifier {
         _themeId = storedTheme;
         notifyListeners();
       }
+      _log.debug(
+        ClientLogCategory.app,
+        '已读取本地配置',
+        fields: <String, Object?>{
+          'server': _savedServerUrl.isEmpty ? '' : _savedServerUrl,
+          'has_session': _savedCookie.isNotEmpty,
+          'cache_limit_bytes': _cacheLimitBytes,
+          'theme': _themeId.storageValue,
+        },
+      );
 
       await _initializeAudioServices();
 
       if (_savedServerUrl.isEmpty) {
+        _log.info(ClientLogCategory.lifecycle, '尚未配置服务器地址，等待用户连接');
         _stage = AppStage.needServer;
         notifyListeners();
         return;
@@ -355,6 +407,7 @@ class AppController extends ChangeNotifier {
         baseUrl: _savedServerUrl,
         client: _apiClientFactory(),
         sseClientFactory: _sseClientFactory,
+        logger: _log,
         onUnauthorized: _handleUnauthorized,
         onSessionChanged: _handleSessionChanged,
       );
@@ -363,13 +416,31 @@ class AppController extends ChangeNotifier {
 
       final status = await api.authStatus();
       _authStatus = status;
+      _log.info(
+        ClientLogCategory.auth,
+        '启动时恢复会话状态',
+        fields: <String, Object?>{
+          'server': _savedServerUrl,
+          'authenticated': status.authenticated,
+          'configured': status.configured,
+          'lan': status.lan,
+        },
+      );
       if (status.authenticated) {
         await _enterApp();
       } else {
         _stage = AppStage.needAuth;
         notifyListeners();
       }
-    } catch (e) {
+    } catch (e, stackTrace) {
+      _log.error(
+        ClientLogCategory.app,
+        '客户端初始化失败: $e',
+        fields: <String, Object?>{
+          'server': _savedServerUrl,
+          'stack': stackTrace.toString(),
+        },
+      );
       _stage = AppStage.needServer;
       _bootError = _errorMessage(e, '连接服务器失败');
       notifyListeners();
@@ -387,10 +458,26 @@ class AppController extends ChangeNotifier {
           uriResolver: (raw) => _api?.absoluteUri(raw),
           headersProvider: () => _api?.authHeaders ?? const <String, String>{},
           maxBytes: _cacheLimitBytes,
+          logger: _log,
         );
         _cacheError = null;
-      } catch (e) {
+        _log.info(
+          ClientLogCategory.cache,
+          '音频缓存已就绪',
+          fields: <String, Object?>{
+            'directory': dir.path,
+            'max_bytes': _cache!.maxBytes,
+            'entries': _cache!.count,
+            'total_bytes': _cache!.totalBytes,
+          },
+        );
+      } catch (e, stackTrace) {
         _cacheError = '本地缓存不可用：${_errorMessage(e, '初始化失败')}';
+        _log.error(
+          ClientLogCategory.cache,
+          '音频缓存初始化失败: $_cacheError',
+          fields: <String, Object?>{'stack': stackTrace.toString()},
+        );
       }
     }
     if (_engine == null) {
@@ -405,8 +492,13 @@ class AppController extends ChangeNotifier {
         _engineSpectrumSub = engine.onSpectrum.listen((spectrum) {
           if (!_disposed) spectrumNotifier.value = spectrum;
         });
-      } catch (_) {
+      } catch (e, stackTrace) {
         // Browsing remains available even when no audio output exists.
+        _log.warn(
+          ClientLogCategory.audio,
+          '音频引擎初始化失败，本机播放不可用: $e',
+          fields: <String, Object?>{'stack': stackTrace.toString()},
+        );
       }
     }
   }
@@ -422,6 +514,11 @@ class AppController extends ChangeNotifier {
 
   Future<AuthStatus> connectToServer(String rawUrl) async {
     final normalized = ApiClient.normalizeBaseUrl(rawUrl);
+    _log.info(
+      ClientLogCategory.auth,
+      '开始连接服务器',
+      fields: <String, Object?>{'server': normalized},
+    );
     _bootError = null;
     final sameServer = normalized == _savedServerUrl;
     _cancelEvents();
@@ -432,6 +529,7 @@ class AppController extends ChangeNotifier {
       baseUrl: normalized,
       client: _apiClientFactory(),
       sseClientFactory: _sseClientFactory,
+      logger: _log,
       onUnauthorized: _handleUnauthorized,
       onSessionChanged: _handleSessionChanged,
     );
@@ -453,12 +551,27 @@ class AppController extends ChangeNotifier {
       if (asString(health['status']) != 'ok') {
         throw ApiError('该地址不是 MiniHomeMusic 服务', 0);
       }
+      _log.debug(
+        ClientLogCategory.network,
+        '服务器健康检查通过',
+        fields: <String, Object?>{'server': normalized},
+      );
 
       final status = await api.authStatus();
       _savedServerUrl = normalized;
       _authStatus = status;
       await _prefs?.setString(_kServerUrl, normalized);
       _bootError = null;
+      _log.info(
+        ClientLogCategory.auth,
+        '已连接服务器',
+        fields: <String, Object?>{
+          'server': normalized,
+          'authenticated': status.authenticated,
+          'configured': status.configured,
+          'lan': status.lan,
+        },
+      );
 
       if (status.authenticated) {
         await _enterApp();
@@ -467,7 +580,15 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
       return status;
-    } catch (e) {
+    } catch (e, stackTrace) {
+      _log.error(
+        ClientLogCategory.auth,
+        '连接服务器失败: ${_errorMessage(e, '连接服务器失败')}',
+        fields: <String, Object?>{
+          'server': normalized,
+          'stack': stackTrace.toString(),
+        },
+      );
       _stage = AppStage.needServer;
       _bootError = _errorMessage(e, '连接服务器失败');
       notifyListeners();
@@ -478,21 +599,58 @@ class AppController extends ChangeNotifier {
   Future<void> login(String username, String password) async {
     final api = _api;
     if (api == null) throw ApiError('请先连接服务器', 0);
-    final status = await api.login(username.trim(), password);
-    _authStatus = status;
-    _lastUsername = username.trim();
-    await _prefs?.setString(_kUsername, _lastUsername);
-    await _enterApp();
+    _log.info(
+      ClientLogCategory.auth,
+      '尝试登录',
+      fields: <String, Object?>{'username': username.trim()},
+    );
+    try {
+      final status = await api.login(username.trim(), password);
+      _authStatus = status;
+      _lastUsername = username.trim();
+      await _prefs?.setString(_kUsername, _lastUsername);
+      _log.info(
+        ClientLogCategory.auth,
+        '登录成功',
+        fields: <String, Object?>{'username': _lastUsername},
+      );
+      await _enterApp();
+    } catch (e) {
+      _log.warn(
+        ClientLogCategory.auth,
+        '登录失败: ${_errorMessage(e, '登录失败')}',
+        fields: <String, Object?>{'username': username.trim()},
+      );
+      rethrow;
+    }
   }
 
   Future<void> setup(String username, String password) async {
     final api = _api;
     if (api == null) throw ApiError('请先连接服务器', 0);
-    final status = await api.setup(username.trim(), password);
-    _authStatus = status;
-    _lastUsername = username.trim();
-    await _prefs?.setString(_kUsername, _lastUsername);
-    await _enterApp();
+    _log.info(
+      ClientLogCategory.auth,
+      '初始化管理员账号',
+      fields: <String, Object?>{'username': username.trim()},
+    );
+    try {
+      final status = await api.setup(username.trim(), password);
+      _authStatus = status;
+      _lastUsername = username.trim();
+      await _prefs?.setString(_kUsername, _lastUsername);
+      _log.info(
+        ClientLogCategory.auth,
+        '管理员账号创建成功',
+        fields: <String, Object?>{'username': _lastUsername},
+      );
+      await _enterApp();
+    } catch (e) {
+      _log.warn(
+        ClientLogCategory.auth,
+        '初始化管理员账号失败: ${_errorMessage(e, '初始化失败')}',
+      );
+      rethrow;
+    }
   }
 
   Future<void> _enterApp() async {
@@ -502,6 +660,18 @@ class AppController extends ChangeNotifier {
     _applyBootstrapData(boot);
     _stage = AppStage.ready;
     _bootError = null;
+    _log.info(
+      ClientLogCategory.lifecycle,
+      '进入主界面',
+      fields: <String, Object?>{
+        'server_version': boot.version,
+        'lan': boot.lan,
+        'bound': boot.bound,
+        'playlists': boot.library.playlists.length,
+        'favorites': boot.favorites.length,
+        'devices': boot.devices.devices.length,
+      },
+    );
 
     _applyPlayerState(boot.player, notify: false);
     if (boot.player.target == OutputTarget.speaker &&
@@ -511,14 +681,19 @@ class AppController extends ChangeNotifier {
       try {
         final state = await api.setTarget(OutputTarget.local);
         _applyPlayerState(state, notify: false);
-      } catch (_) {
+      } catch (e) {
         // Keep the server state when the reset cannot be performed.
+        _log.debug(
+          ClientLogCategory.playback,
+          '启动时将输出目标重置为本机播放失败: $e',
+        );
       }
     }
     notifyListeners();
 
     unawaited(_loadTracks(_selectedPlaylistId));
     unawaited(loadPlugins());
+    unawaited(_requestNotificationPermission());
     _startEvents();
   }
 
@@ -553,6 +728,7 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return status;
     } catch (e) {
+      _log.warn(ClientLogCategory.auth, '刷新账号状态失败: $e');
       _emitToast(_errorMessage(e, '刷新账号状态失败'), error: true);
       return null;
     }
@@ -582,6 +758,7 @@ class AppController extends ChangeNotifier {
       _emitToast('已刷新服务端状态');
       notifyListeners();
     } catch (e) {
+      _log.warn(ClientLogCategory.network, '刷新服务端状态失败: $e');
       _emitToast(_errorMessage(e, '刷新状态失败'), error: true);
     }
   }
@@ -594,9 +771,15 @@ class AppController extends ChangeNotifier {
       if (_devices.selectedDid.isNotEmpty) {
         _settings = _settings.copyWith(deviceDid: _devices.selectedDid);
       }
+      _log.info(
+        ClientLogCategory.library,
+        '设备列表已刷新',
+        fields: <String, Object?>{'devices': _devices.devices.length},
+      );
       _emitToast(_devices.devices.isEmpty ? '暂未发现小爱音箱' : '已刷新设备列表');
       notifyListeners();
     } catch (e) {
+      _log.warn(ClientLogCategory.library, '刷新设备失败: $e');
       _emitToast(_errorMessage(e, '刷新设备失败'), error: true);
     }
   }
@@ -606,7 +789,8 @@ class AppController extends ChangeNotifier {
     if (api != null) {
       try {
         await api.logout();
-      } catch (_) {
+      } catch (e) {
+        _log.debug(ClientLogCategory.auth, '服务端退出登录失败，继续清理本地会话: $e');
         api.clearSession();
       }
     }
@@ -619,6 +803,7 @@ class AppController extends ChangeNotifier {
             .copyWith(authenticated: false, clearSession: true);
     _stage = AppStage.needAuth;
     _bootError = null;
+    _log.info(ClientLogCategory.auth, '已退出登录');
     _emitToast('已退出登录');
     notifyListeners();
   }
@@ -628,7 +813,8 @@ class AppController extends ChangeNotifier {
     if (api != null) {
       try {
         await api.logoutAll();
-      } catch (_) {
+      } catch (e) {
+        _log.debug(ClientLogCategory.auth, '服务端退出全部设备失败，继续清理本地会话: $e');
         api.clearSession();
       }
     }
@@ -641,6 +827,7 @@ class AppController extends ChangeNotifier {
             .copyWith(authenticated: false, clearSession: true);
     _stage = AppStage.needAuth;
     _bootError = null;
+    _log.info(ClientLogCategory.auth, '已退出全部设备');
     _emitToast('已退出全部设备');
     notifyListeners();
   }
@@ -650,7 +837,8 @@ class AppController extends ChangeNotifier {
     if (api != null) {
       try {
         await api.logout();
-      } catch (_) {
+      } catch (e) {
+        _log.debug(ClientLogCategory.auth, '退出登录失败，继续断开服务器: $e');
         api.clearSession();
       }
       api.close();
@@ -668,6 +856,7 @@ class AppController extends ChangeNotifier {
     await _prefs?.setString(_kServerUrl, '');
     await _prefs?.setString(_kCookie, '');
     await _prefs?.setString(_kCsrf, '');
+    _log.info(ClientLogCategory.auth, '已断开服务器连接');
     notifyListeners();
   }
 
@@ -697,6 +886,7 @@ class AppController extends ChangeNotifier {
     _realtimeEverConnected = false;
     _volumeOverride = null;
     _failedKey = null;
+    _resetFailureTracking();
   }
 
   void _handleUnauthorized() {
@@ -712,6 +902,7 @@ class AppController extends ChangeNotifier {
               .copyWith(authenticated: false, clearSession: true);
       _stage = AppStage.needAuth;
       _bootError = null;
+      _log.warn(ClientLogCategory.auth, '登录状态已失效，已清除本地会话');
       _emitToast('登录状态已失效，请重新登录', error: true);
       notifyListeners();
     } finally {
@@ -726,6 +917,7 @@ class AppController extends ChangeNotifier {
     _realtimeConnected = false;
     _reconnectAttempt = 0;
     final generation = _eventsGeneration;
+    _log.info(ClientLogCategory.sse, '开始连接实时事件流');
     _connectEvents(generation);
   }
 
@@ -753,18 +945,29 @@ class AppController extends ChangeNotifier {
         onError: (Object error, StackTrace stackTrace) {
           if (generation != _eventsGeneration) return;
           if (error is ApiError && error.isUnauthorized) {
+            _log.warn(ClientLogCategory.sse, '实时事件流鉴权失败，需要重新登录');
             _handleUnauthorized();
             return;
           }
+          final message = error is ApiError ? error.message : '$error';
+          _log.warn(
+            ClientLogCategory.sse,
+            '实时事件流异常: $message',
+            fields: <String, Object?>{
+              if (error is ApiError && error.status > 0) 'status': error.status,
+            },
+          );
           _scheduleReconnect(generation);
         },
         onDone: () {
           if (generation != _eventsGeneration) return;
+          _log.debug(ClientLogCategory.sse, '实时事件流连接关闭');
           _scheduleReconnect(generation);
         },
         cancelOnError: true,
       );
-    } catch (_) {
+    } catch (e) {
+      _log.warn(ClientLogCategory.sse, '创建实时事件流失败: $e');
       _scheduleReconnect(generation);
     }
   }
@@ -774,6 +977,7 @@ class AppController extends ChangeNotifier {
     if (!_realtimeConnected) {
       _realtimeConnected = true;
       _realtimeEverConnected = true;
+      _log.info(ClientLogCategory.sse, '实时同步已连接');
       notifyListeners();
     }
   }
@@ -787,6 +991,11 @@ class AppController extends ChangeNotifier {
     if (_reconnectTimer != null) return;
     final seconds = min(15, 2 << min(_reconnectAttempt, 3));
     _reconnectAttempt = min(_reconnectAttempt + 1, 4);
+    _log.info(
+      ClientLogCategory.sse,
+      '实时同步断开，$seconds 秒后重连',
+      fields: <String, Object?>{'attempt': _reconnectAttempt},
+    );
     _reconnectTimer = Timer(Duration(seconds: seconds), () {
       _reconnectTimer = null;
       if (generation != _eventsGeneration || _stage != AppStage.ready) return;
@@ -799,7 +1008,12 @@ class AppController extends ChangeNotifier {
     Map<String, dynamic> json;
     try {
       json = decodeJsonMap(event.data);
-    } catch (_) {
+    } catch (e) {
+      _log.debug(
+        ClientLogCategory.sse,
+        '解析实时事件数据失败',
+        fields: <String, Object?>{'event': event.event, 'error': '$e'},
+      );
       return;
     }
     switch (event.event) {
@@ -831,6 +1045,11 @@ class AppController extends ChangeNotifier {
         notifyListeners();
         break;
       default:
+        _log.debug(
+          ClientLogCategory.sse,
+          '收到未知类型的实时事件',
+          fields: <String, Object?>{'event': event.event},
+        );
         break;
     }
   }
@@ -884,8 +1103,9 @@ class AppController extends ChangeNotifier {
     try {
       final favs = await api.favorites();
       _favorites = favs;
-    } catch (_) {
+    } catch (e) {
       // Keep the previous favorites if the refresh fails.
+      _log.debug(ClientLogCategory.library, '刷新收藏列表失败，保留原数据: $e');
     }
     _mediaMetaRevision += 1;
     if (!_tracksLoading) {
@@ -932,9 +1152,30 @@ class AppController extends ChangeNotifier {
           : response.tracks.length;
       _tracksError = null;
       _syncTrackMediaMetadata();
+      _log.debug(
+        ClientLogCategory.library,
+        '曲库歌曲列表已加载',
+        fields: <String, Object?>{
+          'playlist_id': playlistId,
+          'count': _tracks.length,
+          'total': _tracksTotal,
+        },
+      );
     } catch (e) {
       if (seq != _tracksRequestSeq || _disposed) return;
-      if (silent) return;
+      if (silent) {
+        _log.debug(
+          ClientLogCategory.library,
+          '后台刷新曲库歌曲失败: $e',
+          fields: <String, Object?>{'playlist_id': playlistId},
+        );
+        return;
+      }
+      _log.warn(
+        ClientLogCategory.library,
+        '加载曲库歌曲失败: ${_errorMessage(e, '加载歌曲失败')}',
+        fields: <String, Object?>{'playlist_id': playlistId},
+      );
       _tracks = const <Track>[];
       _tracksTotal = 0;
       _tracksError = _errorMessage(e, '加载歌曲失败');
@@ -961,7 +1202,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       await _api?.refreshLibrary();
+      _log.info(ClientLogCategory.library, '已请求服务端重新扫描曲库');
     } catch (e) {
+      _log.warn(
+        ClientLogCategory.library,
+        '刷新曲库失败: ${_errorMessage(e, '刷新曲库失败')}',
+      );
       _libraryStatus = LibraryStatus(
         scanning: false,
         tracks: _libraryStatus.tracks,
@@ -1175,6 +1421,7 @@ class AppController extends ChangeNotifier {
       _emitToast(adding ? '已加入收藏' : '已取消收藏');
       notifyListeners();
     } catch (e) {
+      _log.warn(ClientLogCategory.library, '收藏操作失败: $e');
       _emitToast(_errorMessage(e, '收藏操作失败'), error: true);
     }
   }
@@ -1190,8 +1437,9 @@ class AppController extends ChangeNotifier {
     try {
       _plugins = await api.listPlugins();
       notifyListeners();
-    } catch (_) {
+    } catch (e) {
       // Plugin loading is optional for the main UI.
+      _log.debug(ClientLogCategory.library, '加载 MusicFree 插件列表失败: $e');
     }
   }
 
@@ -1218,7 +1466,22 @@ class AppController extends ChangeNotifier {
       if (seq != _searchRequestSeq) return;
       _searchQuery = response.query.isEmpty ? text : response.query;
       _searchResults = response.results;
+      _log.info(
+        ClientLogCategory.search,
+        '在线搜索完成',
+        fields: <String, Object?>{
+          'query': text,
+          'source': _searchSource,
+          'results': response.results.length,
+          'warnings': response.warnings.length,
+        },
+      );
       if (response.warnings.isNotEmpty) {
+        _log.warn(
+          ClientLogCategory.search,
+          '在线搜索部分来源失败: ${response.warnings.join('；')}',
+          fields: <String, Object?>{'query': text, 'source': _searchSource},
+        );
         _emitToast(
           '部分来源搜索失败：${response.warnings.join('；')}',
           error: true,
@@ -1226,6 +1489,11 @@ class AppController extends ChangeNotifier {
       }
     } catch (e) {
       if (seq != _searchRequestSeq) return;
+      _log.warn(
+        ClientLogCategory.search,
+        '在线搜索失败: ${_errorMessage(e, '在线搜索失败')}',
+        fields: <String, Object?>{'query': text, 'source': _searchSource},
+      );
       _searchResults = const <Track>[];
       _emitToast(_errorMessage(e, '在线搜索失败'), error: true);
     } finally {
@@ -1256,20 +1524,44 @@ class AppController extends ChangeNotifier {
   Future<DownloadResponse> downloadTrack(Track track, String dir) async {
     final api = _api;
     if (api == null) throw ApiError('尚未连接服务器', 0);
-    final response = await api.downloadTrack(track, dir);
-    final location = response.relativePath.isNotEmpty
-        ? response.relativePath
-        : (response.directory.isNotEmpty ? response.directory : dir);
-    _emitToast('已下载到 $location');
-    unawaited(_reloadLibraryData());
-    return response;
+    try {
+      final response = await api.downloadTrack(track, dir);
+      final location = response.relativePath.isNotEmpty
+          ? response.relativePath
+          : (response.directory.isNotEmpty ? response.directory : dir);
+      _log.info(
+        ClientLogCategory.search,
+        '下载歌曲到服务端成功',
+        fields: <String, Object?>{
+          'track_id': track.id,
+          'title': track.title,
+          'directory': location,
+        },
+      );
+      _emitToast('已下载到 $location');
+      unawaited(_reloadLibraryData());
+      return response;
+    } catch (e) {
+      _log.error(
+        ClientLogCategory.search,
+        '下载歌曲失败: ${_errorMessage(e, '下载失败')}',
+        fields: <String, Object?>{'track_id': track.id, 'title': track.title},
+      );
+      rethrow;
+    }
   }
 
   // --- Playback controls ---------------------------------------------------
 
   void _applyPlayerState(PlayerState next, {bool notify = true}) {
     final previous = _player;
+    final previousQueueKey = previous.queue.map((track) => track.id).join('\u0000');
+    final nextQueueKey = next.queue.map((track) => track.id).join('\u0000');
     _player = next;
+    if (previousQueueKey != nextQueueKey) {
+      _resetFailureTracking();
+    }
+    if (next.playing) _backgroundPlaybackStopped = false;
     if (next.track?.id != previous.track?.id ||
         next.playToken != previous.playToken ||
         next.track == null) {
@@ -1301,7 +1593,25 @@ class AppController extends ChangeNotifier {
       _failedKey = null;
     } else {
       final key = _playbackKey(next);
-      if (key != _loadedKey && key != _preparingKey && key != _failedKey) {
+      final knownFailed = _failedTrackIds.contains(track.id);
+      if (knownFailed) {
+        _failedKey = key;
+        if (_loadedKey != null || _preparingKey != null || _enginePlaying) {
+          _invalidatePreparation();
+          _loadedKey = null;
+          _loadedPath = null;
+          _loadedMime = null;
+          _loadedFromCache = false;
+          _preparingKey = null;
+          _preparingTrack = null;
+          _preparingReceived = 0;
+          _preparingTotal = null;
+          _enginePlaying = false;
+          _localPosition = 0;
+          _localDuration = 0;
+          unawaited(_stopEngine());
+        }
+      } else if (key != _loadedKey && key != _preparingKey && key != _failedKey) {
         _startPreparation(next, key);
       } else if (key == _loadedKey) {
         if (next.playing) {
@@ -1324,7 +1634,8 @@ class AppController extends ChangeNotifier {
 
     if (next.target == OutputTarget.local &&
         next.track != null &&
-        next.playing) {
+        next.playing &&
+        !_failedTrackIds.contains(next.track!.id)) {
       _prefetchNextTrack(next);
     }
     _updateProgressNotifier();
@@ -1348,14 +1659,23 @@ class AppController extends ChangeNotifier {
     }
     final nextTrack = queue[nextIndex];
     if (nextTrack.id == state.track?.id) return;
+    if (_failedTrackIds.contains(nextTrack.id)) return;
     final key = cache.cacheKeyFor(nextTrack);
     if (cache.isCached(nextTrack) || _prefetchingKey == key) return;
     _prefetchingKey = key;
     unawaited(() async {
       try {
         await cache.ensureCached(nextTrack);
-      } catch (_) {
+      } catch (e) {
         // Prefetch failures are intentionally silent.
+        _log.debug(
+          ClientLogCategory.cache,
+          '预缓存下一首歌曲失败: $e',
+          fields: <String, Object?>{
+            'track_id': nextTrack.id,
+            'title': nextTrack.title,
+          },
+        );
       } finally {
         if (_prefetchingKey == key) _prefetchingKey = null;
       }
@@ -1366,6 +1686,12 @@ class AppController extends ChangeNotifier {
     final track = state.track;
     if (track == null) return '';
     return '${track.id}|${state.playToken}|${track.streamUrl}';
+  }
+
+  void _resetFailureTracking() {
+    _failedTrackIds.clear();
+    _lastAppliedSkipTrackId = null;
+    _playbackIntent += 1;
   }
 
   void _invalidatePreparation() {
@@ -1393,6 +1719,16 @@ class AppController extends ChangeNotifier {
     _preparingReceived = 0;
     _preparingTotal = null;
     _lastCacheNotify = DateTime.fromMillisecondsSinceEpoch(0);
+    _log.info(
+      ClientLogCategory.playback,
+      '开始准备本机播放',
+      fields: <String, Object?>{
+        'track_id': track.id,
+        'title': track.title,
+        'position': state.position,
+        'target': _player.target.wireName,
+      },
+    );
     _syncBackgroundPlayback(force: true);
     unawaited(_prepareTrack(track, key, generation));
   }
@@ -1459,6 +1795,7 @@ class AppController extends ChangeNotifier {
           _localDuration = track.duration;
           _lastSyncAt = DateTime.now();
           streamStarted = true;
+          _failedTrackIds.clear();
           final latest = _player;
           if (latest.target == OutputTarget.local &&
               _playbackKey(latest) == key &&
@@ -1474,8 +1811,13 @@ class AppController extends ChangeNotifier {
           }
           notifyListeners();
           return true;
-        } catch (_) {
+        } catch (e) {
           streamStarted = false;
+          _log.debug(
+            ClientLogCategory.audio,
+            '流式播放启动失败，回退到完整文件播放: $e',
+            fields: <String, Object?>{'track_id': track.id},
+          );
           return false;
         }
       }
@@ -1525,6 +1867,18 @@ class AppController extends ChangeNotifier {
           _playbackKey(_player) != key) {
         return;
       }
+      _log.info(
+        ClientLogCategory.playback,
+        '音频资源已就绪',
+        fields: <String, Object?>{
+          'track_id': track.id,
+          'title': track.title,
+          'cache_hit': result.cacheHit,
+          'stream_started': streamStarted,
+          'content_type': result.entry.contentType,
+          'size': result.entry.size,
+        },
+      );
 
       if (streamStarted && engine is StreamingAudioEngine) {
         await engine.endStream();
@@ -1566,6 +1920,7 @@ class AppController extends ChangeNotifier {
           ? null
           : result.entry.contentType;
       _loadedFromCache = result.cacheHit;
+      _failedTrackIds.clear();
       _preparingKey = null;
       _preparingTrack = null;
       _preparingReceived = 0;
@@ -1603,18 +1958,31 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       if (generation != _prepareGeneration) return;
       if (e is CacheDownloadException && e.aborted) {
+        _log.debug(
+          ClientLogCategory.playback,
+          '播放准备已取消',
+          fields: <String, Object?>{'track_id': track.id, 'title': track.title},
+        );
         _clearPreparationState(key);
         _failedKey = key;
         notifyListeners();
         return;
       }
       if (e is CacheDownloadException && e.statusCode == 401) {
+        _log.warn(
+          ClientLogCategory.playback,
+          '播放鉴权失效，需要重新登录',
+          fields: <String, Object?>{'track_id': track.id, 'title': track.title},
+        );
         _clearPreparationState(key);
         _api?.clearSession();
         _handleUnauthorized();
         return;
       }
-      _handlePlaybackFailure(key, _errorMessage(e, '无法播放《${track.title}》'));
+      _handlePlaybackFailure(
+        key,
+        '无法播放《${track.title}》：${_errorMessage(e, '音频不可用')}',
+      );
     } finally {
       _syncBackgroundPlayback(force: true);
     }
@@ -1631,6 +1999,16 @@ class AppController extends ChangeNotifier {
 
   void _handlePlaybackFailure(String key, String message) {
     if (_disposed) return;
+    final track = _player.track;
+    _log.error(
+      ClientLogCategory.playback,
+      '播放失败: $message',
+      fields: <String, Object?>{
+        if (track != null) 'track_id': track.id,
+        if (track != null) 'title': track.title,
+        'target': _player.target.wireName,
+      },
+    );
     _invalidatePreparation();
     _clearPreparationState(key);
     _loadedKey = null;
@@ -1639,23 +2017,165 @@ class AppController extends ChangeNotifier {
     _loadedFromCache = false;
     _enginePlaying = false;
     _failedKey = key;
+    if (track != null) {
+      _failedTrackIds.add(track.id);
+    }
     _emitToast(message, error: true);
-    _syncBackgroundPlayback(force: true);
     notifyListeners();
+
+    final api = _api;
+    final queueIds = _player.queue.map((entry) => entry.id).toSet();
+    if (queueIds.isEmpty && track != null) {
+      queueIds.add(track.id);
+    }
+    final hasOtherTracks = queueIds.any(
+      (id) => !_failedTrackIds.contains(id),
+    );
+    if (api != null && track != null && hasOtherTracks) {
+      _log.info(
+        ClientLogCategory.playback,
+        '当前歌曲播放失败，转为尝试下一首',
+        fields: <String, Object?>{
+          'failed_track_id': track.id,
+          'title': track.title,
+          'queue_length': _player.queue.length,
+        },
+      );
+      _queueFailureSkip();
+      return;
+    }
+    if (api != null && track != null && queueIds.isNotEmpty) {
+      _log.warn(
+        ClientLogCategory.playback,
+        '队列中所有歌曲均无法播放，停止自动跳过',
+        fields: <String, Object?>{
+          'failed_count': _failedTrackIds.length,
+          'queue_length': _player.queue.length,
+        },
+      );
+    }
+    _syncBackgroundPlayback(force: true);
     if (_player.target == OutputTarget.local &&
-        _player.track != null &&
+        track != null &&
         _playbackKey(_player) == key &&
         _player.playing) {
       unawaited(_pauseServerAfterFailure());
     }
   }
 
+  void _queueFailureSkip() {
+    if (_disposed || _failureSkipPending) return;
+    unawaited(_processFailureSkip());
+  }
+
+  Future<void> _processFailureSkip() async {
+    if (_failureSkipPending || _disposed) return;
+    final api = _api;
+    if (api == null) return;
+    _failureSkipPending = true;
+    final intent = _playbackIntent;
+    try {
+      while (!_disposed &&
+          intent == _playbackIntent &&
+          _stage == AppStage.ready) {
+        _lastAppliedSkipTrackId = null;
+        final outcome = await _advanceToNextPlayable(api, intent);
+        if (outcome != _FailureSkipOutcome.applied) {
+          return;
+        }
+        final appliedId = _lastAppliedSkipTrackId;
+        if (appliedId == null || !_failedTrackIds.contains(appliedId)) {
+          return;
+        }
+        _log.debug(
+          ClientLogCategory.playback,
+          '刚切换到的歌曲也播放失败，继续尝试后续歌曲',
+          fields: <String, Object?>{'track_id': appliedId},
+        );
+      }
+    } catch (e) {
+      if (_disposed) return;
+      _log.error(
+        ClientLogCategory.playback,
+        '播放失败后自动切换下一首失败: $e',
+      );
+      _emitToast(_errorMessage(e, '自动切换下一首失败'), error: true);
+      await _pauseServerAfterFailure();
+    } finally {
+      _failureSkipPending = false;
+      _lastAppliedSkipTrackId = null;
+    }
+  }
+
+  Future<_FailureSkipOutcome> _advanceToNextPlayable(
+    ApiClient api,
+    int intent,
+  ) async {
+    if (_failedTrackIds.isEmpty) return _FailureSkipOutcome.invalidated;
+    final uniqueQueueIds = _player.queue.map((entry) => entry.id).toSet();
+    final attempts = max(3, uniqueQueueIds.length * 2 + 1);
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      if (_disposed ||
+          intent != _playbackIntent ||
+          _stage != AppStage.ready ||
+          !identical(_api, api)) {
+        return _FailureSkipOutcome.invalidated;
+      }
+      final state = await api.next(auto: false);
+      if (_disposed ||
+          intent != _playbackIntent ||
+          _stage != AppStage.ready ||
+          !identical(_api, api)) {
+        return _FailureSkipOutcome.invalidated;
+      }
+      final nextTrack = state.track;
+      if (nextTrack == null || !state.playing) {
+        _log.info(
+          ClientLogCategory.playback,
+          '播放队列已到末尾，停止自动跳过',
+        );
+        _applyPlayerState(state);
+        return _FailureSkipOutcome.stopped;
+      }
+      if (_failedTrackIds.contains(nextTrack.id)) {
+        _log.debug(
+          ClientLogCategory.playback,
+          '跳过本次已失败的歌曲',
+          fields: <String, Object?>{
+            'track_id': nextTrack.id,
+            'title': nextTrack.title,
+            'attempt': attempt + 1,
+          },
+        );
+        continue;
+      }
+      _applyPlayerState(state);
+      _lastAppliedSkipTrackId = nextTrack.id;
+      _log.info(
+        ClientLogCategory.playback,
+        '播放失败后已自动切换到下一首',
+        fields: <String, Object?>{
+          'track_id': nextTrack.id,
+          'title': nextTrack.title,
+        },
+      );
+      return _FailureSkipOutcome.applied;
+    }
+    _log.warn(
+      ClientLogCategory.playback,
+      '跳过失败歌曲后仍未找到可播放的下一首',
+    );
+    await _pauseServerAfterFailure();
+    return _FailureSkipOutcome.stopped;
+  }
+
   Future<void> _pauseServerAfterFailure() async {
     try {
       final state = await _api?.pause();
       if (state != null && !_disposed) _applyPlayerState(state);
-    } catch (_) {
+    } catch (e) {
       // Ignore; the failure toast is already visible.
+      _log.debug(ClientLogCategory.playback, '播放失败后暂停服务端状态失败: $e');
     }
   }
 
@@ -1673,6 +2193,7 @@ class AppController extends ChangeNotifier {
     _localPosition = 0;
     _localDuration = 0;
     _failedKey = null;
+    _resetFailureTracking();
     unawaited(_stopEngine());
     if (resetState) {
       _player = PlayerState.empty;
@@ -1685,8 +2206,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> _resumeLoaded(String key) async {
     final engine = _engine;
+    final title = _player.track?.title ?? '当前歌曲';
     if (engine == null) {
-      _handlePlaybackFailure(key, '当前设备不支持音频播放');
+      _handlePlaybackFailure(key, '无法播放《$title》：当前设备不支持音频播放');
       return;
     }
     _enginePlaying = true;
@@ -1705,7 +2227,7 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       if (_loadedKey != key) return;
       _enginePlaying = false;
-      _handlePlaybackFailure(key, _errorMessage(e, '音频播放失败'));
+      _handlePlaybackFailure(key, '无法播放《$title》：${_errorMessage(e, '音频播放失败')}');
     }
   }
 
@@ -1713,27 +2235,34 @@ class AppController extends ChangeNotifier {
     try {
       await _engine?.pause();
       if (resetToZero) await _engine?.seek(Duration.zero);
-    } catch (_) {
+    } catch (e) {
       // Pausing errors are non-fatal; the next state change can retry.
+      _log.debug(ClientLogCategory.audio, '暂停音频引擎失败: $e');
     }
   }
 
   Future<void> _stopEngine() async {
     try {
       await _engine?.stop();
-    } catch (_) {}
+    } catch (e) {
+      _log.debug(ClientLogCategory.audio, '停止音频引擎失败: $e');
+    }
   }
 
   Future<void> _seekEngine(Duration position) async {
     try {
       await _engine?.seek(position);
-    } catch (_) {}
+    } catch (e) {
+      _log.debug(ClientLogCategory.audio, '调整音频进度失败: $e');
+    }
   }
 
   Future<void> _setEngineVolume(double volume) async {
     try {
       await _engine?.setVolume(volume);
-    } catch (_) {}
+    } catch (e) {
+      _log.debug(ClientLogCategory.audio, '设置音频引擎音量失败: $e');
+    }
   }
 
   void _onEnginePosition(Duration position) {
@@ -1753,6 +2282,14 @@ class AppController extends ChangeNotifier {
     if (_loadedKey == null || _player.target != OutputTarget.local) return;
     if (!_player.playing) return;
     _enginePlaying = false;
+    _log.debug(
+      ClientLogCategory.playback,
+      '本机音频播放完成，准备自动切歌',
+      fields: <String, Object?>{
+        if (_player.track != null) 'track_id': _player.track!.id,
+        if (_player.track != null) 'title': _player.track!.title,
+      },
+    );
     unawaited(_handleAutoNext());
   }
 
@@ -1764,9 +2301,11 @@ class AppController extends ChangeNotifier {
       final state = await _api?.next(auto: true);
       if (state != null && !_disposed) {
         _applyPlayerState(state);
+        _log.debug(ClientLogCategory.playback, '自动切歌成功');
       }
     } catch (e) {
       if (!_disposed) {
+        _log.error(ClientLogCategory.playback, '自动切歌失败: $e');
         _emitToast(_errorMessage(e, '自动切歌失败'), error: true);
         final key = _loadedKey;
         if (key != null) _failedKey = key;
@@ -1782,6 +2321,7 @@ class AppController extends ChangeNotifier {
     if (queue.isEmpty) return;
     final api = _api;
     if (api == null) return;
+    _resetFailureTracking();
     final safeIndex = index.clamp(0, queue.length - 1);
     var target = effectiveSelectionTarget;
     var deviceDid = _devices.selectedDid.isNotEmpty
@@ -1798,9 +2338,21 @@ class AppController extends ChangeNotifier {
     if (target == OutputTarget.local) {
       _primeBackgroundPlayback(queue[safeIndex]);
     }
+    final requestedTrack = queue[safeIndex];
+    _log.info(
+      ClientLogCategory.playback,
+      '请求播放歌曲',
+      fields: <String, Object?>{
+        'track_id': requestedTrack.id,
+        'title': requestedTrack.title,
+        'target': target.wireName,
+        'queue_length': queue.length,
+        'index': safeIndex,
+      },
+    );
     try {
       final state = await api.play(
-        track: queue[safeIndex],
+        track: requestedTrack,
         queue: queue,
         index: safeIndex,
         target: target,
@@ -1808,6 +2360,15 @@ class AppController extends ChangeNotifier {
       );
       _applyPlayerState(state);
     } catch (e) {
+      _log.error(
+        ClientLogCategory.playback,
+        '播放请求失败: ${_errorMessage(e, '播放失败')}',
+        fields: <String, Object?>{
+          'track_id': requestedTrack.id,
+          'title': requestedTrack.title,
+          'target': target.wireName,
+        },
+      );
       _syncBackgroundPlayback(force: true);
       _emitToast(_errorMessage(e, '播放失败'), error: true);
     }
@@ -1817,6 +2378,7 @@ class AppController extends ChangeNotifier {
     if (list.isEmpty) return;
     final api = _api;
     if (api == null) return;
+    _resetFailureTracking();
     final desiredMode = shuffle
         ? PlayMode.shuffle
         : (_settings.playlistPlayMode == 'repeat_all'
@@ -1831,6 +2393,7 @@ class AppController extends ChangeNotifier {
       final startIndex = randomStart ? Random().nextInt(list.length) : 0;
       await playTrack(list, startIndex);
     } catch (e) {
+      _log.error(ClientLogCategory.playback, '播放列表失败: $e');
       _emitToast(_errorMessage(e, '播放失败'), error: true);
     }
   }
@@ -1838,21 +2401,40 @@ class AppController extends ChangeNotifier {
   Future<void> playPause() async {
     final api = _api;
     if (api == null) return;
-    try {
-      if (_player.track == null) {
-        final list = filteredTracks.isNotEmpty ? filteredTracks : _tracks;
-        if (list.isNotEmpty) {
-          await playTrack(list, 0);
-        } else {
-          _emitToast('先从曲库或在线搜歌里选一首歌吧');
-        }
-        return;
+    if (_player.track == null) {
+      final list = filteredTracks.isNotEmpty ? filteredTracks : _tracks;
+      if (list.isNotEmpty) {
+        await playTrack(list, 0);
+      } else {
+        _emitToast('先从曲库或在线搜歌里选一首歌吧');
       }
-      if (_player.playing) {
-        _applyPlayerState(await api.pause());
-        return;
-      }
+      return;
+    }
+    if (_player.playing) {
+      await _pausePlayback();
+    } else {
+      await _resumePlayback();
+    }
+  }
 
+  Future<void> _pausePlayback() async {
+    final api = _api;
+    if (api == null) return;
+    _resetFailureTracking();
+    try {
+      _applyPlayerState(await api.pause());
+    } catch (e) {
+      _log.warn(ClientLogCategory.playback, '暂停播放失败: $e');
+      _emitToast(_errorMessage(e, '播放控制失败'), error: true);
+    }
+  }
+
+  Future<void> _resumePlayback() async {
+    final api = _api;
+    if (api == null) return;
+    _resetFailureTracking();
+    try {
+      _backgroundPlaybackStopped = false;
       _failedKey = null;
       if (_player.target == OutputTarget.local) {
         final duration = displayDuration;
@@ -1865,13 +2447,15 @@ class AppController extends ChangeNotifier {
           try {
             final state = await api.seek(0);
             _applyPlayerState(state);
-          } catch (_) {
+          } catch (e) {
             // Resume still works if seek is rejected.
+            _log.debug(ClientLogCategory.playback, '恢复播放前重置进度失败: $e');
           }
         }
       }
       _applyPlayerState(await api.resume());
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '恢复播放失败: $e');
       _emitToast(_errorMessage(e, '播放控制失败'), error: true);
     }
   }
@@ -1879,9 +2463,11 @@ class AppController extends ChangeNotifier {
   Future<void> next() async {
     final api = _api;
     if (api == null) return;
+    _resetFailureTracking();
     try {
       _applyPlayerState(await api.next(auto: false));
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '切到下一首失败: $e');
       _emitToast(_errorMessage(e, '切歌失败'), error: true);
     }
   }
@@ -1889,9 +2475,11 @@ class AppController extends ChangeNotifier {
   Future<void> previous() async {
     final api = _api;
     if (api == null) return;
+    _resetFailureTracking();
     try {
       _applyPlayerState(await api.prev());
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '切到上一首失败: $e');
       _emitToast(_errorMessage(e, '切歌失败'), error: true);
     }
   }
@@ -1899,9 +2487,14 @@ class AppController extends ChangeNotifier {
   Future<void> stop() async {
     final api = _api;
     if (api == null) return;
+    _resetFailureTracking();
+    _backgroundPlaybackStopped = true;
     try {
       _applyPlayerState(await api.stop());
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '停止播放失败: $e');
+      _backgroundPlaybackStopped = false;
+      _syncBackgroundPlayback(force: true);
       _emitToast(_errorMessage(e, '停止播放失败'), error: true);
     }
   }
@@ -1912,6 +2505,7 @@ class AppController extends ChangeNotifier {
     try {
       _applyPlayerState(await api.setMode(_player.mode.next));
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '切换播放模式失败: $e');
       _emitToast(_errorMessage(e, '切换播放模式失败'), error: true);
     }
   }
@@ -1927,6 +2521,7 @@ class AppController extends ChangeNotifier {
     final clamped = duration > 0
         ? seconds.clamp(0.0, duration)
         : max(0.0, seconds);
+    _resetFailureTracking();
     _localPosition = clamped;
     _failedKey = null;
     _updateProgressNotifier();
@@ -1937,6 +2532,7 @@ class AppController extends ChangeNotifier {
     try {
       _applyPlayerState(await api.seek(clamped));
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '调整播放进度失败: $e');
       _emitToast(_errorMessage(e, '调整进度失败'), error: true);
     }
   }
@@ -1962,6 +2558,7 @@ class AppController extends ChangeNotifier {
         if (seq != _volumeSeq) return;
         _volumeOverride = null;
         notifyListeners();
+        _log.warn(ClientLogCategory.playback, '设置音量失败: $e');
         _emitToast(_errorMessage(e, '设置音量失败'), error: true);
       }
     });
@@ -2002,12 +2599,21 @@ class AppController extends ChangeNotifier {
         (target == OutputTarget.local || did == (_player.deviceDid ?? ''))) {
       return;
     }
+    _resetFailureTracking();
     try {
       final state = await api.setTarget(
         target,
         deviceDid: target == OutputTarget.speaker ? did : '',
       );
       _applyPlayerState(state);
+      _log.info(
+        ClientLogCategory.playback,
+        '切换输出目标成功',
+        fields: <String, Object?>{
+          'target': target.wireName,
+          if (did.isNotEmpty) 'device_did': did,
+        },
+      );
       if (target == OutputTarget.speaker) {
         String name = '小爱音箱';
         for (final device in _devices.devices) {
@@ -2021,24 +2627,29 @@ class AppController extends ChangeNotifier {
         _emitToast('已切换为本机播放');
       }
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '切换输出设备失败: $e');
       _emitToast(_errorMessage(e, '切换输出设备失败'), error: true);
     }
   }
 
   Future<void> removeFromQueue(int index) async {
+    _resetFailureTracking();
     try {
       final state = await _api?.removeFromQueue(index);
       if (state != null) _applyPlayerState(state);
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '移除队列歌曲失败: $e');
       _emitToast(_errorMessage(e, '移除队列歌曲失败'), error: true);
     }
   }
 
   Future<void> clearQueue() async {
+    _resetFailureTracking();
     try {
       final state = await _api?.clearQueue();
       if (state != null) _applyPlayerState(state);
     } catch (e) {
+      _log.warn(ClientLogCategory.playback, '清空队列失败: $e');
       _emitToast(_errorMessage(e, '清空队列失败'), error: true);
     }
   }
@@ -2099,6 +2710,8 @@ class AppController extends ChangeNotifier {
 
   void _primeBackgroundPlayback(Track track) {
     if (_disposed || _stage != AppStage.ready) return;
+    _backgroundPlaybackStopped = false;
+    unawaited(_requestNotificationPermission());
     _backgroundPlaybackActive = true;
     _lastBackgroundPlaybackUpdate = DateTime.now();
     unawaited(
@@ -2119,13 +2732,35 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Future<void> _requestNotificationPermission() async {
+    if (_disposed) return;
+    BackgroundNotificationPermission status;
+    try {
+      status = await _backgroundPlayback.requestNotificationPermission();
+    } catch (e) {
+      _log.debug(ClientLogCategory.background, '请求通知权限失败: $e');
+      return;
+    }
+    if (_disposed) return;
+    if (status == BackgroundNotificationPermission.denied &&
+        !_notificationPermissionWarned) {
+      _notificationPermissionWarned = true;
+      _log.warn(
+        ClientLogCategory.background,
+        '未开启通知权限，通知栏和锁屏播放控制可能无法显示',
+      );
+      _emitToast('未开启通知权限，通知栏和锁屏播放控制可能无法显示', error: true);
+    }
+  }
+
   void _syncBackgroundPlayback({bool force = false}) {
     if (_disposed) return;
     final track = _player.track;
     final active =
         _stage == AppStage.ready &&
         _player.target == OutputTarget.local &&
-        track != null;
+        track != null &&
+        !_backgroundPlaybackStopped;
     if (!active) {
       if (_backgroundPlaybackActive) {
         _backgroundPlaybackActive = false;
@@ -2169,10 +2804,11 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     switch (action) {
       case 'play':
-        if (!_player.playing) await playPause();
+        _backgroundPlaybackStopped = false;
+        await _resumePlayback();
         break;
       case 'pause':
-        if (_player.playing) await playPause();
+        await _pausePlayback();
         break;
       case 'toggle':
         await playPause();
@@ -2187,6 +2823,7 @@ class AppController extends ChangeNotifier {
         if (positionSeconds != null) await seek(positionSeconds);
         break;
       case 'stop':
+        _backgroundPlaybackStopped = true;
         await stop();
         await _backgroundPlayback.stop();
         _backgroundPlaybackActive = false;
@@ -2200,10 +2837,22 @@ class AppController extends ChangeNotifier {
     if (cache == null || _cacheClearing) return;
     _cacheClearing = true;
     notifyListeners();
+    _log.info(
+      ClientLogCategory.cache,
+      '用户清理本机音频缓存',
+      fields: <String, Object?>{'entries': cache.count},
+    );
     try {
       await cache.clear();
       _loadedFromCache = false;
       _emitToast('本机音频缓存已清理');
+    } catch (e, stackTrace) {
+      _log.error(
+        ClientLogCategory.cache,
+        '清理本机音频缓存失败: $e',
+        fields: <String, Object?>{'stack': stackTrace.toString()},
+      );
+      rethrow;
     } finally {
       _cacheClearing = false;
       notifyListeners();
@@ -2214,19 +2863,34 @@ class AppController extends ChangeNotifier {
     final cache = _cache;
     if (cache == null) return;
     if (_loadedKey == key) _loadedFromCache = false;
-    await cache.remove(key);
+    try {
+      await cache.remove(key);
+    } catch (e) {
+      _log.error(ClientLogCategory.cache, '删除缓存条目失败: $e');
+      rethrow;
+    }
     notifyListeners();
   }
 
   Future<void> setTheme(AppThemeId id) async {
     if (_themeId == id) return;
     _themeId = id;
+    _log.info(
+      ClientLogCategory.ui,
+      '切换界面主题',
+      fields: <String, Object?>{'theme': id.storageValue},
+    );
     notifyListeners();
     await _prefs?.setString(_kTheme, id.storageValue);
   }
 
   Future<void> setCacheLimit(int bytes) async {
     _cacheLimitBytes = bytes;
+    _log.info(
+      ClientLogCategory.cache,
+      '修改缓存空间上限',
+      fields: <String, Object?>{'limit_bytes': bytes},
+    );
     await _prefs?.setInt(_kCacheLimit, bytes);
     await _cache?.setMaxBytes(bytes);
     notifyListeners();
@@ -2243,6 +2907,9 @@ class AppController extends ChangeNotifier {
 
   void _emitToast(String message, {bool error = false}) {
     if (_disposed || _toastController.isClosed) return;
+    if (error) {
+      _log.warn(ClientLogCategory.ui, '用户错误提示：$message');
+    }
     _toastController.add(ToastEvent(message, error: error));
   }
 
@@ -2258,6 +2925,7 @@ class AppController extends ChangeNotifier {
 
   void prepareForExit() {
     if (_disposed) return;
+    _log.info(ClientLogCategory.lifecycle, '应用准备退出');
     _backgroundPlayback.setActionHandler(null);
     unawaited(_backgroundPlayback.stop());
     _reconnectTimer?.cancel();
@@ -2284,6 +2952,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _log.debug(ClientLogCategory.lifecycle, '释放 AppController');
     _backgroundPlayback.setActionHandler(null);
     unawaited(_backgroundPlayback.stop());
     _reconnectTimer?.cancel();

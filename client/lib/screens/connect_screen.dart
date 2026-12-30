@@ -7,6 +7,7 @@ import '../theme.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/common.dart';
 import '../widgets/hero_backdrop.dart';
+import 'client_log_view.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key, required this.controller});
@@ -178,6 +179,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
     return error.toString().replaceFirst('Exception: ', '');
   }
 
+  void _openClientLogs() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ClientLogView(log: widget.controller.clientLogs),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -303,7 +312,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     : const Icon(Icons.link_rounded, size: 19),
                 label: Text(_busy ? '正在连接…' : '连接服务器'),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                  onPressed: _openClientLogs,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                  label: const Text('查看客户端日志'),
+                ),
+              ),
+              const SizedBox(height: 8),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
@@ -563,7 +581,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       : (configured ? '登录' : '创建管理员并进入'),
                 ),
               ),
-              const SizedBox(height: 13),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                  onPressed: _openClientLogs,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                  label: const Text('查看客户端日志'),
+                ),
+              ),
+              const SizedBox(height: 8),
               Text(
                 configured
                     ? '管理员账号保存在服务端，请妥善保管；连续输错密码可能会被暂时限制登录。'
