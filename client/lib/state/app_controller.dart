@@ -12,10 +12,12 @@ import '../app_info.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/audio_cache.dart';
+import '../services/audio_diagnostics.dart';
 import '../services/audio_engine.dart';
 import '../services/background_playback.dart';
 import '../services/client_log.dart';
 import '../theme.dart';
+import '../utils/format.dart';
 
 enum AppStage { booting, needServer, needAuth, ready }
 
@@ -1538,7 +1540,7 @@ class AppController extends ChangeNotifier {
           'directory': location,
         },
       );
-      _emitToast('已下载到 $location');
+      _emitToast('已下载到 ${hideMediaFileExtension(location)}');
       unawaited(_reloadLibraryData());
       return response;
     } catch (e) {
@@ -1757,6 +1759,10 @@ class AppController extends ChangeNotifier {
             normalized.contains('ogg') ||
             normalized.contains('opus');
         if (!streamable) return false;
+        final firstBytes = firstChunk is Uint8List
+            ? firstChunk
+            : Uint8List.fromList(firstChunk);
+        if (looksLikeOggOpus(firstBytes)) return false;
         if (_player.target != OutputTarget.local ||
             _player.track == null ||
             _playbackKey(_player) != key) {
@@ -1822,7 +1828,7 @@ class AppController extends ChangeNotifier {
         }
       }
 
-      final result = await cache.ensureCached(
+      var result = await cache.ensureCached(
         track,
         onProgress: (received, total) {
           if (generation != _prepareGeneration || _preparingKey != key) return;
@@ -1898,14 +1904,81 @@ class AppController extends ChangeNotifier {
         return;
       }
 
-      await engine.stop();
-      await engine.setVolume(displayVolume / 100);
-      await engine.setSource(
-        result.path,
-        mimeType: result.entry.contentType.isEmpty
-            ? null
-            : result.entry.contentType,
-      );
+      Future<void> loadFileSource(CacheResult candidate) async {
+        await engine.stop();
+        await engine.setVolume(displayVolume / 100);
+        await engine.setSource(
+          candidate.path,
+          mimeType: candidate.entry.contentType.isEmpty
+              ? null
+              : candidate.entry.contentType,
+        );
+      }
+
+      try {
+        await loadFileSource(result);
+      } catch (e, stackTrace) {
+        if (generation != _prepareGeneration || _preparingKey != key) return;
+        final loadError = _errorMessage(e, '音频不可用');
+        _log.warn(
+          ClientLogCategory.playback,
+          '音频文件无法加载: $loadError',
+          fields: <String, Object?>{
+            'track_id': track.id,
+            'title': track.title,
+            'cache_hit': result.cacheHit,
+            'file': result.path.split(RegExp(r'[\\/]')).last,
+            'content_type': result.entry.contentType,
+            'size': result.entry.size,
+            'stack': stackTrace.toString(),
+          },
+        );
+        if (!result.cacheHit) {
+          await cache.remove(result.entry.key);
+          rethrow;
+        }
+        _log.info(
+          ClientLogCategory.playback,
+          '缓存音频无法加载，删除后重新下载',
+          fields: <String, Object?>{
+            'track_id': track.id,
+            'title': track.title,
+            'cache_key': result.entry.key,
+            'error': loadError,
+          },
+        );
+        await cache.remove(result.entry.key);
+        if (generation != _prepareGeneration || _preparingKey != key) return;
+        if (_player.target != OutputTarget.local ||
+            _player.track == null ||
+            _playbackKey(_player) != key) {
+          return;
+        }
+        result = await cache.ensureCached(track);
+        if (generation != _prepareGeneration || _preparingKey != key) return;
+        if (_player.target != OutputTarget.local ||
+            _player.track == null ||
+            _playbackKey(_player) != key) {
+          return;
+        }
+        try {
+          await loadFileSource(result);
+        } catch (retryError) {
+          await cache.remove(result.entry.key);
+          _log.error(
+            ClientLogCategory.playback,
+            '重新下载的音频仍无法加载: ${_errorMessage(retryError, '音频不可用')}',
+            fields: <String, Object?>{
+              'track_id': track.id,
+              'title': track.title,
+              'file': result.path.split(RegExp(r'[\\/]')).last,
+              'content_type': result.entry.contentType,
+              'size': result.entry.size,
+            },
+          );
+          rethrow;
+        }
+      }
 
       if (generation != _prepareGeneration || _preparingKey != key) return;
       if (_player.target != OutputTarget.local ||

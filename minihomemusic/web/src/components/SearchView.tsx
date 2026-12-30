@@ -3,7 +3,7 @@ import { api } from '../api'
 import type { PlayerState, PluginInfo, Track } from '../types'
 import { CoverArt } from './CoverArt'
 import { IconDownload, IconHeart, IconHeartFilled, IconPlay, IconSearch } from '../icons'
-import { artistOrFallback, cx, formatTime } from '../utils'
+import { artistOrFallback, cx, formatTime, hideMediaFileExtension } from '../utils'
 
 interface SearchViewProps {
   player: PlayerState
@@ -177,7 +177,7 @@ export function SearchView({
     setDownloadError('')
     try {
       const result = await api.downloadTrack(downloadTrack, targetDir)
-      const location = [result.directory, result.filename].filter(Boolean).join('/')
+      const location = hideMediaFileExtension([result.directory, result.filename].filter(Boolean).join('/'))
       setDownloadTrack(null)
       onToast('success', `已下载到「${location || result.filename}」`)
     } catch (err) {

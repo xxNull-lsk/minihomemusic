@@ -74,6 +74,34 @@ func (s *Server) handleLibraryCoverUpdate(w http.ResponseWriter, r *http.Request
 	})
 }
 
+func (s *Server) resolveSongLyrics(ctx context.Context, source, remoteID string) (string, int, error) {
+	source = strings.TrimSpace(source)
+	if strings.HasPrefix(source, "plugin:") {
+		mgr := s.getPlugins()
+		if mgr == nil {
+			return "", http.StatusServiceUnavailable, errors.New("插件系统不可用")
+		}
+		pluginID := strings.TrimPrefix(source, "plugin:")
+		lyrics, err := mgr.GetLyric(ctx, pluginID, remoteID)
+		if err != nil {
+			return "", http.StatusBadGateway, err
+		}
+		return lyrics, http.StatusOK, nil
+	}
+	enhancer, err := s.mediaEnhancer()
+	if err != nil {
+		return "", http.StatusServiceUnavailable, err
+	}
+	if source == "" {
+		source = online.SourceNetease
+	}
+	lyrics, err := enhancer.SongLyrics(ctx, source, remoteID)
+	if err != nil {
+		return "", http.StatusBadGateway, err
+	}
+	return lyrics, http.StatusOK, nil
+}
+
 func (s *Server) handleLibraryLyricsDownload(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		TrackID  string `json:"track_id"`
@@ -105,47 +133,46 @@ func (s *Server) handleLibraryLyricsDownload(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	source := strings.TrimSpace(body.Source)
-	if strings.HasPrefix(source, "plugin:") {
-		mgr := s.getPlugins()
-		if mgr == nil {
-			writeError(w, http.StatusServiceUnavailable, "插件系统不可用")
-			return
-		}
-		pluginID := strings.TrimPrefix(source, "plugin:")
-		lyrics, err := mgr.GetLyric(r.Context(), pluginID, remoteID)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		if err := lib.SaveLyrics(trackID, lyrics); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		s.logger.Info("通过插件下载并保存歌曲歌词", "track_id", trackID, "title", track.Title, "plugin_id", pluginID, "remote_id", remoteID)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":     true,
-			"lyrics": lyrics,
-		})
-		return
-	}
-	enhancer, err := s.mediaEnhancer()
+	lyrics, status, err := s.resolveSongLyrics(r.Context(), source, remoteID)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	if source == "" {
-		source = online.SourceNetease
-	}
-	lyrics, err := enhancer.SongLyrics(r.Context(), source, remoteID)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, status, err.Error())
 		return
 	}
 	if err := lib.SaveLyrics(trackID, lyrics); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.logger.Info("下载并保存歌曲歌词", "track_id", trackID, "title", track.Title, "remote_id", remoteID)
+	if strings.HasPrefix(source, "plugin:") {
+		pluginID := strings.TrimPrefix(source, "plugin:")
+		s.logger.Info("通过插件下载并保存歌曲歌词", "track_id", trackID, "title", track.Title, "plugin_id", pluginID, "remote_id", remoteID)
+	} else {
+		s.logger.Info("下载并保存歌曲歌词", "track_id", trackID, "title", track.Title, "remote_id", remoteID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"lyrics": lyrics,
+	})
+}
+
+func (s *Server) handleLibraryLyricsPreview(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RemoteID string `json:"remote_id"`
+		Source   string `json:"source"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+		return
+	}
+	remoteID := strings.TrimSpace(body.RemoteID)
+	if remoteID == "" {
+		writeError(w, http.StatusBadRequest, "缺少歌词来源歌曲 ID")
+		return
+	}
+	lyrics, status, err := s.resolveSongLyrics(r.Context(), body.Source, remoteID)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"lyrics": lyrics,

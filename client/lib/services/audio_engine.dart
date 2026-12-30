@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:audioplayers/audioplayers.dart' as audioplayers;
 import 'package:flutter_soloud/flutter_soloud.dart';
 
+import 'audio_diagnostics.dart';
 import 'client_log.dart';
 
 /// Real-time audio spectrum snapshot from the playback engine.
@@ -46,6 +48,17 @@ abstract class StreamingAudioEngine implements AudioEngine {
   Future<void> endStream();
 }
 
+/// Thrown when a local audio file cannot be decoded by any available backend.
+class AudioFileLoadException implements Exception {
+  const AudioFileLoadException(this.message, {this.cause});
+
+  final String message;
+  final Object? cause;
+
+  @override
+  String toString() => message;
+}
+
 class SoLoudAudioEngine implements StreamingAudioEngine {
   SoLoudAudioEngine._(this._log);
 
@@ -75,6 +88,12 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
   final Stopwatch _streamClock = Stopwatch();
   Duration _streamPositionBase = Duration.zero;
   Duration _pendingSeek = Duration.zero;
+
+  audioplayers.AudioPlayer? _fallbackPlayer;
+  StreamSubscription<Duration>? _fallbackPositionSub;
+  StreamSubscription<Duration>? _fallbackDurationSub;
+  StreamSubscription<void>? _fallbackCompleteSub;
+  bool _usingFallback = false;
 
   static Future<SoLoudAudioEngine> create({ClientLogService? logger}) async {
     final log = logger ?? ClientLogService.instance;
@@ -125,6 +144,7 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
 
   void _pollPosition() {
     if (_disposed) return;
+    if (_usingFallback) return;
     if (_streaming) {
       final position = _streamPositionBase +
           (_playing ? _streamClock.elapsed : Duration.zero);
@@ -143,7 +163,7 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
   }
 
   void _pollSpectrum() {
-    if (_disposed || !_playing || _spectrum.isClosed) return;
+    if (_disposed || _usingFallback || !_playing || _spectrum.isClosed) return;
     if (!_spectrum.hasListener) return;
     final data = _audioData;
     if (data == null) return;
@@ -178,6 +198,61 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
     } catch (_) {}
   }
 
+  Future<audioplayers.AudioPlayer> _ensureFallbackPlayer() async {
+    final existing = _fallbackPlayer;
+    if (existing != null) return existing;
+    final player = audioplayers.AudioPlayer();
+    try {
+      await player.setReleaseMode(audioplayers.ReleaseMode.stop);
+    } catch (_) {}
+    try {
+      await player.setVolume(_volume);
+    } catch (_) {}
+    _fallbackPositionSub = player.onPositionChanged.listen((position) {
+      if (!_usingFallback || _disposed || _position.isClosed) return;
+      _position.add(position);
+    });
+    _fallbackDurationSub = player.onDurationChanged.listen((duration) {
+      if (!_usingFallback || _disposed || duration <= Duration.zero) return;
+      if (!_duration.isClosed) _duration.add(duration);
+    });
+    _fallbackCompleteSub = player.onPlayerComplete.listen((_) {
+      if (!_usingFallback || _disposed) return;
+      _playing = false;
+      if (!_complete.isClosed) _complete.add(null);
+    });
+    _fallbackPlayer = player;
+    return player;
+  }
+
+  Future<void> _resetFallbackSource() async {
+    _usingFallback = false;
+    final player = _fallbackPlayer;
+    if (player == null) return;
+    try {
+      await player.stop();
+    } catch (_) {}
+  }
+
+  Future<void> _disposeFallback() async {
+    _usingFallback = false;
+    final positionSub = _fallbackPositionSub;
+    final durationSub = _fallbackDurationSub;
+    final completeSub = _fallbackCompleteSub;
+    _fallbackPositionSub = null;
+    _fallbackDurationSub = null;
+    _fallbackCompleteSub = null;
+    await positionSub?.cancel();
+    await durationSub?.cancel();
+    await completeSub?.cancel();
+    final player = _fallbackPlayer;
+    _fallbackPlayer = null;
+    if (player == null) return;
+    try {
+      await player.dispose();
+    } catch (_) {}
+  }
+
   @override
   Future<void> setSource(String path, {String? mimeType}) async {
     _playing = false;
@@ -193,47 +268,112 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
       } catch (_) {}
     }
     await _disposeSource();
+    await _resetFallbackSource();
     _pendingSeek = Duration.zero;
-    final AudioSource source;
+    final diagnostics = await AudioFileDiagnostics.inspect(path);
+
+    AudioSource? source;
+    Object? soloudError;
+    StackTrace? soloudStack;
     try {
       source = await SoLoud.instance.loadFile(path);
     } catch (e, stackTrace) {
-      _log.error(
+      soloudError = e;
+      soloudStack = stackTrace;
+    }
+    if (source != null) {
+      if (_disposed) {
+        try {
+          await SoLoud.instance.disposeSource(source);
+        } catch (_) {}
+        return;
+      }
+      _usingFallback = false;
+      _source = source;
+      var durationMs = 0;
+      try {
+        final length = SoLoud.instance.getLength(source);
+        durationMs = length.inMilliseconds;
+        if (length > Duration.zero && !_duration.isClosed) {
+          _duration.add(length);
+        }
+      } catch (_) {}
+      _log.debug(
         ClientLogCategory.audio,
-        '加载音频文件失败: $e',
+        '音频源已加载',
         fields: <String, Object?>{
-          'file': path.split(RegExp(r'[\\/]')).last,
+          ...diagnostics.toLogFields(),
           'mime_type': mimeType,
-          'stack': stackTrace.toString(),
+          'duration_ms': durationMs,
         },
       );
-      rethrow;
-    }
-    if (_disposed) {
-      try {
-        await SoLoud.instance.disposeSource(source);
-      } catch (_) {}
+      _listenSourceEvents(source);
       return;
     }
-    _source = source;
-    var durationMs = 0;
-    try {
-      final length = SoLoud.instance.getLength(source);
-      durationMs = length.inMilliseconds;
-      if (length > Duration.zero && !_duration.isClosed) {
-        _duration.add(length);
-      }
-    } catch (_) {}
-    _log.debug(
+
+    _log.warn(
       ClientLogCategory.audio,
-      '音频源已加载',
+      'SoLoud 加载音频失败，尝试系统播放器回退: $soloudError',
       fields: <String, Object?>{
-        'file': path.split(RegExp(r'[\\/]')).last,
+        ...diagnostics.toLogFields(),
         'mime_type': mimeType,
-        'duration_ms': durationMs,
+        'stack': soloudStack?.toString(),
       },
     );
-    _listenSourceEvents(source);
+    if (_disposed) return;
+
+    audioplayers.AudioPlayer? player;
+    try {
+      player = await _ensureFallbackPlayer();
+      _usingFallback = true;
+      await player.setSourceDeviceFile(path, mimeType: mimeType);
+      await player.setVolume(_volume);
+      if (_disposed) {
+        try {
+          await player.stop();
+        } catch (_) {}
+        _usingFallback = false;
+        return;
+      }
+      var durationMs = 0;
+      try {
+        final duration = await player.getDuration();
+        durationMs = duration?.inMilliseconds ?? 0;
+        if (duration != null &&
+            duration > Duration.zero &&
+            !_duration.isClosed) {
+          _duration.add(duration);
+        }
+      } catch (_) {}
+      _log.info(
+        ClientLogCategory.audio,
+        '已使用系统播放器回退加载音频',
+        fields: <String, Object?>{
+          ...diagnostics.toLogFields(),
+          'mime_type': mimeType,
+          'duration_ms': durationMs,
+        },
+      );
+      return;
+    } catch (fallbackError, fallbackStack) {
+      _usingFallback = false;
+      final reason = diagnostics.looksLikeText
+          ? '服务器返回的不是音频内容'
+          : '音频格式不受支持或文件已损坏';
+      _log.error(
+        ClientLogCategory.audio,
+        '加载音频文件失败: $reason',
+        fields: <String, Object?>{
+          ...diagnostics.toLogFields(),
+          'mime_type': mimeType,
+          'soloud_error': '$soloudError',
+          'fallback_error': '$fallbackError',
+          'soloud_stack': soloudStack?.toString(),
+          'fallback_stack': fallbackStack.toString(),
+        },
+      );
+      throw AudioFileLoadException(reason, cause: soloudError);
+    }
   }
 
   void _listenSourceEvents(AudioSource source) {
@@ -258,6 +398,20 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
   @override
   Future<void> resume() async {
     if (_disposed) return;
+    if (_usingFallback) {
+      final player = _fallbackPlayer;
+      if (player == null) return;
+      await player.resume();
+      if (_disposed) {
+        try {
+          await player.stop();
+        } catch (_) {}
+        _playing = false;
+        return;
+      }
+      _playing = true;
+      return;
+    }
     final handle = _handle;
     if (handle != null) {
       try {
@@ -292,6 +446,13 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
 
   @override
   Future<void> pause() async {
+    if (_usingFallback) {
+      _playing = false;
+      try {
+        await _fallbackPlayer?.pause();
+      } catch (_) {}
+      return;
+    }
     if (_streaming && _playing) {
       _streamPositionBase += _streamClock.elapsed;
       _streamClock.stop();
@@ -309,6 +470,14 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
 
   @override
   Future<void> stop() async {
+    if (_usingFallback) {
+      _playing = false;
+      _pendingSeek = Duration.zero;
+      try {
+        await _fallbackPlayer?.stop();
+      } catch (_) {}
+      return;
+    }
     _playing = false;
     _pendingSeek = Duration.zero;
     if (_streaming) {
@@ -328,6 +497,12 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
   @override
   Future<void> seek(Duration position) async {
     final target = position.isNegative ? Duration.zero : position;
+    if (_usingFallback) {
+      try {
+        await _fallbackPlayer?.seek(target);
+      } catch (_) {}
+      return;
+    }
     if (_streaming) {
       _streamPositionBase = target;
       _streamClock.reset();
@@ -359,6 +534,12 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
   @override
   Future<void> setVolume(double volume) async {
     _volume = volume < 0 ? 0.0 : (volume > 1 ? 1.0 : volume);
+    if (_usingFallback) {
+      try {
+        await _fallbackPlayer?.setVolume(_volume);
+      } catch (_) {}
+      return;
+    }
     final handle = _handle;
     if (handle == null) return;
     try {
@@ -383,6 +564,7 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
       } catch (_) {}
     }
     await _disposeSource();
+    await _resetFallbackSource();
     _pendingSeek = Duration.zero;
     final source = SoLoud.instance.setBufferStream(
       maxBufferSizeBytes: 128 << 20,
@@ -453,9 +635,23 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
     _spectrumTimer = null;
     _playing = false;
     _streaming = false;
+    _usingFallback = false;
     _streamClock.stop();
     _handle = null;
     _source = null;
+    _fallbackPositionSub?.cancel();
+    _fallbackDurationSub?.cancel();
+    _fallbackCompleteSub?.cancel();
+    _fallbackPositionSub = null;
+    _fallbackDurationSub = null;
+    _fallbackCompleteSub = null;
+    final fallback = _fallbackPlayer;
+    _fallbackPlayer = null;
+    if (fallback != null) {
+      unawaited(
+        fallback.dispose().then((_) {}, onError: (Object _) {}),
+      );
+    }
     try {
       SoLoud.instance.deinit();
     } catch (_) {}
@@ -468,6 +664,7 @@ class SoLoudAudioEngine implements StreamingAudioEngine {
     _positionTimer?.cancel();
     _spectrumTimer?.cancel();
     _playing = false;
+    await _disposeFallback();
     final handle = _handle;
     _handle = null;
     if (handle != null) {

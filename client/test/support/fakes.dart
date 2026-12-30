@@ -46,7 +46,12 @@ Track makeLocalTrack(String id, String title, {double duration = 200}) {
   );
 }
 
-Track makeOnlineTrack(String id, String title, {String source = 'netease'}) {
+Track makeOnlineTrack(
+  String id,
+  String title, {
+  String source = 'netease',
+  String cover = '',
+}) {
   return Track(
     id: id,
     type: 'online',
@@ -57,6 +62,7 @@ Track makeOnlineTrack(String id, String title, {String source = 'netease'}) {
     artist: '在线歌手',
     album: '在线专辑',
     duration: 180,
+    cover: cover,
     streamUrl:
         '/api/stream/online?source=${source == 'netease' ? 'netease' : 'netease'}&id=${id.split(':').last}',
   );
@@ -223,6 +229,17 @@ class FakeServer {
   List<PluginInfo> plugins = <PluginInfo>[];
   String searchWarnings = '';
   String lyricsText = '';
+  final Map<String, String> savedLyrics = <String, String>{};
+  final Map<String, String> previewLyrics = <String, String>{};
+  final Map<String, String> previewLyricsErrors = <String, String>{};
+  int previewLyricsCalls = 0;
+  final List<Map<String, String>> previewLyricsRequests =
+      <Map<String, String>>[];
+  int lyricsDownloadCalls = 0;
+  final List<Map<String, String>> lyricsDownloadRequests =
+      <Map<String, String>>[];
+  int coverUpdateCalls = 0;
+  String? coverUpdateError;
   String username = 'admin';
   String webPassword = 'password123';
   int loginCalls = 0;
@@ -1095,7 +1112,93 @@ class FakeServer {
       if (id.isEmpty) {
         return _json(<String, dynamic>{'error': '歌曲不存在'}, status: 404);
       }
-      return _json(<String, dynamic>{'lyrics': lyricsText});
+      return _json(<String, dynamic>{
+        'lyrics': savedLyrics[id] ?? lyricsText,
+      });
+    }
+    if (path == '/api/library/lyrics/preview' && method == 'POST') {
+      final body = asJsonMap(jsonDecode(bodyText));
+      final remoteId = asString(body['remote_id']).trim();
+      final rawSource = asString(body['source']).trim();
+      final source = rawSource.isEmpty ? 'netease' : rawSource;
+      previewLyricsCalls += 1;
+      previewLyricsRequests.add(<String, String>{
+        'remote_id': remoteId,
+        'source': source,
+      });
+      if (remoteId.isEmpty) {
+        return _json(<String, dynamic>{
+          'error': '缺少歌词来源歌曲 ID',
+        }, status: 400);
+      }
+      final key = '$source:$remoteId';
+      final error = previewLyricsErrors[key];
+      if (error != null) {
+        return _json(<String, dynamic>{'error': error}, status: 502);
+      }
+      return _json(<String, dynamic>{
+        'ok': true,
+        'lyrics': previewLyrics[key] ?? '预览歌词：$key',
+      });
+    }
+    if (path == '/api/library/lyrics' && method == 'POST') {
+      final body = asJsonMap(jsonDecode(bodyText));
+      final trackId = asString(body['track_id']).trim();
+      final remoteId = asString(body['remote_id']).trim();
+      final rawSource = asString(body['source']).trim();
+      final source = rawSource.isEmpty ? 'netease' : rawSource;
+      lyricsDownloadCalls += 1;
+      lyricsDownloadRequests.add(<String, String>{
+        'track_id': trackId,
+        'remote_id': remoteId,
+        'source': source,
+      });
+      if (trackId.isEmpty) {
+        return _json(<String, dynamic>{'error': '缺少歌曲 ID'}, status: 400);
+      }
+      if (remoteId.isEmpty) {
+        return _json(<String, dynamic>{
+          'error': '缺少歌词来源歌曲 ID',
+        }, status: 400);
+      }
+      final key = '$source:$remoteId';
+      final error = previewLyricsErrors[key];
+      if (error != null) {
+        return _json(<String, dynamic>{'error': error}, status: 502);
+      }
+      final lyrics = previewLyrics[key] ?? lyricsText;
+      savedLyrics[trackId] = lyrics;
+      return _json(<String, dynamic>{'ok': true, 'lyrics': lyrics});
+    }
+    if (path == '/api/library/cover' && method == 'POST') {
+      final body = asJsonMap(jsonDecode(bodyText));
+      final trackId = asString(body['track_id']).trim();
+      final url = asString(body['url']).trim();
+      coverUpdateCalls += 1;
+      if (trackId.isEmpty) {
+        return _json(<String, dynamic>{'error': '缺少歌曲 ID'}, status: 400);
+      }
+      if (url.isEmpty) {
+        return _json(<String, dynamic>{'error': '缺少封面地址'}, status: 400);
+      }
+      final error = coverUpdateError;
+      if (error != null) {
+        return _json(<String, dynamic>{'error': error}, status: 400);
+      }
+      final index = tracks.indexWhere((track) => track.id == trackId);
+      if (index < 0) {
+        return _json(<String, dynamic>{'error': '歌曲不存在'}, status: 404);
+      }
+      if (!tracks[index].isLocal) {
+        return _json(<String, dynamic>{
+          'error': '仅支持本地歌曲修改封面',
+        }, status: 400);
+      }
+      final cover = '/api/library/cover?id=$trackId&v=$coverUpdateCalls';
+      final updated = Map<String, dynamic>.from(tracks[index].toJson())
+        ..['cover'] = cover;
+      tracks[index] = Track.fromJson(updated);
+      return _json(<String, dynamic>{'ok': true, 'cover': cover});
     }
     if (path == '/api/library/refresh' && method == 'POST') {
       return _json(<String, dynamic>{'started': true}, status: 202);
@@ -1433,6 +1536,7 @@ class FakeAudioEngine implements AudioEngine {
   int pauseCalls = 0;
   int stopCalls = 0;
   int resumeFailuresRemaining = 0;
+  int setSourceFailuresRemaining = 0;
   bool disposed = false;
 
   @override
@@ -1451,6 +1555,10 @@ class FakeAudioEngine implements AudioEngine {
   Future<void> setSource(String path, {String? mimeType}) async {
     sourcePaths.add(path);
     mimeTypes.add(mimeType);
+    if (setSourceFailuresRemaining > 0) {
+      setSourceFailuresRemaining -= 1;
+      throw StateError('模拟音频文件加载失败');
+    }
   }
 
   @override

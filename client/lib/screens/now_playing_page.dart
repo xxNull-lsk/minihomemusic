@@ -56,8 +56,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                       children: <Widget>[
                         _NowPlayingQueueButton(
                           controller: controller,
-                          onTap: () =>
-                              _scaffoldKey.currentState?.openDrawer(),
+                          onTap: () => _scaffoldKey.currentState?.openDrawer(),
                         ),
                         const Expanded(
                           child: Center(
@@ -83,9 +82,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                       ],
                     ),
                   ),
-                  Expanded(
-                    child: _NowPlayingContent(controller: controller),
-                  ),
+                  Expanded(child: _NowPlayingContent(controller: controller)),
                 ],
               ),
             ),
@@ -105,16 +102,35 @@ class _NowPlayingContent extends StatefulWidget {
   State<_NowPlayingContent> createState() => _NowPlayingContentState();
 }
 
-class _NowPlayingContentState extends State<_NowPlayingContent> {
-  _NowPlayingVisual _visual = _NowPlayingVisual.cover;
-  double _horizontalDragDx = 0;
+class _NowPlayingContentState extends State<_NowPlayingContent>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(
+      length: _NowPlayingVisual.values.length,
+      vsync: this,
+    );
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
 
   void _stepVisual(int delta) {
     final values = _NowPlayingVisual.values;
-    final current = values.indexOf(_visual);
-    final next = ((current + delta) % values.length + values.length) %
-        values.length;
-    setState(() => _visual = values[next]);
+    var next = (_tabController.index + delta) % values.length;
+    if (next < 0) next += values.length;
+    if (next == _tabController.index) return;
+    _tabController.animateTo(
+      next,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _handlePointerSignal(PointerSignalEvent event) {
@@ -124,26 +140,6 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
         : event.scrollDelta.dx;
     if (delta == 0) return;
     _stepVisual(delta > 0 ? 1 : -1);
-  }
-
-  void _handleHorizontalDragStart(DragStartDetails details) {
-    _horizontalDragDx = 0;
-  }
-
-  void _handleHorizontalDragUpdate(DragUpdateDetails details) {
-    _horizontalDragDx += details.delta.dx;
-  }
-
-  void _handleHorizontalDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
-    final byVelocity = velocity.abs() >= 120;
-    final byDistance = _horizontalDragDx.abs() >= 40;
-    if (byVelocity) {
-      _stepVisual(velocity < 0 ? 1 : -1);
-    } else if (byDistance) {
-      _stepVisual(_horizontalDragDx < 0 ? 1 : -1);
-    }
-    _horizontalDragDx = 0;
   }
 
   @override
@@ -159,92 +155,100 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
         final favorite = controller.isFavorite(track);
         return Listener(
           onPointerSignal: _handlePointerSignal,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragStart: _handleHorizontalDragStart,
-            onHorizontalDragUpdate: _handleHorizontalDragUpdate,
-            onHorizontalDragEnd: _handleHorizontalDragEnd,
-            onHorizontalDragCancel: () => _horizontalDragDx = 0,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Center(
-                    child: _VisualSwitcher(
-                      visual: _visual,
-                      onChanged: (value) => setState(() => _visual = value),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Expanded(child: _buildVisual(context, track)),
-                  const SizedBox(height: 12),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Center(child: _VisualSwitcher(controller: _tabController)),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabController,
                     children: <Widget>[
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              track.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: pinDisplayStyle(
-                                size: 22,
-                                color: Colors.white,
-                              ),
+                      for (final visual in _NowPlayingVisual.values)
+                        KeyedSubtree(
+                          key: ValueKey<_NowPlayingVisual>(visual),
+                          child: _buildVisual(context, track, visual),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            track.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: pinDisplayStyle(
+                              size: 22,
+                              color: Colors.white,
                             ),
-                            const SizedBox(height: 5),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            track.artistLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 14,
+                            ),
+                          ),
+                          if (track.album.trim().isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 3),
                             Text(
-                              track.artistLabel,
+                              track.album,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 14,
+                                color: Colors.white38,
+                                fontSize: 12,
                               ),
                             ),
-                            if (track.album.trim().isNotEmpty) ...<Widget>[
-                              const SizedBox(height: 3),
-                              Text(
-                                track.album,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white38,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
                           ],
-                        ),
+                        ],
                       ),
-                      IconButton(
-                        onPressed: () => controller.toggleFavorite(track),
-                        tooltip: favorite ? '取消收藏' : '加入收藏',
-                        icon: Icon(
-                          favorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          color: favorite
-                              ? context.appColors.favorite
-                              : Colors.white70,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  PlayerProgressBar(controller: controller, dark: true),
-                  const SizedBox(height: 2),
-                  Center(
-                    child: TransportControls(
-                      controller: controller,
-                      playButtonSize: 56,
                     ),
+                    IconButton(
+                      onPressed: () => controller.toggleFavorite(track),
+                      tooltip: favorite ? '取消收藏' : '加入收藏',
+                      icon: Icon(
+                        favorite
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: favorite
+                            ? context.appColors.favorite
+                            : Colors.white70,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () =>
+                          showTrackInfoDialog(context, controller, track),
+                      tooltip: '查看歌曲详情',
+                      icon: const Icon(
+                        Icons.info_outline_rounded,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                PlayerProgressBar(controller: controller, dark: true),
+                const SizedBox(height: 2),
+                Center(
+                  child: TransportControls(
+                    controller: controller,
+                    playButtonSize: 56,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         );
@@ -284,8 +288,12 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
     );
   }
 
-  Widget _buildVisual(BuildContext context, Track track) {
-    switch (_visual) {
+  Widget _buildVisual(
+    BuildContext context,
+    Track track,
+    _NowPlayingVisual visual,
+  ) {
+    switch (visual) {
       case _NowPlayingVisual.cover:
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -337,90 +345,77 @@ class _NowPlayingContentState extends State<_NowPlayingContent> {
 }
 
 class _VisualSwitcher extends StatelessWidget {
-  const _VisualSwitcher({required this.visual, required this.onChanged});
+  const _VisualSwitcher({required this.controller});
 
-  final _NowPlayingVisual visual;
-  final ValueChanged<_NowPlayingVisual> onChanged;
+  final TabController controller;
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final available = MediaQuery.sizeOf(context).width - 72;
+    final width = math.min(264.0, math.max(180.0, available));
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _VisualOption(
-            icon: Icons.album_rounded,
-            label: '封面',
-            selected: visual == _NowPlayingVisual.cover,
-            onTap: () => onChanged(_NowPlayingVisual.cover),
+      child: SizedBox(
+        width: width,
+        child: TabBar(
+          controller: controller,
+          labelColor: colors.onAmber,
+          unselectedLabelColor: Colors.white70,
+          labelPadding: EdgeInsets.zero,
+          labelStyle: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
           ),
-          _VisualOption(
-            icon: Icons.lyrics_rounded,
-            label: '歌词',
-            selected: visual == _NowPlayingVisual.lyrics,
-            onTap: () => onChanged(_NowPlayingVisual.lyrics),
+          unselectedLabelStyle: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
           ),
-          _VisualOption(
-            icon: Icons.equalizer_rounded,
-            label: '特效',
-            selected: visual == _NowPlayingVisual.effects,
-            onTap: () => onChanged(_NowPlayingVisual.effects),
+          indicator: BoxDecoration(
+            color: colors.amber,
+            borderRadius: BorderRadius.circular(999),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _VisualOption extends StatelessWidget {
-  const _VisualOption({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = context.appColors.amber;
-    final onAccent = context.appColors.onAmber;
-    return Material(
-      color: selected ? accent : Colors.transparent,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? onAccent : Colors.white70,
+          indicatorSize: TabBarIndicatorSize.tab,
+          dividerHeight: 0,
+          tabs: const <Widget>[
+            Tab(
+              height: 34,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.album_rounded, size: 15),
+                  SizedBox(width: 5),
+                  Text('封面'),
+                ],
               ),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? onAccent : Colors.white70,
-                ),
+            ),
+            Tab(
+              height: 34,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.lyrics_rounded, size: 15),
+                  SizedBox(width: 5),
+                  Text('歌词'),
+                ],
               ),
-            ],
-          ),
+            ),
+            Tab(
+              height: 34,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.equalizer_rounded, size: 15),
+                  SizedBox(width: 5),
+                  Text('特效'),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -428,10 +423,7 @@ class _VisualOption extends StatelessWidget {
 }
 
 class _NowPlayingQueueButton extends StatelessWidget {
-  const _NowPlayingQueueButton({
-    required this.controller,
-    required this.onTap,
-  });
+  const _NowPlayingQueueButton({required this.controller, required this.onTap});
 
   final AppController controller;
   final VoidCallback onTap;

@@ -1,3 +1,30 @@
+const _mediaFileExtensions = <String>{
+  'mp3',
+  'flac',
+  'm4a',
+  'mp4',
+  'm4b',
+  'aac',
+  'wav',
+  'ogg',
+  'oga',
+  'opus',
+  'webm',
+};
+
+/// Strips a trailing audio/video container extension for UI display.
+String hideMediaFileExtension(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return trimmed;
+  final dot = trimmed.lastIndexOf('.');
+  if (dot <= 0 || dot >= trimmed.length - 1) return trimmed;
+  final separator = trimmed.lastIndexOf(RegExp(r'[\\/]'));
+  if (dot <= separator + 1) return trimmed;
+  final extension = trimmed.substring(dot + 1).toLowerCase();
+  if (!_mediaFileExtensions.contains(extension)) return trimmed;
+  return trimmed.substring(0, dot);
+}
+
 String formatTime(double? seconds) {
   if (seconds == null || !seconds.isFinite || seconds < 0) return '0:00';
   final total = seconds.floor();

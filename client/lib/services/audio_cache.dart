@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../models/models.dart';
+import 'audio_diagnostics.dart';
 import 'client_log.dart';
 
 typedef CacheProgressCallback = void Function(int received, int? total);
@@ -311,33 +313,48 @@ class AudioCache {
     Track track, {
     CacheProgressCallback? onProgress,
     CacheChunkCallback? onChunk,
-  }) {
+  }) async {
     final key = cacheKeyFor(track);
     final existing = _entries[key];
     if (existing != null) {
       final file = _entryFile(existing);
       if (file.existsSync() && file.lengthSync() > 0) {
-        final touched = existing.copyWith(
-          lastAccessedMs: DateTime.now().millisecondsSinceEpoch,
-        );
-        _entries[key] = touched;
+        if (await _looksLikeTextFile(file)) {
+          _logger.warn(
+            ClientLogCategory.cache,
+            '缓存文件不是音频内容，删除并重新下载',
+            fields: <String, Object?>{
+              'track_id': track.id,
+              'title': track.title,
+              'file_name': existing.fileName,
+              'size': existing.size,
+            },
+          );
+          await _deleteIfExists(file);
+          _entries.remove(key);
+          unawaited(_persistIndex());
+        } else {
+          final touched = existing.copyWith(
+            lastAccessedMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          _entries[key] = touched;
+          unawaited(_persistIndex());
+          _logger.debug(
+            ClientLogCategory.cache,
+            '音频缓存命中',
+            fields: <String, Object?>{
+              'track_id': track.id,
+              'title': track.title,
+              'size': touched.size,
+              'content_type': touched.contentType,
+            },
+          );
+          return CacheResult(entry: touched, path: file.path, cacheHit: true);
+        }
+      } else {
+        _entries.remove(key);
         unawaited(_persistIndex());
-        _logger.debug(
-          ClientLogCategory.cache,
-          '音频缓存命中',
-          fields: <String, Object?>{
-            'track_id': track.id,
-            'title': track.title,
-            'size': touched.size,
-            'content_type': touched.contentType,
-          },
-        );
-        return Future<CacheResult>.value(
-          CacheResult(entry: touched, path: file.path, cacheHit: true),
-        );
       }
-      _entries.remove(key);
-      unawaited(_persistIndex());
     }
 
     final running = _inFlight[key];
@@ -588,6 +605,28 @@ class AudioCache {
       );
     }
 
+    final normalizedContentType =
+        contentType.split(';').first.trim().toLowerCase();
+    if (normalizedContentType == 'text/html' ||
+        normalizedContentType == 'application/xhtml+xml' ||
+        normalizedContentType == 'application/json' ||
+        normalizedContentType == 'text/xml' ||
+        normalizedContentType == 'application/xml') {
+      await response.stream.drain<void>().catchError((_) {});
+      await _deleteIfExists(partFile);
+      await _deleteIfExists(metaFile);
+      _logger.warn(
+        ClientLogCategory.cache,
+        '音频地址返回了非音频内容',
+        fields: <String, Object?>{
+          'track_id': track.id,
+          'title': track.title,
+          'content_type': contentType,
+        },
+      );
+      throw CacheDownloadException('音频地址返回了非音频内容（$contentType）');
+    }
+
     await directory.create(recursive: true);
     await _writePartMeta(
       metaFile,
@@ -649,6 +688,23 @@ class AudioCache {
       await _deleteIfExists(partFile);
       await _deleteIfExists(metaFile);
       throw CacheDownloadException('下载到的音频文件为空');
+    }
+    final header = await _readFileHeader(partFile);
+    if (looksLikeTextResponse(header)) {
+      await _deleteIfExists(partFile);
+      await _deleteIfExists(metaFile);
+      _logger.warn(
+        ClientLogCategory.cache,
+        '下载到的内容不是音频，可能为错误页面或损坏数据',
+        fields: <String, Object?>{
+          'track_id': track.id,
+          'title': track.title,
+          'content_type': contentType,
+          'size': actualSize,
+          'detected': detectAudioContainer(header).label,
+        },
+      );
+      throw CacheDownloadException('下载到的内容不是音频文件，请稍后重试');
     }
 
     final extension = _extensionFor(contentType, uri);
@@ -719,6 +775,25 @@ class AudioCache {
     } catch (_) {
       // Best-effort cleanup.
     }
+  }
+
+  Future<Uint8List> _readFileHeader(File file) async {
+    RandomAccessFile? raf;
+    try {
+      raf = await file.open();
+      return await raf.read(64);
+    } catch (_) {
+      return Uint8List(0);
+    } finally {
+      try {
+        await raf?.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<bool> _looksLikeTextFile(File file) async {
+    final header = await _readFileHeader(file);
+    return looksLikeTextResponse(header);
   }
 
   static String _extensionFor(String contentType, Uri uri) {

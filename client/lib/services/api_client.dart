@@ -722,6 +722,22 @@ class ApiClient {
     return asString(json['lyrics']);
   }
 
+  Future<String> previewLibraryLyrics({
+    required String remoteId,
+    String source = 'netease',
+  }) async {
+    final json = await _requestMap(
+      'POST',
+      '/api/library/lyrics/preview',
+      body: <String, dynamic>{
+        'remote_id': remoteId,
+        'source': source,
+      },
+      timeout: const Duration(seconds: 60),
+    );
+    return asString(json['lyrics']);
+  }
+
   Future<List<PluginInfo>> listPlugins() async {
     final json = await _requestMap('GET', '/api/plugins');
     return asJsonList(json['plugins'])

@@ -465,6 +465,112 @@ void main() {
     },
   );
 
+  test(
+    'cache hit that fails to load is removed, re-downloaded and played',
+    () async {
+      final harness = await TestHarness.create();
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final server = harness.server;
+      final engine = harness.engine;
+      final trackA = controller.tracks[0];
+      final toasts = <ToastEvent>[];
+      final toastSub = controller.toasts.listen(toasts.add);
+      addTearDown(toastSub.cancel);
+
+      await controller.playTrack(controller.tracks, 0);
+      await waitFor(
+        () =>
+            controller.player.track?.id == trackA.id &&
+            controller.player.playing &&
+            !controller.isPreparingCurrent &&
+            controller.isTrackCached(trackA) &&
+            engine.sourcePaths.length == 1 &&
+            engine.resumeCalls >= 1,
+        description: 'first play cached and started',
+      );
+      final firstPath = engine.sourcePaths.single;
+
+      engine.setSourceFailuresRemaining = 1;
+      await controller.playTrack(controller.tracks, 0);
+      await waitFor(
+        () =>
+            engine.sourcePaths.length >= 3 &&
+            !controller.isPreparingCurrent &&
+            controller.player.playing &&
+            controller.player.track?.id == trackA.id &&
+            controller.isTrackCached(trackA),
+        description: 'cache hit reloaded after corrupted file failure',
+      );
+
+      expect(engine.sourcePaths[1], firstPath);
+      expect(engine.sourcePaths[2], firstPath);
+      expect(server.streamHits[trackA.id], 2);
+      expect(
+        harness.log.entries.any(
+          (entry) => entry.message == '缓存音频无法加载，删除后重新下载',
+        ),
+        isTrue,
+      );
+      expect(
+        harness.log.entries.any(
+          (entry) =>
+              entry.message.contains('音频文件无法加载:') &&
+              entry.message.contains('模拟音频文件加载失败'),
+        ),
+        isTrue,
+      );
+      expect(toasts.where((toast) => toast.error), isEmpty);
+    },
+  );
+
+  test(
+    'newly downloaded file that fails to load is evicted and skips next',
+    () async {
+      final server = FakeServer(
+        tracks: <Track>[
+          makeLocalTrack('local:a', '晚风'),
+          makeLocalTrack('local:b', '星河'),
+        ],
+      );
+      final harness = await TestHarness.create(server: server);
+      addTearDown(harness.dispose);
+      final controller = harness.controller;
+      final engine = harness.engine;
+      final trackA = controller.tracks[0];
+      final trackB = controller.tracks[1];
+      final toasts = <ToastEvent>[];
+      final toastSub = controller.toasts.listen(toasts.add);
+      addTearDown(toastSub.cancel);
+
+      engine.setSourceFailuresRemaining = 1;
+      await controller.playTrack(controller.tracks, 0);
+      await waitFor(
+        () =>
+            controller.player.track?.id == trackB.id &&
+            controller.player.playing &&
+            !controller.isPreparingCurrent &&
+            controller.isTrackCached(trackB) &&
+            engine.resumeCalls >= 1,
+        description: 'bad download evicted and next track plays',
+      );
+
+      expect(controller.isTrackCached(trackA), isFalse);
+      expect(server.streamHits[trackA.id], 1);
+      expect(server.streamHits[trackB.id], 1);
+      expect(engine.sourcePaths, hasLength(2));
+      expect(
+        toasts.any(
+          (toast) =>
+              toast.error &&
+              toast.message.contains('无法播放《晚风》') &&
+              toast.message.contains('模拟音频文件加载失败'),
+        ),
+        isTrue,
+      );
+    },
+  );
+
   test('favorites, filters and SSE library refreshes update state', () async {
     final harness = await TestHarness.create();
     addTearDown(harness.dispose);

@@ -1,5 +1,30 @@
 import type { AIRecommendTheme, Playlist } from './types'
 
+const mediaFileExtensions = new Set([
+  'mp3',
+  'flac',
+  'm4a',
+  'mp4',
+  'm4b',
+  'aac',
+  'wav',
+  'ogg',
+  'oga',
+  'opus',
+  'webm',
+])
+
+export function hideMediaFileExtension(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return trimmed
+  const dot = trimmed.lastIndexOf('.')
+  if (dot <= 0 || dot >= trimmed.length - 1) return trimmed
+  const separator = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  if (dot <= separator + 1) return trimmed
+  if (!mediaFileExtensions.has(trimmed.slice(dot + 1).toLowerCase())) return trimmed
+  return trimmed.slice(0, dot)
+}
+
 export function formatTime(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
     return '0:00'

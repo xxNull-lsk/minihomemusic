@@ -493,6 +493,7 @@ func (s *Server) registerWebRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/library/cover", s.handleLibraryCoverUpdate)
 	mux.HandleFunc("GET /api/library/lyrics", s.handleLyrics)
 	mux.HandleFunc("POST /api/library/lyrics", s.handleLibraryLyricsDownload)
+	mux.HandleFunc("POST /api/library/lyrics/preview", s.handleLibraryLyricsPreview)
 	mux.HandleFunc("GET /api/favorites", s.handleFavoritesGet)
 	mux.HandleFunc("POST /api/favorites", s.handleFavoriteToggle)
 

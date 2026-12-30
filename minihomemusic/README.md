@@ -708,6 +708,7 @@ module.exports = {
 | `POST` | `/api/library/folders/rename` | 重命名文件夹歌单（`id` + `name`） |
 | `POST` | `/api/library/tracks/move`、`copy`、`delete` | 文件夹歌单内移动 / 复制 / 删除歌曲 |
 | `GET` | `/api/library/cover`、`/api/library/lyrics` | 封面与歌词（本地歌曲） |
+| `POST` | `/api/library/cover`、`/api/library/lyrics`、`/api/library/lyrics/preview` | 更换本地歌曲封面 / 下载并保存歌词 / 仅预览歌词（读取在线或插件歌词，不写入本地） |
 | `GET` / `POST` | `/api/favorites` | 收藏列表 / 添加或取消收藏 |
 | `GET` | `/api/search?q=...` | 在线搜索（支持 `source=all`、`netease`、`plugin:<id>`） |
 | `GET` | `/api/download/dirs` | 列出音乐目录下可选的下载子目录（默认 `在线搜歌`） |

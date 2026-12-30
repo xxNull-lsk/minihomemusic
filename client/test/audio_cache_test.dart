@@ -297,6 +297,91 @@ void main() {
     );
     expect(cache.count, 0);
   });
+
+  test('rejects HTML error pages returned by the audio endpoint', () async {
+    final client = MockClient((request) async {
+      return http.Response(
+        '<html><body>502 Bad Gateway</body></html>',
+        200,
+        headers: <String, String>{
+          'content-type': 'text/html; charset=utf-8',
+        },
+      );
+    });
+    final cache = await _openCache(dir, client);
+    await expectLater(
+      cache.ensureCached(_track('local:html')),
+      throwsA(
+        isA<CacheDownloadException>().having(
+          (error) => error.message,
+          'message',
+          contains('非音频内容'),
+        ),
+      ),
+    );
+    expect(cache.count, 0);
+    final leftover = dir
+        .listSync()
+        .whereType<File>()
+        .where((file) => !file.path.endsWith('.json'));
+    expect(leftover, isEmpty);
+  });
+
+  test('rejects JSON/text payload disguised as audio', () async {
+    final client = MockClient((request) async {
+      return http.Response(
+        '  {"error":"upstream failed"}',
+        200,
+        headers: <String, String>{'content-type': 'audio/mpeg'},
+      );
+    });
+    final cache = await _openCache(dir, client);
+    await expectLater(
+      cache.ensureCached(_track('local:json')),
+      throwsA(
+        isA<CacheDownloadException>().having(
+          (error) => error.message,
+          'message',
+          contains('不是音频文件'),
+        ),
+      ),
+    );
+    expect(cache.count, 0);
+    final leftover = dir
+        .listSync()
+        .whereType<File>()
+        .where((file) => !file.path.endsWith('.json'));
+    expect(leftover, isEmpty);
+  });
+
+  test('discards a cached text file and downloads the track again', () async {
+    final bytes = _payload(256);
+    final downloads = <String, int>{};
+    final client = MockClient((request) async {
+      final id = request.url.queryParameters['id']!;
+      downloads[id] = (downloads[id] ?? 0) + 1;
+      return http.Response.bytes(
+        bytes,
+        200,
+        headers: <String, String>{
+          'content-type': 'audio/mpeg',
+          'content-length': '${bytes.length}',
+        },
+      );
+    });
+    final track = _track('local:corrupt');
+    final cache = await _openCache(dir, client);
+    final first = await cache.ensureCached(track);
+    expect(first.cacheHit, isFalse);
+    await File(first.path).writeAsBytes(
+      Uint8List.fromList('<html><body>cached error</body></html>'.codeUnits),
+    );
+
+    final second = await cache.ensureCached(track);
+    expect(second.cacheHit, isFalse);
+    expect(downloads[track.id], 2);
+    expect(await File(second.path).readAsBytes(), bytes);
+  });
 }
 
 class _FailFirstClient extends http.BaseClient {

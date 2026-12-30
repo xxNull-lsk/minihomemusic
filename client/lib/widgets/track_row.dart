@@ -169,7 +169,9 @@ class TrackRow extends StatelessWidget {
                 IconButton(
                   onPressed: onDetail,
                   tooltip: '查看歌曲详情',
-                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   constraints: const BoxConstraints.tightFor(
                     width: 34,
                     height: 34,
@@ -185,7 +187,9 @@ class TrackRow extends StatelessWidget {
                 IconButton(
                   onPressed: onDownload,
                   tooltip: '下载到服务端曲库',
-                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   constraints: const BoxConstraints.tightFor(
                     width: 34,
                     height: 34,
@@ -255,7 +259,9 @@ class TrackRow extends StatelessWidget {
               IconButton(
                 onPressed: () => controller.toggleFavorite(track),
                 tooltip: favorite ? '取消收藏' : '加入收藏',
-                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 constraints: const BoxConstraints.tightFor(
                   width: 34,
                   height: 34,

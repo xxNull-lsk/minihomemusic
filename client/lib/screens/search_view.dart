@@ -185,101 +185,11 @@ class _SearchViewState extends State<SearchView> {
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: context.appColors.line),
                 ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: _queryController,
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => _runSearch(),
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          hintText: '输入歌名、歌手或专辑…',
-                          prefixIcon: const Icon(
-                            Icons.search_rounded,
-                            size: 20,
-                          ),
-                          suffixIcon: _queryController.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: '清空',
-                                  onPressed: _clearSearch,
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    size: 18,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: wide ? 150 : 104,
-                      height: 48,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: context.appColors.paperStrong,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: context.appColors.line),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: sources.any(
-                                (source) =>
-                                    source.value == controller.searchSource,
-                              )
-                              ? controller.searchSource
-                              : 'all',
-                          isExpanded: true,
-                          icon: Icon(
-                            Icons.expand_more_rounded,
-                            size: 18,
-                            color: context.appColors.muted,
-                          ),
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: context.appColors.inkSoft,
-                          ),
-                          items: sources
-                              .map(
-                                (source) => DropdownMenuItem<String>(
-                                  value: source.value,
-                                  child: Text(
-                                    source.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              )
-                              .toList(growable: false),
-                          onChanged: controller.searching
-                              ? null
-                              : (value) {
-                                  if (value != null) {
-                                    setState(() => _resultSource = 'all');
-                                    controller.setSearchSource(value);
-                                  }
-                                },
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: controller.searching ? null : _runSearch,
-                      icon: controller.searching
-                          ? SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: context.appColors.ink,
-                              ),
-                            )
-                          : const Icon(Icons.search_rounded, size: 19),
-                      label: Text(wide ? '搜索' : '搜'),
-                    ),
-                  ],
+                child: _buildSearchControls(
+                  context,
+                  controller,
+                  sources,
+                  wide,
                 ),
               ),
             ),
@@ -295,6 +205,117 @@ class _SearchViewState extends State<SearchView> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildSearchControls(
+    BuildContext context,
+    AppController controller,
+    List<_SearchSourceOption> sources,
+    bool wide,
+  ) {
+    final queryField = TextField(
+      controller: _queryController,
+      textInputAction: TextInputAction.search,
+      onSubmitted: (_) => _runSearch(),
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        hintText: '输入歌名、歌手或专辑…',
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+        suffixIcon: _queryController.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '清空',
+                onPressed: _clearSearch,
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+      ),
+    );
+    final sourcePicker = Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: context.appColors.paperStrong,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: context.appColors.line),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: sources.any((source) => source.value == controller.searchSource)
+              ? controller.searchSource
+              : 'all',
+          isExpanded: true,
+          icon: Icon(
+            Icons.expand_more_rounded,
+            size: 18,
+            color: context.appColors.muted,
+          ),
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: context.appColors.inkSoft,
+          ),
+          items: sources
+              .map(
+                (source) => DropdownMenuItem<String>(
+                  value: source.value,
+                  child: Text(
+                    source.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(growable: false),
+          onChanged: controller.searching
+              ? null
+              : (value) {
+                  if (value != null) {
+                    setState(() => _resultSource = 'all');
+                    controller.setSearchSource(value);
+                  }
+                },
+        ),
+      ),
+    );
+    final searchButton = FilledButton.icon(
+      onPressed: controller.searching ? null : _runSearch,
+      icon: controller.searching
+          ? SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: context.appColors.ink,
+              ),
+            )
+          : const Icon(Icons.search_rounded, size: 19),
+      label: const Text('搜索'),
+    );
+    if (wide) {
+      return Row(
+        children: <Widget>[
+          Expanded(child: queryField),
+          const SizedBox(width: 8),
+          SizedBox(width: 150, child: sourcePicker),
+          const SizedBox(width: 8),
+          searchButton,
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        queryField,
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            Expanded(child: sourcePicker),
+            const SizedBox(width: 8),
+            SizedBox(height: 48, child: searchButton),
+          ],
+        ),
+      ],
     );
   }
 
@@ -366,70 +387,84 @@ class _SearchViewState extends State<SearchView> {
           ),
           child: Row(
             children: <Widget>[
-              Text(
-                activeResultSource == 'all'
-                    ? '搜索结果 · ${results.length} 首'
-                    : '搜索结果 · ${filteredResults.length} / ${results.length} 首',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: context.appColors.inkSoft,
+              Expanded(
+                child: Text(
+                  activeResultSource == 'all'
+                      ? '搜索结果 · ${results.length} 首'
+                      : '搜索结果 · ${filteredResults.length} / ${results.length} 首',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: context.appColors.inkSoft,
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
-              if (controller.searching)
+              if (controller.searching) ...<Widget>[
+                const SizedBox(width: 8),
                 const SizedBox(
                   width: 14,
                   height: 14,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-              const Spacer(),
-              if (completeResultSources.length > 1)
-                Container(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
-                  decoration: BoxDecoration(
-                    color: context.appColors.paperStrong,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: context.appColors.line),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: activeResultSource,
-                      icon: Icon(
-                        Icons.expand_more_rounded,
-                        size: 16,
-                        color: context.appColors.muted,
-                      ),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: context.appColors.inkSoft,
-                      ),
-                      items: <DropdownMenuItem<String>>[
-                        DropdownMenuItem<String>(
-                          value: 'all',
-                          child: Text('全部来源（${results.length}）'),
+              ],
+              if (completeResultSources.length > 1) ...<Widget>[
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: wide ? 240 : 172,
+                  child: Container(
+                    height: 32,
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    decoration: BoxDecoration(
+                      color: context.appColors.paperStrong,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: context.appColors.line),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: activeResultSource,
+                        isExpanded: true,
+                        icon: Icon(
+                          Icons.expand_more_rounded,
+                          size: 16,
+                          color: context.appColors.muted,
                         ),
-                        ...completeResultSources.map(
-                          (item) => DropdownMenuItem<String>(
-                            value: item.key,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: context.appColors.inkSoft,
+                        ),
+                        items: <DropdownMenuItem<String>>[
+                          DropdownMenuItem<String>(
+                            value: 'all',
                             child: Text(
-                              '${item.label}（${item.count}）',
+                              '全部来源（${results.length}）',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                        ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() => _resultSource = value);
-                        }
-                      },
+                          ...completeResultSources.map(
+                            (item) => DropdownMenuItem<String>(
+                              value: item.key,
+                              child: Text(
+                                '${item.label}（${item.count}）',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() => _resultSource = value);
+                          }
+                        },
+                      ),
                     ),
                   ),
                 ),
+              ],
             ],
           ),
         ),
@@ -449,11 +484,12 @@ class _SearchViewState extends State<SearchView> {
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: <Widget>[
-                TrackListHeader(
-                  showAlbum: wide,
-                  hasDetail: true,
-                  hasDownload: true,
-                ),
+                if (wide)
+                  TrackListHeader(
+                    showAlbum: wide,
+                    hasDetail: true,
+                    hasDownload: true,
+                  ),
                 Expanded(
                   child: ListView.builder(
                     itemCount: filteredResults.length,
@@ -461,24 +497,40 @@ class _SearchViewState extends State<SearchView> {
                       final track = filteredResults[index];
                       final active = controller.player.track?.id == track.id;
                       final preparing = controller.isPreparingCurrent && active;
+                      final row = wide
+                          ? TrackRow(
+                              track: track,
+                              index: index,
+                              controller: controller,
+                              active: active,
+                              playing: active && controller.player.playing,
+                              preparing: preparing,
+                              showAlbum: wide,
+                              onTap: () => controller.playTrack(
+                                filteredResults,
+                                index,
+                              ),
+                              onDetail: () => _showTrackDetail(track),
+                              onDownload: () => _openDownload(track),
+                            )
+                          : _SearchResultTile(
+                              track: track,
+                              index: index,
+                              controller: controller,
+                              active: active,
+                              playing: active && controller.player.playing,
+                              preparing: preparing,
+                              onTap: () => controller.playTrack(
+                                filteredResults,
+                                index,
+                              ),
+                              onDetail: () => _showTrackDetail(track),
+                              onDownload: () => _openDownload(track),
+                            );
                       return Column(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          TrackRow(
-                            track: track,
-                            index: index,
-                            controller: controller,
-                            active: active,
-                            playing: active && controller.player.playing,
-                            preparing: preparing,
-                            showAlbum: wide,
-                            onTap: () => controller.playTrack(
-                              filteredResults,
-                              index,
-                            ),
-                            onDetail: () => _showTrackDetail(track),
-                            onDownload: () => _openDownload(track),
-                          ),
+                          row,
                           if (index != filteredResults.length - 1)
                             const Divider(height: 1, indent: 14, endIndent: 14),
                         ],
@@ -491,6 +543,284 @@ class _SearchViewState extends State<SearchView> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SearchResultTile extends StatelessWidget {
+  const _SearchResultTile({
+    required this.track,
+    required this.index,
+    required this.controller,
+    required this.active,
+    required this.playing,
+    required this.preparing,
+    required this.onTap,
+    required this.onDetail,
+    required this.onDownload,
+  });
+
+  final Track track;
+  final int index;
+  final AppController controller;
+  final bool active;
+  final bool playing;
+  final bool preparing;
+  final VoidCallback onTap;
+  final VoidCallback onDetail;
+  final VoidCallback onDownload;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final favorite = controller.isFavorite(track);
+    final cached = controller.isTrackCached(track);
+    final rowColor = active
+        ? colors.amber.withValues(alpha: 0.13)
+        : Colors.transparent;
+    return Material(
+      color: rowColor,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: colors.pine700.withValues(alpha: 0.05),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  SizedBox(
+                    width: 24,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 14),
+                      child: Center(child: _leading(context)),
+                    ),
+                  ),
+                  CoverArt(
+                    cover: track.cover,
+                    seed: '${track.title}${track.artist}',
+                    controller: controller,
+                    size: 52,
+                    radius: 10,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          track.title,
+                          softWrap: true,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: active
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: active
+                                ? colors.pine700
+                                : colors.ink,
+                            height: 1.35,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          track.artistLabel,
+                          softWrap: true,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.muted,
+                            height: 1.35,
+                          ),
+                        ),
+                        if (track.album.trim().isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 2),
+                          Text(
+                            '专辑：${track.albumLabel}',
+                            softWrap: true,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.muted,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.amberSoft,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                track.providerLabel,
+                                softWrap: true,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.amberDeep,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '时长 ${formatDurationLabel(track.duration)}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: colors.muted,
+                              ),
+                            ),
+                            if (preparing)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  const SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '准备中',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: colors.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            if (cached)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.offline_pin_rounded,
+                                    size: 14,
+                                    color: colors.jade,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '已缓存',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: colors.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  IconButton(
+                    onPressed: onDetail,
+                    tooltip: '查看歌曲详情',
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 34,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      Icons.info_outline_rounded,
+                      size: 19,
+                      color: colors.muted,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: onDownload,
+                    tooltip: '下载到服务端曲库',
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 34,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      Icons.download_rounded,
+                      size: 19,
+                      color: colors.muted,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => controller.toggleFavorite(track),
+                    tooltip: favorite ? '取消收藏' : '加入收藏',
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 34,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      favorite
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      size: 19,
+                      color: favorite ? colors.clay : colors.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _leading(BuildContext context) {
+    if (preparing) {
+      return const SizedBox(
+        width: 15,
+        height: 15,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    if (active && playing) {
+      return Icon(
+        Icons.graphic_eq_rounded,
+        size: 19,
+        color: context.appColors.amberDeep,
+      );
+    }
+    if (active) {
+      return Icon(
+        Icons.pause_circle_filled_rounded,
+        size: 18,
+        color: context.appColors.pine700,
+      );
+    }
+    return Text(
+      '${index + 1}',
+      style: TextStyle(
+        fontSize: 12,
+        color: context.appColors.mutedLight,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+      ),
     );
   }
 }
@@ -542,7 +872,10 @@ class _TrackDetailDialog extends StatelessWidget {
               _DetailRow(label: '来源', value: track.providerLabel),
               _DetailRow(label: '时长', value: formatDurationLabel(track.duration)),
               if (track.filename.trim().isNotEmpty)
-                _DetailRow(label: '文件', value: track.filename),
+                _DetailRow(
+                  label: '文件',
+                  value: hideMediaFileExtension(track.filename),
+                ),
             ],
           ),
         ),
