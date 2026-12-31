@@ -265,16 +265,16 @@ class _LiquidGlassWallpaperPainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
-            Color(0xFFF4F8FB),
-            Color(0xFFE1EAF1),
-            Color(0xFFC9D6E3),
-            Color(0xFFE9F1F7),
+            Color(0xFFF9FCFF),
+            Color(0xFFEAF4FF),
+            Color(0xFFD9EAFF),
+            Color(0xFFF4F9FF),
           ],
           stops: <double>[0.0, 0.34, 0.68, 1.0],
         ).createShader(bounds),
     );
 
-    // Broad slate-blue glass waves that give the wallpaper its depth.
+    // Broad luminous blue glass waves that give the wallpaper its depth.
     _blurredStroke(
       canvas,
       _wave(w, h, <Offset>[
@@ -286,7 +286,7 @@ class _LiquidGlassWallpaperPainter extends CustomPainter {
         Offset(0.84, 0.57),
         Offset(1.06, 0.49),
       ]),
-      color: const Color(0x99617E94),
+      color: const Color(0x997FAEE0),
       width: h * 0.27,
       blur: h * 0.060,
     );
@@ -301,7 +301,7 @@ class _LiquidGlassWallpaperPainter extends CustomPainter {
         Offset(1.00, 0.80),
         Offset(1.08, 0.98),
       ]),
-      color: const Color(0x8A6B859B),
+      color: const Color(0x8A8CB9EA),
       width: h * 0.30,
       blur: h * 0.066,
     );
@@ -316,7 +316,7 @@ class _LiquidGlassWallpaperPainter extends CustomPainter {
         Offset(0.80, 0.96),
         Offset(1.05, 1.05),
       ]),
-      color: const Color(0x8C678296),
+      color: const Color(0x8C7AA9DD),
       width: h * 0.18,
       blur: h * 0.055,
     );
@@ -353,23 +353,23 @@ class _LiquidGlassWallpaperPainter extends CustomPainter {
       blur: h * 0.048,
     );
 
-    // Weighted color glows: cool blue in the corners, silver light in the
-    // center. The selected hue only tints these softly.
-    _glow(canvas, Offset(w * 0.04, h * 0.02), h * 0.67, palette.glowA, 0.18);
-    _glow(canvas, Offset(w * 0.96, h * 0.91), h * 0.72, palette.glowB, 0.16);
+    // Weighted color glows: bright sky blue in the corners, warm sunlight in
+    // the top right and warm white light in the center.
+    _glow(canvas, Offset(w * 0.04, h * 0.02), h * 0.67, palette.glowA, 0.22);
+    _glow(canvas, Offset(w * 0.96, h * 0.91), h * 0.72, palette.glowB, 0.20);
     _glow(
       canvas,
-      Offset(w * 0.78, h * 0.10),
-      h * 0.48,
-      const Color(0xFFA9E6FF),
-      0.34,
+      Offset(w * 0.80, h * 0.08),
+      h * 0.52,
+      const Color(0xFFFFE6AE),
+      0.42,
     );
     _glow(
       canvas,
       Offset(w * 0.26, h * 0.56),
       h * 0.58,
-      const Color(0xFFFDFEFF),
-      0.58,
+      const Color(0xFFFFFDF7),
+      0.62,
     );
 
     // Thin glossy streams and reflections.
@@ -438,9 +438,9 @@ class _LiquidGlassWallpaperPainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: <Color>[
-            Color(0x1F375572),
+            Color(0x101F5FA8),
             Colors.transparent,
-            Color(0x14375572),
+            Color(0x0A1F5FA8),
           ],
           stops: <double>[0.0, 0.28, 1.0],
         ).createShader(bounds),

@@ -9,18 +9,18 @@ import '../utils/format.dart';
 import 'common.dart';
 import 'cover_art.dart';
 
-// Liquid glass accents: frosted blue-grey bars with cyan/white highlights.
-const Color _glassCyan = Color(0xFF8FE3FF);
-const Color _glassBlue = Color(0xFF2F9CFF);
+// Liquid glass accents: bright blue bars with sky-white highlights.
+const Color _glassIce = Color(0xFFE8F2FF);
+const Color _glassBlue = Color(0xFF2196F3);
 const LinearGradient _glassDockGradient = LinearGradient(
   begin: Alignment.topCenter,
   end: Alignment.bottomCenter,
-  colors: <Color>[Color(0xB86B8AA3), Color(0xA390ABC0)],
+  colors: <Color>[Color(0xB81B78C7), Color(0xA33698EC)],
 );
 const LinearGradient _glassPlayGradient = LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: <Color>[Color(0xFF5BCBFF), Color(0xFF1E7BFF)],
+  colors: <Color>[Color(0xFF1E88E5), Color(0xFF1565C0)],
 );
 
 IconData playModeIcon(PlayMode mode, {AppIcons? icons}) {
@@ -105,9 +105,9 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
             ? Colors.white70
             : context.appColors.muted;
         final glass = context.appColors.isLiquidGlass && widget.dark;
-        final activeColor = glass ? _glassCyan : context.appColors.amber;
+        final activeColor = glass ? _glassIce : context.appColors.amber;
         final thumbColor = glass
-            ? const Color(0xFFE6F8FF)
+            ? const Color(0xFFF2F9FF)
             : context.appColors.amber;
 
         return Row(
@@ -139,7 +139,7 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
                       ? Colors.white12
                       : context.appColors.line,
                   disabledThumbColor: glass
-                      ? const Color(0xFFE6F8FF).withValues(alpha: 0.5)
+                      ? const Color(0xFFF2F9FF).withValues(alpha: 0.5)
                       : context.appColors.amber.withValues(alpha: 0.5),
                   overlayColor: activeColor.withValues(alpha: 0.18),
                 ),
@@ -211,7 +211,7 @@ class TransportControls extends StatelessWidget {
     final useGlass =
         context.appColors.isLiquidGlass &&
         (glass || foreground == Colors.white);
-    final accent = useGlass ? _glassCyan : (amber ?? context.appColors.amber);
+    final accent = useGlass ? _glassIce : (amber ?? context.appColors.amber);
     final onAccent = useGlass ? Colors.white : context.appColors.onAmber;
     final playIcon = Icon(
       player.playing ? context.appIcons.pause() : context.appIcons.play(),
@@ -280,7 +280,7 @@ class TransportControls extends StatelessWidget {
                         offset: const Offset(0, 3),
                       ),
                       BoxShadow(
-                        color: _glassCyan.withValues(alpha: 0.30),
+                        color: _glassIce.withValues(alpha: 0.30),
                         blurRadius: 22,
                         spreadRadius: 2,
                       ),
@@ -328,7 +328,7 @@ class _VolumeControl extends StatelessWidget {
     final volume = controller.displayVolume;
     final icon = context.appIcons.volume(level: volume);
     final glass = context.appColors.isLiquidGlass && dark;
-    final activeColor = glass ? _glassCyan : context.appColors.amber;
+    final activeColor = glass ? _glassIce : context.appColors.amber;
     final thumbColor = glass ? Colors.white : context.appColors.amber;
     final foreground = glass
         ? Colors.white
@@ -397,7 +397,7 @@ class _CacheStatusLine extends StatelessWidget {
     final glass = context.appColors.isLiquidGlass && onDark;
     final textColor = onDark ? Colors.white70 : context.appColors.muted;
     final highlight = onDark
-        ? (glass ? _glassCyan : context.appColors.amber)
+        ? (glass ? _glassIce : context.appColors.amber)
         : context.appColors.jade;
     IconData icon;
     String label;
@@ -515,7 +515,7 @@ class PlayerDock extends StatelessWidget {
                                 ),
                                 decoration: BoxDecoration(
                                   color: glass
-                                      ? const Color(0xFF44B7FF)
+                                      ? const Color(0xFF1976D2)
                                       : context.appColors.amber,
                                   borderRadius: BorderRadius.circular(999),
                                 ),
@@ -560,7 +560,7 @@ class PlayerDock extends StatelessWidget {
               offset: const Offset(0, -8),
             ),
             BoxShadow(
-              color: _glassCyan.withValues(alpha: 0.16),
+              color: _glassIce.withValues(alpha: 0.16),
               blurRadius: 18,
               offset: const Offset(0, -2),
             ),
@@ -753,7 +753,7 @@ class MiniPlayer extends StatelessWidget {
                       child: CircularProgressIndicator(
                         strokeWidth: 2.2,
                         value: controller.preparingProgress,
-                        color: glass ? _glassCyan : context.appColors.amber,
+                        color: glass ? _glassIce : context.appColors.amber,
                       ),
                     ),
                   ),
@@ -799,7 +799,7 @@ class MiniPlayer extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: preparing
-                        ? (glass ? _glassCyan : context.appColors.amber)
+                        ? (glass ? _glassIce : context.appColors.amber)
                         : (glass ? Colors.white70 : Colors.white60),
                     fontSize: 11.5,
                   ),
@@ -814,7 +814,7 @@ class MiniPlayer extends StatelessWidget {
               child: CircularProgressIndicator(
                 strokeWidth: 2,
                 value: controller.preparingProgress,
-                color: glass ? _glassCyan : null,
+                color: glass ? _glassIce : null,
               ),
             ),
           ],
@@ -826,7 +826,7 @@ class MiniPlayer extends StatelessWidget {
             padding: EdgeInsets.zero,
             color: player.mode == PlayMode.sequence
                 ? (glass ? Colors.white : Colors.white70)
-                : (glass ? _glassCyan : context.appColors.amber),
+                : (glass ? _glassIce : context.appColors.amber),
             icon: Icon(
               playModeIcon(player.mode, icons: context.appIcons),
               size: 21,
@@ -865,7 +865,7 @@ class MiniPlayer extends StatelessWidget {
                           spreadRadius: 1,
                         ),
                         BoxShadow(
-                          color: _glassCyan.withValues(alpha: 0.30),
+                          color: _glassIce.withValues(alpha: 0.30),
                           blurRadius: 16,
                           spreadRadius: 1,
                         ),
@@ -911,7 +911,7 @@ class MiniPlayer extends StatelessWidget {
                       offset: const Offset(0, -8),
                     ),
                     BoxShadow(
-                      color: _glassCyan.withValues(alpha: 0.16),
+                      color: _glassIce.withValues(alpha: 0.16),
                       blurRadius: 18,
                       offset: const Offset(0, -2),
                     ),

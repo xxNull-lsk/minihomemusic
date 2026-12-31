@@ -100,7 +100,7 @@ class GlassContainer extends StatelessWidget {
             ? const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: <Color>[Color(0x70FFFFFF), Color(0x30FFFFFF)],
+                colors: <Color>[Color(0x9EFFFFFF), Color(0x52FFFFFF)],
               )
             : null);
     final resolvedColor =

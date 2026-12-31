@@ -478,6 +478,54 @@ void main() {
     }
   });
 
+  test('liquid glass keeps the bright blue safe palette', () {
+    final p = AppThemes.liquidGlass.palette;
+    double hueOf(Color color) => HSLColor.fromColor(color).hue;
+    void expectBlue(Color color, String label) {
+      expect(
+        hueOf(color),
+        inInclusiveRange(205, 220),
+        reason: '$label stays in the true-blue family',
+      );
+    }
+
+    // 明亮正经蓝安全色系：主色、强调、成功与光晕都使用同一蓝色域。
+    for (final entry in <String, Color>{
+      'pine700': p.pine700,
+      'pine600': p.pine600,
+      'amber': p.amber,
+      'amberDeep': p.amberDeep,
+      'jade': p.jade,
+      'glowA': p.glowA,
+      'glowB': p.glowB,
+    }.entries) {
+      expectBlue(entry.value, entry.key);
+    }
+    for (final entry in <String, LinearGradient>{
+      'buttonGradient': p.buttonGradient!,
+      'amberGradient': p.amberGradient,
+      'pineGradient': p.pineGradient,
+    }.entries) {
+      for (final color in entry.value.colors) {
+        expectBlue(color, entry.key);
+      }
+    }
+    for (final tone in p.coverTones) {
+      for (final color in tone) {
+        expectBlue(color, 'coverTone');
+      }
+    }
+    for (final color in <Color>[p.amberSoft, p.jadeSoft]) {
+      expectBlue(color, 'soft container');
+    }
+
+    // 只保留一种功能红，用于错误/危险操作与收藏。
+    final clayHue = hueOf(p.clay);
+    expect(clayHue, inInclusiveRange(340, 360));
+    expect(p.favorite, p.clay);
+    expect(hueOf(p.claySoft), inInclusiveRange(340, 360));
+  });
+
   test('warm theme follows the warm organic design tokens', () {
     final warm = AppThemes.warm.palette;
     expect(warm.brightness, Brightness.light);
