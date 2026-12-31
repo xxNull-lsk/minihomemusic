@@ -342,6 +342,7 @@ void main() {
     expect(find.text('极光'), findsWidgets);
     expect(find.text('液态玻璃'), findsOneWidget);
     expect(find.text('暖阳'), findsOneWidget);
+    expect(find.text('柔风'), findsOneWidget);
     expect(find.text('暗色'), findsOneWidget);
     expect(find.text('亮色'), findsOneWidget);
     expect(find.text('色调'), findsOneWidget);

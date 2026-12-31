@@ -186,24 +186,37 @@ class SectionCard extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 640;
+        final colors = context.appColors;
+        final cardPadding = colors.cardPadding;
         final resolvedPadding =
             padding ??
             (compact
-                ? const EdgeInsets.fromLTRB(16, 20, 16, 18)
-                : const EdgeInsets.fromLTRB(28, 26, 28, 24));
-        final colors = context.appColors;
+                ? EdgeInsets.fromLTRB(
+                    cardPadding * 0.57,
+                    cardPadding * 0.71,
+                    cardPadding * 0.57,
+                    cardPadding * 0.64,
+                  )
+                : EdgeInsets.fromLTRB(
+                    cardPadding,
+                    cardPadding - 2,
+                    cardPadding,
+                    cardPadding - 4,
+                  ));
         final radius = BorderRadius.circular(colors.cardRadius);
         final card = Container(
           decoration: BoxDecoration(
             gradient: colors.surfaceGradient,
             color: colors.surfaceGradient == null ? colors.surfaceFill : null,
             borderRadius: radius,
-            border: Border.all(
-              color: colors.isLiquidGlass
-                  ? Colors.white.withValues(alpha: 0.74)
-                  : colors.surfaceBorder,
-              width: colors.isLiquidGlass ? 1.2 : 1,
-            ),
+            border: colors.borderAlpha <= 0
+                ? null
+                : Border.all(
+                    color: colors.isLiquidGlass
+                        ? Colors.white.withValues(alpha: 0.74)
+                        : colors.surfaceBorder,
+                    width: colors.isLiquidGlass ? 1.2 : 1,
+                  ),
             boxShadow: colors.surfaceShadows,
           ),
           padding: resolvedPadding,

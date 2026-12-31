@@ -8,6 +8,7 @@ enum AppThemeId {
   aurora('aurora'),
   liquidGlass('liquid-glass'),
   warm('warm'),
+  softBreeze('soft-breeze'),
   dark('dark'),
   light('light');
 
@@ -452,10 +453,25 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.iconStyle,
     required this.fontFamily,
     required this.fontFamilyFallback,
+    required this.displayFontFamily,
+    required this.displayFontFamilyFallback,
     required this.headingWeight,
+    required this.displayWeight,
     required this.displayLetterSpacing,
     required this.bodyLetterSpacing,
     required this.bodyHeight,
+    required this.inputRadius,
+    required this.cardPadding,
+    required this.sectionGap,
+    required this.borderAlpha,
+    required this.borderlessInput,
+    required this.buttonShadowColor,
+    required this.buttonHighlightOpacity,
+    required this.inputFillColor,
+    required this.buttonPadding,
+    required this.inputContentPadding,
+    required this.buttonFontSize,
+    required this.buttonFontWeight,
   });
 
   final AppThemeId id;
@@ -526,10 +542,27 @@ class AppPalette extends ThemeExtension<AppPalette> {
   // Typography scale baked into the preset.
   final String? fontFamily;
   final List<String> fontFamilyFallback;
+  final String? displayFontFamily;
+  final List<String> displayFontFamilyFallback;
   final FontWeight headingWeight;
+  final FontWeight displayWeight;
   final double displayLetterSpacing;
   final double bodyLetterSpacing;
   final double bodyHeight;
+
+  // Layout and action presentation baked into the preset.
+  final double inputRadius;
+  final double cardPadding;
+  final double sectionGap;
+  final double borderAlpha;
+  final bool borderlessInput;
+  final Color buttonShadowColor;
+  final double buttonHighlightOpacity;
+  final Color inputFillColor;
+  final EdgeInsets buttonPadding;
+  final EdgeInsets inputContentPadding;
+  final double buttonFontSize;
+  final FontWeight buttonFontWeight;
 
   bool get isLiquidGlass => id == AppThemeId.liquidGlass;
 
@@ -537,8 +570,11 @@ class AppPalette extends ThemeExtension<AppPalette> {
       paper.withValues(alpha: (paper.a * surfaceOpacity).clamp(0.0, 1.0));
 
   Color get surfaceBorder {
-    if (highlightOpacity <= 0) return line;
-    return Color.lerp(line, Colors.white, highlightOpacity) ?? line;
+    if (borderAlpha <= 0) return Colors.transparent;
+    final base = highlightOpacity <= 0
+        ? line
+        : (Color.lerp(line, Colors.white, highlightOpacity) ?? line);
+    return base.withValues(alpha: (base.a * borderAlpha).clamp(0.0, 1.0));
   }
 
   List<BoxShadow> get surfaceShadows => <BoxShadow>[
@@ -631,13 +667,41 @@ class AppPalette extends ThemeExtension<AppPalette> {
       fontFamilyFallback: t < 0.5
           ? fontFamilyFallback
           : other.fontFamilyFallback,
+      displayFontFamily: t < 0.5
+          ? displayFontFamily
+          : other.displayFontFamily,
+      displayFontFamilyFallback: t < 0.5
+          ? displayFontFamilyFallback
+          : other.displayFontFamilyFallback,
       headingWeight: t < 0.5 ? headingWeight : other.headingWeight,
+      displayWeight: t < 0.5 ? displayWeight : other.displayWeight,
       displayLetterSpacing: mixDouble(
         displayLetterSpacing,
         other.displayLetterSpacing,
       ),
       bodyLetterSpacing: mixDouble(bodyLetterSpacing, other.bodyLetterSpacing),
       bodyHeight: mixDouble(bodyHeight, other.bodyHeight),
+      inputRadius: mixDouble(inputRadius, other.inputRadius),
+      cardPadding: mixDouble(cardPadding, other.cardPadding),
+      sectionGap: mixDouble(sectionGap, other.sectionGap),
+      borderAlpha: mixDouble(borderAlpha, other.borderAlpha),
+      borderlessInput: t < 0.5 ? borderlessInput : other.borderlessInput,
+      buttonShadowColor: mix(buttonShadowColor, other.buttonShadowColor),
+      buttonHighlightOpacity: mixDouble(
+        buttonHighlightOpacity,
+        other.buttonHighlightOpacity,
+      ),
+      inputFillColor: mix(inputFillColor, other.inputFillColor),
+      buttonPadding:
+          EdgeInsets.lerp(buttonPadding, other.buttonPadding, t) ??
+          other.buttonPadding,
+      inputContentPadding:
+          EdgeInsets.lerp(inputContentPadding, other.inputContentPadding, t) ??
+          other.inputContentPadding,
+      buttonFontSize: mixDouble(buttonFontSize, other.buttonFontSize),
+      buttonFontWeight: t < 0.5
+          ? buttonFontWeight
+          : other.buttonFontWeight,
     );
   }
 }
@@ -998,10 +1062,31 @@ AppPalette _applyHue(AppPalette base, AppHueSpec hue) {
     iconStyle: base.iconStyle,
     fontFamily: base.fontFamily,
     fontFamilyFallback: base.fontFamilyFallback,
+    displayFontFamily: base.displayFontFamily,
+    displayFontFamilyFallback: base.displayFontFamilyFallback,
     headingWeight: base.headingWeight,
+    displayWeight: base.displayWeight,
     displayLetterSpacing: base.displayLetterSpacing,
     bodyLetterSpacing: base.bodyLetterSpacing,
     bodyHeight: base.bodyHeight,
+    inputRadius: base.inputRadius,
+    cardPadding: base.cardPadding,
+    sectionGap: base.sectionGap,
+    borderAlpha: base.borderAlpha,
+    borderlessInput: base.borderlessInput,
+    buttonShadowColor: base.buttonShadowColor.a <= 0
+        ? base.buttonShadowColor
+        : _recolorKeepingLightness(
+            base.buttonShadowColor,
+            hue: h,
+            saturationScale: 0.9,
+          ),
+    buttonHighlightOpacity: base.buttonHighlightOpacity,
+    inputFillColor: base.inputFillColor,
+    buttonPadding: base.buttonPadding,
+    inputContentPadding: base.inputContentPadding,
+    buttonFontSize: base.buttonFontSize,
+    buttonFontWeight: base.buttonFontWeight,
   );
 }
 
@@ -1105,10 +1190,25 @@ class AppThemes {
       iconStyle: AppIconStyle.outlined,
       fontFamily: null,
       fontFamilyFallback: <String>[],
+      displayFontFamily: null,
+      displayFontFamilyFallback: <String>[],
       headingWeight: FontWeight.w800,
+      displayWeight: FontWeight.w800,
       displayLetterSpacing: 0.6,
       bodyLetterSpacing: 0.25,
       bodyHeight: 1.35,
+      inputRadius: 10,
+      cardPadding: 28,
+      sectionGap: 14,
+      borderAlpha: 1,
+      borderlessInput: false,
+      buttonShadowColor: Color(0x00000000),
+      buttonHighlightOpacity: 0,
+      inputFillColor: Color(0xFF141C3D),
+      buttonPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      inputContentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      buttonFontSize: 14,
+      buttonFontWeight: FontWeight.w700,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF0066CC), Color(0xFF0A1B4D)],
         <Color>[Color(0xFF7B2FFF), Color(0xFF1B1046)],
@@ -1202,10 +1302,25 @@ class AppThemes {
       iconStyle: AppIconStyle.rounded,
       fontFamily: null,
       fontFamilyFallback: <String>[],
+      displayFontFamily: null,
+      displayFontFamilyFallback: <String>[],
       headingWeight: FontWeight.w600,
+      displayWeight: FontWeight.w600,
       displayLetterSpacing: 1.4,
       bodyLetterSpacing: 0.4,
       bodyHeight: 1.45,
+      inputRadius: 18,
+      cardPadding: 28,
+      sectionGap: 14,
+      borderAlpha: 1,
+      borderlessInput: false,
+      buttonShadowColor: Color(0x00000000),
+      buttonHighlightOpacity: 0,
+      inputFillColor: Color(0xF2FFFFFF),
+      buttonPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      inputContentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      buttonFontSize: 14,
+      buttonFontWeight: FontWeight.w700,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF2F7BD9), Color(0xFF0E2C63)],
         <Color>[Color(0xFF6C5CE7), Color(0xFF241C55)],
@@ -1220,95 +1335,224 @@ class AppThemes {
   static const AppThemeSpec warm = AppThemeSpec(
     id: AppThemeId.warm,
     label: '暖阳',
-    description: '暖纸渐变 · 书卷衬线 · 柔影棱角',
+    description: '暖白纸底 · 陶土橄榄 · 衬线标题',
     palette: AppPalette(
       id: AppThemeId.warm,
       brightness: Brightness.light,
-      pine950: Color(0xFF1F1008),
-      pine900: Color(0xFF2D170C),
-      pine800: Color(0xFF492611),
-      pine700: Color(0xFFAD4510),
-      pine600: Color(0xFFD16428),
-      fog: Color(0xFFFBF3EA),
-      fogDeep: Color(0xFFF4E6D7),
-      paper: Color(0xFFFFFBF5),
-      paperStrong: Color(0xFFFFFFFF),
-      ink: Color(0xFF2B1A11),
-      inkSoft: Color(0xFF4A3324),
-      muted: Color(0xFF6E5646),
-      mutedLight: Color(0xFF806755),
-      line: Color(0xFFEAD9C9),
-      lineStrong: Color(0xFFD8BFA9),
-      amber: Color(0xFFF2A33A),
-      amberDeep: Color(0xFF8A3E0C),
-      amberSoft: Color(0xFFFBE3C4),
-      clay: Color(0xFFB63B2E),
-      claySoft: Color(0xFFF8E2DC),
-      jade: Color(0xFF2A735B),
-      jadeSoft: Color(0xFFDCEFE7),
-      onAmber: Color(0xFF251203),
-      onDeep: Color(0xFFFFF8F0),
-      onDeepMuted: Color(0xFFEACFBA),
-      onDeepSubtle: Color(0xFFB99478),
-      selectedTile: Color(0xFF6E3416),
-      onSelectedTile: Color(0xFFFFFFFF),
-      favorite: Color(0xFFD9573F),
+      pine950: Color(0xFF2D2A24),
+      pine900: Color(0xFF3B3329),
+      pine800: Color(0xFF4C3F32),
+      pine700: Color(0xFF97462E),
+      pine600: Color(0xFFC86A4A),
+      fog: Color(0xFFF5F0EB),
+      fogDeep: Color(0xFFEFE6DC),
+      paper: Color(0xFFE8DED1),
+      paperStrong: Color(0x99FFFFFF),
+      ink: Color(0xFF2D2A24),
+      inkSoft: Color(0xFF4A4238),
+      muted: Color(0xFF5F4D3E),
+      mutedLight: Color(0xFF6E5B49),
+      line: Color(0x99D4BFA5),
+      lineStrong: Color(0xFFD4BFA5),
+      amber: Color(0xFFB25C3E),
+      amberDeep: Color(0xFF8E3F2A),
+      amberSoft: Color(0x26C86A4A),
+      clay: Color(0xFFA84432),
+      claySoft: Color(0xFFF3DDD6),
+      jade: Color(0xFF7A8B5E),
+      jadeSoft: Color(0x267A8B5E),
+      onAmber: Color(0xFFFFFCF8),
+      onDeep: Color(0xFFFBF6F0),
+      onDeepMuted: Color(0xFFD9C9B8),
+      onDeepSubtle: Color(0xFFB7A18C),
+      selectedTile: Color(0xFF97462E),
+      onSelectedTile: Color(0xFFFFFCF8),
+      favorite: Color(0xFFC86A4A),
       pineGradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          Color(0xFF28130A),
-          Color(0xFF3D1D0D),
-          Color(0xFF5B2C13),
+          Color(0xFF2D2A24),
+          Color(0xFF3B3329),
+          Color(0xFF4C3F32),
         ],
+        stops: <double>[0.0, 0.55, 1.0],
       ),
       amberGradient: LinearGradient(
-        colors: <Color>[Color(0xFFFFC56A), Color(0xFFF08A2E)],
+        colors: <Color>[Color(0xFFC86A4A), Color(0xFFB25C3E)],
       ),
-      glowA: Color(0xFFFFB357),
-      glowB: Color(0xFFFF8A5B),
-      surfaceOpacity: 0.96,
+      glowA: Color(0xFFC86A4A),
+      glowB: Color(0xFF7A8B5E),
+      surfaceOpacity: 1.0,
+      surfaceBlur: 0,
+      surfaceGradient: null,
+      buttonGradient: null,
+      shadowColor: Color(0x0F2D2A24),
+      shadowBlur: 20,
+      shadowOffsetY: 6,
+      glowShadowOpacity: 0,
+      highlightOpacity: 0,
+      glowOpacity: 0.22,
+      cardRadius: 8,
+      controlRadius: 8,
+      iconStyle: AppIconStyle.rounded,
+      fontFamily: 'Inter',
+      fontFamilyFallback: <String>[
+        'PingFang SC',
+        'Segoe UI',
+        'Roboto',
+        'Noto Sans CJK SC',
+        'sans-serif',
+      ],
+      displayFontFamily: 'Lora',
+      displayFontFamilyFallback: <String>[
+        'Lora',
+        'Georgia',
+        'Songti SC',
+        'Noto Serif CJK SC',
+        'Times New Roman',
+        'serif',
+      ],
+      headingWeight: FontWeight.w500,
+      displayWeight: FontWeight.w500,
+      displayLetterSpacing: 0,
+      bodyLetterSpacing: 0,
+      bodyHeight: 1.75,
+      inputRadius: 8,
+      cardPadding: 28,
+      sectionGap: 24,
+      borderAlpha: 0,
+      borderlessInput: false,
+      buttonShadowColor: Color(0x0F2D2A24),
+      buttonHighlightOpacity: 0,
+      inputFillColor: Color(0x66E8DED1),
+      buttonPadding: EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+      inputContentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      buttonFontSize: 15,
+      buttonFontWeight: FontWeight.w500,
+      coverTones: <List<Color>>[
+        <Color>[Color(0xFFC86A4A), Color(0xFF8B4A36)],
+        <Color>[Color(0xFF7A8B5E), Color(0xFF4F5C3A)],
+        <Color>[Color(0xFFD4BFA5), Color(0xFF9E8266)],
+        <Color>[Color(0xFFB25C3E), Color(0xFF6E3A2A)],
+        <Color>[Color(0xFFA8947A), Color(0xFF6B5A48)],
+        <Color>[Color(0xFF8E9A6E), Color(0xFF596645)],
+      ],
+    ),
+  );
+
+  static const AppThemeSpec softBreeze = AppThemeSpec(
+    id: AppThemeId.softBreeze,
+    label: '柔风',
+    description: '大圆角 · 彩影柔光 · 低饱和',
+    palette: AppPalette(
+      id: AppThemeId.softBreeze,
+      brightness: Brightness.light,
+      pine950: Color(0xFF25274F),
+      pine900: Color(0xFF31346A),
+      pine800: Color(0xFF3F4487),
+      pine700: Color(0xFF5558EE),
+      pine600: Color(0xFF818CF8),
+      fog: Color(0xFFF1F5F9),
+      fogDeep: Color(0xFFE2E8F0),
+      paper: Color(0xFFFFFFFF),
+      paperStrong: Color(0xFFFFFFFF),
+      ink: Color(0xFF1F2937),
+      inkSoft: Color(0xFF334155),
+      muted: Color(0xFF5B6B80),
+      mutedLight: Color(0xFF64748B),
+      line: Color(0xFFE2E8F0),
+      lineStrong: Color(0xFFCBD5E1),
+      amber: Color(0xFF5F62F0),
+      amberDeep: Color(0xFF4338CA),
+      amberSoft: Color(0xFFEEF0FF),
+      clay: Color(0xFFD95D6E),
+      claySoft: Color(0xFFFCEBED),
+      jade: Color(0xFF10B981),
+      jadeSoft: Color(0xFFE7F9F1),
+      onAmber: Color(0xFFFFFFFF),
+      onDeep: Color(0xFFF8FAFC),
+      onDeepMuted: Color(0xFFDADEF5),
+      onDeepSubtle: Color(0xFFAFB6DE),
+      selectedTile: Color(0xFF5F62F0),
+      onSelectedTile: Color(0xFFFFFFFF),
+      favorite: Color(0xFFEC4899),
+      pineGradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[
+          Color(0xFF34386B),
+          Color(0xFF4A4F9E),
+          Color(0xFF6366F1),
+        ],
+        stops: <double>[0.0, 0.55, 1.0],
+      ),
+      amberGradient: LinearGradient(
+        colors: <Color>[
+          Color(0xFF818CF8),
+          Color(0xFF6366F1),
+          Color(0xFFF472B6),
+        ],
+      ),
+      glowA: Color(0xFF6366F1),
+      glowB: Color(0xFFF9A8D4),
+      surfaceOpacity: 1.0,
       surfaceBlur: 0,
       surfaceGradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: <Color>[Color(0xFFFFFBF5), Color(0xFFF7EBDD)],
+        colors: <Color>[Color(0xFFFFFFFF), Color(0xFFFAFBFE)],
       ),
-      buttonGradient: LinearGradient(
-        begin: Alignment.centerLeft,
-        end: Alignment.centerRight,
-        colors: <Color>[Color(0xFFFFC56A), Color(0xFFE88728)],
-      ),
-      shadowColor: Color(0x242D170C),
-      shadowBlur: 24,
-      shadowOffsetY: 10,
+      buttonGradient: null,
+      shadowColor: Color(0x4094A3B8),
+      shadowBlur: 32,
+      shadowOffsetY: 12,
       glowShadowOpacity: 0,
-      highlightOpacity: 0.3,
-      glowOpacity: 0.45,
-      cardRadius: 20,
-      controlRadius: 12,
-      iconStyle: AppIconStyle.sharp,
-      fontFamily: 'serif',
+      highlightOpacity: 0,
+      glowOpacity: 0.35,
+      cardRadius: 24,
+      controlRadius: 16,
+      iconStyle: AppIconStyle.rounded,
+      fontFamily: 'Inter',
       fontFamilyFallback: <String>[
-        'Noto Serif CJK SC',
-        'Noto Serif SC',
-        'Source Han Serif SC',
-        'Songti SC',
-        'SimSun',
-        'Times New Roman',
-        'serif',
+        'Nunito',
+        'Segoe UI',
+        'Roboto',
+        'Noto Sans CJK SC',
+        'sans-serif',
       ],
-      headingWeight: FontWeight.w700,
-      displayLetterSpacing: 0.3,
-      bodyLetterSpacing: 0.15,
-      bodyHeight: 1.42,
+      displayFontFamily: 'Inter',
+      displayFontFamilyFallback: <String>[
+        'Nunito',
+        'Segoe UI',
+        'Roboto',
+        'Noto Sans CJK SC',
+        'sans-serif',
+      ],
+      headingWeight: FontWeight.w600,
+      displayWeight: FontWeight.w700,
+      displayLetterSpacing: -0.35,
+      bodyLetterSpacing: 0.03,
+      bodyHeight: 1.65,
+      inputRadius: 16,
+      cardPadding: 32,
+      sectionGap: 24,
+      borderAlpha: 0,
+      borderlessInput: true,
+      buttonShadowColor: Color(0x406366F1),
+      buttonHighlightOpacity: 0,
+      inputFillColor: Color(0xFFF1F5F9),
+      buttonPadding: EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      inputContentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      buttonFontSize: 16,
+      buttonFontWeight: FontWeight.w500,
       coverTones: <List<Color>>[
-        <Color>[Color(0xFFC76A2B), Color(0xFF5A2715)],
-        <Color>[Color(0xFFE0A04A), Color(0xFF7A4A1C)],
-        <Color>[Color(0xFFB34C2E), Color(0xFF4D1E16)],
-        <Color>[Color(0xFF8B5A3C), Color(0xFF392117)],
-        <Color>[Color(0xFFD98C52), Color(0xFF6E3B22)],
-        <Color>[Color(0xFFA65C42), Color(0xFF42201A)],
+        <Color>[Color(0xFFA5B4FC), Color(0xFF6366F1)],
+        <Color>[Color(0xFFF9A8D4), Color(0xFFEC4899)],
+        <Color>[Color(0xFF6EE7B7), Color(0xFF10B981)],
+        <Color>[Color(0xFFFCD34D), Color(0xFFF59E0B)],
+        <Color>[Color(0xFFC7D2FE), Color(0xFF818CF8)],
+        <Color>[Color(0xFFFBCFE8), Color(0xFFF472B6)],
       ],
     ),
   );
@@ -1316,50 +1560,50 @@ class AppThemes {
   static const AppThemeSpec dark = AppThemeSpec(
     id: AppThemeId.dark,
     label: '暗色',
-    description: '深灰扁平 · 紧凑窄体 · 线性图标',
+    description: '深板岩底 · 蓝色主调 · 内发光',
     palette: AppPalette(
       id: AppThemeId.dark,
       brightness: Brightness.dark,
-      pine950: Color(0xFF0B0C10),
-      pine900: Color(0xFF111827),
-      pine800: Color(0xFF1B1E25),
-      pine700: Color(0xFF60A5FA),
-      pine600: Color(0xFF93C5FD),
-      fog: Color(0xFF0B0C10),
-      fogDeep: Color(0xFF101217),
-      paper: Color(0xFF14161B),
-      paperStrong: Color(0xFF1B1E25),
-      ink: Color(0xFFF4F5F7),
-      inkSoft: Color(0xFFD2D8E1),
-      muted: Color(0xFF9AA3B2),
-      mutedLight: Color(0xFF818C9B),
-      line: Color(0xFF2A2D35),
-      lineStrong: Color(0xFF3A3E48),
-      amber: Color(0xFFF59E0B),
-      amberDeep: Color(0xFFFCD34D),
-      amberSoft: Color(0xFF3A2B12),
-      clay: Color(0xFFF87171),
-      claySoft: Color(0xFF3B1A1D),
-      jade: Color(0xFF34D399),
-      jadeSoft: Color(0xFF0E2E24),
-      onAmber: Color(0xFF111827),
-      onDeep: Color(0xFFF4F5F7),
+      pine950: Color(0xFF0B1220),
+      pine900: Color(0xFF1E293B),
+      pine800: Color(0xFF334155),
+      pine700: Color(0xFF3B82F6),
+      pine600: Color(0xFF3B82F6),
+      fog: Color(0xFF0F172A),
+      fogDeep: Color(0xFF131C30),
+      paper: Color(0xFF1E293B),
+      paperStrong: Color(0xFF334155),
+      ink: Color(0xFFE2E8F0),
+      inkSoft: Color(0xFFCBD5E1),
+      muted: Color(0xFF94A3B8),
+      mutedLight: Color(0xFF94A3B8),
+      line: Color(0x14FFFFFF),
+      lineStrong: Color(0xFF334155),
+      amber: Color(0xFF2F6FE8),
+      amberDeep: Color(0xFFF59E0B),
+      amberSoft: Color(0x26F59E0B),
+      clay: Color(0xFFEF4444),
+      claySoft: Color(0x26EF4444),
+      jade: Color(0xFF22C55E),
+      jadeSoft: Color(0xFF12201C),
+      onAmber: Color(0xFFFFFFFF),
+      onDeep: Color(0xFFE2E8F0),
       onDeepMuted: Color(0xFFCBD5E1),
       onDeepSubtle: Color(0xFF94A3B8),
-      selectedTile: Color(0xFF1D4ED8),
+      selectedTile: Color(0xFF2F6FE8),
       onSelectedTile: Color(0xFFFFFFFF),
-      favorite: Color(0xFFFB7185),
+      favorite: Color(0xFF60A5FA),
       pineGradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: <Color>[Color(0xFF111827), Color(0xFF111827)],
+        colors: <Color>[Color(0xFF1E293B), Color(0xFF0F172A)],
       ),
       amberGradient: LinearGradient(
-        colors: <Color>[Color(0xFF3B82F6), Color(0xFF10B981)],
+        colors: <Color>[Color(0xFF60A5FA), Color(0xFF3B82F6)],
       ),
       glowA: Color(0xFF3B82F6),
-      glowB: Color(0xFF10B981),
-      surfaceOpacity: 1.0,
+      glowB: Color(0xFF1D4ED8),
+      surfaceOpacity: 0.5,
       surfaceBlur: 0,
       surfaceGradient: null,
       buttonGradient: null,
@@ -1368,27 +1612,48 @@ class AppThemes {
       shadowOffsetY: 0,
       glowShadowOpacity: 0,
       highlightOpacity: 0,
-      glowOpacity: 0,
-      cardRadius: 14,
-      controlRadius: 10,
+      glowOpacity: 0.22,
+      cardRadius: 12,
+      controlRadius: 8,
       iconStyle: AppIconStyle.outlined,
-      fontFamily: 'sans-serif-condensed',
+      fontFamily: 'Inter',
       fontFamilyFallback: <String>[
-        'Roboto Condensed',
-        'Arial Narrow',
+        'Segoe UI',
+        'Roboto',
+        'Noto Sans CJK SC',
         'sans-serif',
       ],
-      headingWeight: FontWeight.w800,
-      displayLetterSpacing: -0.5,
-      bodyLetterSpacing: 0,
-      bodyHeight: 1.22,
+      displayFontFamily: 'Inter',
+      displayFontFamilyFallback: <String>[
+        'Segoe UI',
+        'Roboto',
+        'Noto Sans CJK SC',
+        'sans-serif',
+      ],
+      headingWeight: FontWeight.w600,
+      displayWeight: FontWeight.w700,
+      displayLetterSpacing: -0.45,
+      bodyLetterSpacing: 0.04,
+      bodyHeight: 1.6,
+      inputRadius: 8,
+      cardPadding: 24,
+      sectionGap: 16,
+      borderAlpha: 1,
+      borderlessInput: false,
+      buttonShadowColor: Color(0x4D3B82F6),
+      buttonHighlightOpacity: 0.15,
+      inputFillColor: Color(0xFF1E293B),
+      buttonPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      inputContentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      buttonFontSize: 14,
+      buttonFontWeight: FontWeight.w500,
       coverTones: <List<Color>>[
-        <Color>[Color(0xFF3B82F6), Color(0xFF1D4ED8)],
-        <Color>[Color(0xFF10B981), Color(0xFF047857)],
-        <Color>[Color(0xFFF59E0B), Color(0xFFB45309)],
-        <Color>[Color(0xFF6366F1), Color(0xFF3730A3)],
-        <Color>[Color(0xFFEC4899), Color(0xFF9D174D)],
-        <Color>[Color(0xFF0EA5E9), Color(0xFF0369A1)],
+        <Color>[Color(0xFF3B82F6), Color(0xFF1E3A8A)],
+        <Color>[Color(0xFF60A5FA), Color(0xFF1D4ED8)],
+        <Color>[Color(0xFF93C5FD), Color(0xFF1E40AF)],
+        <Color>[Color(0xFF38BDF8), Color(0xFF0C4A6E)],
+        <Color>[Color(0xFF818CF8), Color(0xFF312E81)],
+        <Color>[Color(0xFF334155), Color(0xFF0F172A)],
       ],
     ),
   );
@@ -1396,7 +1661,7 @@ class AppThemes {
   static const AppThemeSpec light = AppThemeSpec(
     id: AppThemeId.light,
     label: '亮色',
-    description: '明亮扁平 · 清爽无衬线 · 圆润图标',
+    description: '明亮扁平 · 清爽无衬线 · 硬朗图标',
     palette: AppPalette(
       id: AppThemeId.light,
       brightness: Brightness.light,
@@ -1451,7 +1716,7 @@ class AppThemes {
       glowOpacity: 0,
       cardRadius: 14,
       controlRadius: 10,
-      iconStyle: AppIconStyle.rounded,
+      iconStyle: AppIconStyle.sharp,
       fontFamily: 'sans-serif',
       fontFamilyFallback: <String>[
         'Roboto',
@@ -1459,10 +1724,25 @@ class AppThemes {
         'Helvetica Neue',
         'sans-serif',
       ],
+      displayFontFamily: 'sans-serif',
+      displayFontFamilyFallback: <String>['Roboto', 'Arial', 'Helvetica Neue', 'sans-serif'],
       headingWeight: FontWeight.w700,
+      displayWeight: FontWeight.w700,
       displayLetterSpacing: -0.05,
       bodyLetterSpacing: 0.05,
       bodyHeight: 1.38,
+      inputRadius: 12,
+      cardPadding: 28,
+      sectionGap: 14,
+      borderAlpha: 1,
+      borderlessInput: false,
+      buttonShadowColor: Color(0x00000000),
+      buttonHighlightOpacity: 0,
+      inputFillColor: Color(0xFFFFFFFF),
+      buttonPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      inputContentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      buttonFontSize: 14,
+      buttonFontWeight: FontWeight.w700,
       coverTones: <List<Color>>[
         <Color>[Color(0xFF3B82F6), Color(0xFF1D4ED8)],
         <Color>[Color(0xFF10B981), Color(0xFF047857)],
@@ -1478,6 +1758,7 @@ class AppThemes {
     aurora,
     liquidGlass,
     warm,
+    softBreeze,
     dark,
     light,
   ];
@@ -1509,6 +1790,8 @@ class AppThemes {
         return liquidGlass;
       case AppThemeId.warm:
         return warm;
+      case AppThemeId.softBreeze:
+        return softBreeze;
       case AppThemeId.dark:
         return dark;
       case AppThemeId.light:
@@ -1556,31 +1839,58 @@ TextTheme _buildTextTheme(AppPalette p, Brightness brightness) {
             bodyColor: p.ink,
             displayColor: p.ink,
           );
-  TextStyle? styled(TextStyle? style, {bool display = false}) {
+  TextStyle? styled(
+    TextStyle? style, {
+    FontWeight? weight,
+    double? letterSpacing,
+    double? height,
+  }) {
     if (style == null) return null;
     return style.copyWith(
-      fontWeight: display ? p.headingWeight : style.fontWeight,
-      letterSpacing: display ? p.displayLetterSpacing : p.bodyLetterSpacing,
-      height: display ? 1.22 : p.bodyHeight,
+      fontWeight: weight ?? style.fontWeight,
+      letterSpacing: letterSpacing ?? style.letterSpacing,
+      height: height ?? style.height,
     );
   }
 
+  TextStyle? withDisplayFont(TextStyle? style) => style?.copyWith(
+    fontFamily: p.displayFontFamily,
+    fontFamilyFallback: p.displayFontFamilyFallback,
+  );
+  TextStyle? display(TextStyle? style) => styled(
+    withDisplayFont(style),
+    weight: p.displayWeight,
+    letterSpacing: p.displayLetterSpacing,
+    height: 1.2,
+  );
+  TextStyle? heading(TextStyle? style) => styled(
+    withDisplayFont(style),
+    weight: p.headingWeight,
+    letterSpacing: p.displayLetterSpacing,
+    height: 1.3,
+  );
+  TextStyle? body(TextStyle? style) => styled(
+    style,
+    letterSpacing: p.bodyLetterSpacing,
+    height: p.bodyHeight,
+  );
+
   return base.copyWith(
-    displayLarge: styled(base.displayLarge, display: true),
-    displayMedium: styled(base.displayMedium, display: true),
-    displaySmall: styled(base.displaySmall, display: true),
-    headlineLarge: styled(base.headlineLarge, display: true),
-    headlineMedium: styled(base.headlineMedium, display: true),
-    headlineSmall: styled(base.headlineSmall, display: true),
-    titleLarge: styled(base.titleLarge, display: true),
-    titleMedium: styled(base.titleMedium),
-    titleSmall: styled(base.titleSmall),
-    bodyLarge: styled(base.bodyLarge),
-    bodyMedium: styled(base.bodyMedium),
-    bodySmall: styled(base.bodySmall),
-    labelLarge: styled(base.labelLarge),
-    labelMedium: styled(base.labelMedium),
-    labelSmall: styled(base.labelSmall),
+    displayLarge: display(base.displayLarge),
+    displayMedium: display(base.displayMedium),
+    displaySmall: display(base.displaySmall),
+    headlineLarge: heading(base.headlineLarge),
+    headlineMedium: heading(base.headlineMedium),
+    headlineSmall: heading(base.headlineSmall),
+    titleLarge: heading(base.titleLarge),
+    titleMedium: body(base.titleMedium),
+    titleSmall: body(base.titleSmall),
+    bodyLarge: body(base.bodyLarge),
+    bodyMedium: body(base.bodyMedium),
+    bodySmall: body(base.bodySmall),
+    labelLarge: body(base.labelLarge),
+    labelMedium: body(base.labelMedium),
+    labelSmall: body(base.labelSmall),
   );
 }
 
@@ -1589,8 +1899,13 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
   final glass = p.isLiquidGlass;
   final flat = p.isFlat;
   final controlRadius = p.controlRadius;
-  final inputRadius = glass ? 18.0 : (flat ? 12.0 : 10.0);
+  final inputRadius = p.inputRadius;
   final cardRadius = p.cardRadius;
+  final soft = p.borderlessInput;
+  final darkRefined =
+      spec.brightness == Brightness.dark &&
+      p.surfaceOpacity <= 0.6 &&
+      !glass;
   final controlHeight = flat ? 48.0 : 44.0;
   final glassInputFill = Colors.white.withValues(alpha: 0.28);
   final glassControlFill = Colors.white.withValues(alpha: 0.32);
@@ -1628,7 +1943,9 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
   final roundedInput = OutlineInputBorder(
     borderRadius: BorderRadius.circular(inputRadius),
     borderSide: BorderSide(
-      color: glass ? glassBorder : p.lineStrong,
+      color: soft
+          ? Colors.transparent
+          : (glass ? glassBorder : p.lineStrong),
       width: glass ? 1.2 : 1,
     ),
   );
@@ -1663,10 +1980,13 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
     dividerTheme: DividerThemeData(color: p.line, thickness: 1, space: 1),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: glass ? glassInputFill : p.paperStrong,
+      fillColor: glass ? glassInputFill : p.inputFillColor,
       isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      hintStyle: TextStyle(color: glass ? p.muted : p.mutedLight, fontSize: 13),
+      contentPadding: p.inputContentPadding,
+      hintStyle: TextStyle(
+        color: soft ? p.muted : (glass ? p.muted : p.mutedLight),
+        fontSize: soft ? 14 : 13,
+      ),
       labelStyle: TextStyle(color: p.muted, fontSize: 13),
       helperStyle: TextStyle(color: p.muted, fontSize: 11.5),
       errorStyle: TextStyle(color: p.clay, fontSize: 11.5),
@@ -1674,10 +1994,19 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
       enabledBorder: roundedInput,
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(inputRadius),
-        borderSide: BorderSide(
-          color: glass ? Colors.white.withValues(alpha: 0.96) : p.pine600,
-          width: glass ? 1.6 : 1.5,
-        ),
+        borderSide: soft
+            ? BorderSide(
+                color: p.amber.withValues(alpha: 0.2),
+                width: 4,
+              )
+            : BorderSide(
+                color: darkRefined
+                    ? p.pine700
+                    : (glass
+                        ? Colors.white.withValues(alpha: 0.96)
+                        : p.pine600),
+                width: darkRefined ? 2 : (glass ? 1.6 : 1.5),
+              ),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(inputRadius),
@@ -1688,7 +2017,9 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
         borderSide: BorderSide(color: p.clay, width: 1.5),
       ),
       disabledBorder: roundedInput.copyWith(
-        borderSide: BorderSide(color: p.line),
+        borderSide: BorderSide(
+          color: soft ? Colors.transparent : p.line,
+        ),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -1701,31 +2032,65 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
                 : p.line,
             disabledForegroundColor: p.mutedLight,
             minimumSize: Size(controlHeight, controlHeight),
-            elevation: glass ? 4 : 0,
+            elevation: glass ? 4 : (p.buttonShadowColor.a > 0 ? 6 : 0),
             shadowColor: glass
                 ? p.amber.withValues(alpha: 0.34)
-                : Colors.transparent,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                : p.buttonShadowColor,
+            padding: p.buttonPadding,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(glass ? 999 : controlRadius),
             ),
-            textStyle: const TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
+            textStyle: TextStyle(
+              fontWeight: p.buttonFontWeight,
+              fontSize: p.buttonFontSize,
             ),
           ).copyWith(
-            backgroundBuilder: p.buttonGradient == null
+            elevation: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.disabled)) return 0.0;
+              if (p.buttonShadowColor.a > 0) {
+                if (p.brightness == Brightness.dark) {
+                  if (states.contains(WidgetState.hovered) &&
+                      !states.contains(WidgetState.pressed)) {
+                    return 4.0;
+                  }
+                  return 0.0;
+                }
+                if (states.contains(WidgetState.pressed)) return 2.0;
+                if (states.contains(WidgetState.hovered)) return 8.0;
+                return 4.0;
+              }
+              return glass ? 4.0 : 0.0;
+            }),
+            shadowColor: WidgetStateProperty.resolveWith((states) {
+              if (p.buttonShadowColor.a > 0) {
+                if (p.brightness == Brightness.dark) {
+                  return states.contains(WidgetState.hovered)
+                      ? p.buttonShadowColor
+                      : Colors.transparent;
+                }
+                return states.contains(WidgetState.hovered)
+                    ? p.amber.withValues(alpha: 0.35)
+                    : p.buttonShadowColor;
+              }
+              return glass
+                  ? p.amber.withValues(alpha: 0.34)
+                  : Colors.transparent;
+            }),
+            backgroundBuilder:
+                p.buttonGradient == null && p.buttonHighlightOpacity <= 0
                 ? null
                 : (context, states, child) {
                     if (states.contains(WidgetState.disabled)) {
                       return child ?? const SizedBox.shrink();
                     }
+                    final radius = BorderRadius.circular(
+                      glass ? 999 : controlRadius,
+                    );
                     return DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: p.buttonGradient,
-                        borderRadius: BorderRadius.circular(
-                          glass ? 999 : controlRadius,
-                        ),
+                        color: p.buttonGradient == null ? p.amber : null,
+                        borderRadius: radius,
                         border: glass
                             ? Border.all(
                                 color: Colors.white.withValues(alpha: 0.42),
@@ -1741,7 +2106,25 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
                               ]
                             : null,
                       ),
-                      child: child,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: radius,
+                          gradient: p.buttonHighlightOpacity > 0
+                              ? LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: <Color>[
+                                    Colors.white.withValues(
+                                      alpha: p.buttonHighlightOpacity,
+                                    ),
+                                    Colors.transparent,
+                                  ],
+                                  stops: const <double>[0.0, 0.22],
+                                )
+                              : null,
+                        ),
+                        child: child,
+                      ),
                     );
                   },
           ),
@@ -1765,7 +2148,9 @@ ThemeData buildAppTheme(AppThemeSpec spec) {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: p.pine700,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(controlRadius),
+        ),
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
     ),
@@ -1928,10 +2313,11 @@ TextStyle pinDisplayStyle(
 }) {
   final colors = context.appColors;
   return TextStyle(
-    fontFamily: colors.fontFamily,
-    fontFamilyFallback: colors.fontFamilyFallback,
+    fontFamily: colors.displayFontFamily,
+    fontFamilyFallback: colors.displayFontFamilyFallback,
     fontSize: size,
-    fontWeight: weight ?? colors.headingWeight,
+    fontWeight:
+        weight ?? (size >= 30 ? colors.displayWeight : colors.headingWeight),
     color: color,
     letterSpacing: colors.displayLetterSpacing,
     height: 1.18,

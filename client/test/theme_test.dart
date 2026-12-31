@@ -27,7 +27,7 @@ void main() {
   test('built-in themes expose the five required labels and brightness', () {
     expect(
       AppThemes.all.map((spec) => spec.label).toList(growable: false),
-      <String>['极光', '液态玻璃', '暖阳', '暗色', '亮色'],
+      <String>['极光', '液态玻璃', '暖阳', '柔风', '暗色', '亮色'],
     );
     expect(
       AppThemes.all.map((spec) => spec.id).toList(growable: false),
@@ -35,6 +35,7 @@ void main() {
         AppThemeId.aurora,
         AppThemeId.liquidGlass,
         AppThemeId.warm,
+        AppThemeId.softBreeze,
         AppThemeId.dark,
         AppThemeId.light,
       ],
@@ -42,6 +43,7 @@ void main() {
     expect(AppThemes.aurora.brightness, Brightness.dark);
     expect(AppThemes.liquidGlass.brightness, Brightness.light);
     expect(AppThemes.warm.brightness, Brightness.light);
+    expect(AppThemes.softBreeze.brightness, Brightness.light);
     expect(AppThemes.dark.brightness, Brightness.dark);
     expect(AppThemes.light.brightness, Brightness.light);
     expect(AppThemes.defaultTheme.id, AppThemeId.aurora);
@@ -51,6 +53,7 @@ void main() {
     expect(AppThemeId.fromStorage('aurora'), AppThemeId.aurora);
     expect(AppThemeId.fromStorage('liquid-glass'), AppThemeId.liquidGlass);
     expect(AppThemeId.fromStorage('warm'), AppThemeId.warm);
+    expect(AppThemeId.fromStorage('soft-breeze'), AppThemeId.softBreeze);
     expect(AppThemeId.fromStorage('orange'), AppThemeId.warm);
     expect(AppThemeId.fromStorage('dark'), AppThemeId.dark);
     expect(AppThemeId.fromStorage('light'), AppThemeId.light);
@@ -146,7 +149,7 @@ void main() {
     final byId = <AppThemeId, AppPalette>{
       for (final spec in AppThemes.all) spec.id: spec.palette,
     };
-    for (final id in <AppThemeId>[AppThemeId.dark, AppThemeId.light]) {
+    for (final id in <AppThemeId>[AppThemeId.light]) {
       final p = byId[id]!;
       expect(p.surfaceGradient, isNull, reason: '$id solid surface');
       expect(p.buttonGradient, isNull, reason: '$id solid button');
@@ -155,6 +158,13 @@ void main() {
       expect(p.surfaceShadows, isEmpty, reason: '$id no shadow');
       expect(p.glowOpacity, 0, reason: '$id no ambient glow');
     }
+    final dark = byId[AppThemeId.dark]!;
+    expect(dark.surfaceGradient, isNull);
+    expect(dark.buttonGradient, isNull);
+    expect(dark.surfaceBlur, 0);
+    expect(dark.surfaceOpacity, 0.5);
+    expect(dark.surfaceShadows, isEmpty);
+    expect(dark.glowOpacity, greaterThan(0));
 
     final aurora = byId[AppThemeId.aurora]!;
     final glass = byId[AppThemeId.liquidGlass]!;
@@ -171,19 +181,26 @@ void main() {
     expect(glass.buttonGradient, isNotNull);
     expect(glass.surfaceShadows, isNotEmpty);
     expect(glass.highlightOpacity, greaterThan(aurora.highlightOpacity));
-    expect(warm.surfaceGradient, isNotNull);
-    expect(warm.buttonGradient, isNotNull);
+    expect(warm.surfaceGradient, isNull);
+    expect(warm.buttonGradient, isNull);
     expect(warm.surfaceBlur, 0);
+    expect(warm.surfaceOpacity, 1.0);
     expect(warm.shadowBlur, greaterThan(0));
-    expect(warm.highlightOpacity, greaterThan(0));
+    expect(warm.shadowOffsetY, greaterThan(0));
+    expect(warm.highlightOpacity, 0);
+    expect(warm.borderAlpha, 0);
+    expect(warm.borderlessInput, isFalse);
 
+    final soft = byId[AppThemeId.softBreeze]!;
     expect(
       {for (final spec in AppThemes.all) spec.palette.iconStyle}.length,
       greaterThanOrEqualTo(3),
     );
-    expect(glass.cardRadius, greaterThan(aurora.cardRadius));
-    expect(aurora.cardRadius, greaterThan(warm.cardRadius));
-    expect(warm.cardRadius, greaterThan(byId[AppThemeId.light]!.cardRadius));
+    expect(glass.cardRadius, greaterThan(soft.cardRadius));
+    expect(soft.cardRadius, greaterThan(aurora.cardRadius));
+    expect(aurora.cardRadius, greaterThan(byId[AppThemeId.light]!.cardRadius));
+    expect(byId[AppThemeId.light]!.cardRadius, greaterThan(dark.cardRadius));
+    expect(dark.cardRadius, greaterThan(warm.cardRadius));
 
     expect(
       const AppIcons(AppIconStyle.rounded).pause(),
@@ -203,8 +220,9 @@ void main() {
       final theme = buildAppTheme(spec);
       expect(
         theme.filledButtonTheme.style!.backgroundBuilder != null,
-        spec.palette.buttonGradient != null,
-        reason: '${spec.label} button gradient',
+        spec.palette.buttonGradient != null ||
+            spec.palette.buttonHighlightOpacity > 0,
+        reason: '${spec.label} button background layer',
       );
       expect(
         theme.cardTheme.shadowColor,
@@ -233,10 +251,13 @@ void main() {
     final aurora = byId[AppThemeId.aurora]!;
     final light = byId[AppThemeId.light]!;
 
-    expect(warm.fontFamily, 'serif');
-    expect(warm.fontFamilyFallback, contains('Songti SC'));
-    expect(dark.fontFamily, 'sans-serif-condensed');
-    expect(dark.fontFamilyFallback, contains('Roboto Condensed'));
+    expect(warm.fontFamily, 'Inter');
+    expect(warm.fontFamilyFallback, contains('PingFang SC'));
+    expect(warm.displayFontFamily, 'Lora');
+    expect(warm.displayFontFamilyFallback, contains('Georgia'));
+    expect(warm.displayFontFamilyFallback, contains('Songti SC'));
+    expect(dark.fontFamily, 'Inter');
+    expect(dark.fontFamilyFallback, contains('Segoe UI'));
     expect(glass.fontFamily, isNull);
     expect(light.fontFamily, 'sans-serif');
 
@@ -327,6 +348,16 @@ void main() {
         expect(p.iconStyle, base.iconStyle, reason: '$label keeps icon style');
         expect(p.fontFamily, base.fontFamily, reason: '$label keeps font');
         expect(
+          p.displayFontFamily,
+          base.displayFontFamily,
+          reason: '$label keeps display font',
+        );
+        expect(
+          p.borderlessInput,
+          base.borderlessInput,
+          reason: '$label keeps input border mode',
+        );
+        expect(
           p.fontFamilyFallback,
           base.fontFamilyFallback,
           reason: '$label keeps font fallback',
@@ -354,6 +385,16 @@ void main() {
           reason: '$label keeps opacity',
         );
         expect(p.cardRadius, base.cardRadius, reason: '$label keeps radius');
+        expect(
+          p.inputFillColor,
+          base.inputFillColor,
+          reason: '$label keeps input fill',
+        );
+        expect(
+          p.buttonHighlightOpacity,
+          base.buttonHighlightOpacity,
+          reason: '$label keeps button highlight',
+        );
         expect(
           p.surfaceGradient == null,
           base.surfaceGradient == null,
@@ -435,6 +476,215 @@ void main() {
         reason: '${theme.label} hue distinction',
       );
     }
+  });
+
+  test('warm theme follows the warm organic design tokens', () {
+    final warm = AppThemes.warm.palette;
+    expect(warm.brightness, Brightness.light);
+    expect(warm.fog, const Color(0xFFF5F0EB));
+    expect(warm.paper, const Color(0xFFE8DED1));
+    expect(warm.paperStrong, const Color(0x99FFFFFF));
+    expect(warm.ink, const Color(0xFF2D2A24));
+    expect(warm.muted, const Color(0xFF5F4D3E));
+    expect(warm.mutedLight, const Color(0xFF6E5B49));
+    expect(warm.line, const Color(0x99D4BFA5));
+    expect(warm.lineStrong, const Color(0xFFD4BFA5));
+    expect(warm.amber, const Color(0xFFB25C3E));
+    expect(warm.onAmber, const Color(0xFFFFFCF8));
+    expect(warm.amberDeep, const Color(0xFF8E3F2A));
+    expect(warm.pine700, const Color(0xFF97462E));
+    expect(warm.pine600, const Color(0xFFC86A4A));
+    expect(warm.jade, const Color(0xFF7A8B5E));
+    expect(warm.jadeSoft, const Color(0x267A8B5E));
+    expect(warm.favorite, const Color(0xFFC86A4A));
+    expect(warm.cardRadius, 8);
+    expect(warm.controlRadius, 8);
+    expect(warm.inputRadius, 8);
+    expect(warm.cardPadding, 28);
+    expect(warm.sectionGap, 24);
+    expect(warm.borderAlpha, 0);
+    expect(warm.borderlessInput, isFalse);
+    expect(warm.surfaceBlur, 0);
+    expect(warm.surfaceGradient, isNull);
+    expect(warm.buttonGradient, isNull);
+    expect(warm.shadowColor, const Color(0x0F2D2A24));
+    expect(warm.shadowBlur, 20);
+    expect(warm.shadowOffsetY, 6);
+    expect(warm.buttonShadowColor, const Color(0x0F2D2A24));
+    expect(warm.buttonPadding, const EdgeInsets.symmetric(horizontal: 28, vertical: 12));
+    expect(warm.inputContentPadding, const EdgeInsets.symmetric(horizontal: 16, vertical: 12));
+    expect(warm.inputFillColor, const Color(0x66E8DED1));
+    expect(warm.buttonFontSize, 15);
+    expect(warm.buttonFontWeight, FontWeight.w500);
+    expect(warm.fontFamily, 'Inter');
+    expect(warm.displayFontFamily, 'Lora');
+    expect(warm.headingWeight, FontWeight.w500);
+    expect(warm.displayWeight, FontWeight.w500);
+    expect(warm.displayLetterSpacing, 0);
+    expect(warm.bodyLetterSpacing, 0);
+    expect(warm.bodyHeight, 1.75);
+    expect(warm.iconStyle, AppIconStyle.rounded);
+    expect(warm.glowOpacity, lessThanOrEqualTo(0.3));
+
+    final theme = buildAppTheme(AppThemes.warm);
+    expect(theme.inputDecorationTheme.fillColor, warm.inputFillColor);
+    expect(theme.inputDecorationTheme.contentPadding, warm.inputContentPadding);
+    final enabledBorder =
+        theme.inputDecorationTheme.enabledBorder as OutlineInputBorder;
+    expect(enabledBorder.borderSide.color, warm.lineStrong);
+    expect(enabledBorder.borderRadius, BorderRadius.circular(8));
+    final focusedBorder =
+        theme.inputDecorationTheme.focusedBorder as OutlineInputBorder;
+    expect(focusedBorder.borderSide.color, warm.pine600);
+    expect(
+      theme.filledButtonTheme.style?.backgroundColor?.resolve(<WidgetState>{}),
+      warm.amber,
+    );
+    expect(
+      theme.filledButtonTheme.style?.textStyle?.resolve(<WidgetState>{})?.fontSize,
+      15,
+    );
+    expect(
+      theme.filledButtonTheme.style?.textStyle?.resolve(<WidgetState>{})?.fontWeight,
+      FontWeight.w500,
+    );
+    final shape = theme.filledButtonTheme.style?.shape?.resolve(<WidgetState>{});
+    expect(shape, RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)));
+    expect(
+      theme.textTheme.bodyMedium?.fontFamily,
+      'Inter',
+    );
+    expect(theme.textTheme.titleLarge?.fontFamily, 'Lora');
+    expect(theme.textTheme.bodyMedium?.height, 1.75);
+  });
+
+  test('dark theme follows the dark mode design tokens', () {
+    final dark = AppThemes.dark.palette;
+    expect(AppThemes.dark.label, '暗色');
+    expect(dark.brightness, Brightness.dark);
+    expect(dark.fog, const Color(0xFF0F172A));
+    expect(dark.paper, const Color(0xFF1E293B));
+    expect(dark.paperStrong, const Color(0xFF334155));
+    expect(dark.ink, const Color(0xFFE2E8F0));
+    expect(dark.muted, const Color(0xFF94A3B8));
+    expect(dark.line, const Color(0x14FFFFFF));
+    expect(dark.lineStrong, const Color(0xFF334155));
+    expect(dark.pine700, const Color(0xFF3B82F6));
+    expect(dark.amberDeep, const Color(0xFFF59E0B));
+    expect(dark.jade, const Color(0xFF22C55E));
+    expect(dark.clay, const Color(0xFFEF4444));
+    expect(dark.surfaceOpacity, 0.5);
+    expect(dark.surfaceShadows, isEmpty);
+    expect(dark.cardRadius, 12);
+    expect(dark.controlRadius, 8);
+    expect(dark.inputRadius, 8);
+    expect(dark.cardPadding, 24);
+    expect(dark.sectionGap, 16);
+    expect(dark.buttonPadding, const EdgeInsets.symmetric(horizontal: 16, vertical: 8));
+    expect(dark.inputContentPadding, const EdgeInsets.symmetric(horizontal: 12, vertical: 8));
+    expect(dark.buttonFontSize, 14);
+    expect(dark.buttonFontWeight, FontWeight.w500);
+    expect(dark.buttonHighlightOpacity, 0.15);
+    expect(dark.inputFillColor, const Color(0xFF1E293B));
+    expect(dark.fontFamily, 'Inter');
+    expect(dark.headingWeight, FontWeight.w600);
+    expect(dark.displayWeight, FontWeight.w700);
+    expect(dark.bodyHeight, 1.6);
+    expect(dark.displayLetterSpacing, lessThan(0));
+    expect(dark.iconStyle, AppIconStyle.outlined);
+    expect(dark.glowOpacity, lessThanOrEqualTo(0.3));
+
+    final theme = buildAppTheme(AppThemes.dark);
+    expect(theme.inputDecorationTheme.fillColor, dark.inputFillColor);
+    expect(theme.inputDecorationTheme.contentPadding, dark.inputContentPadding);
+    expect(
+      theme.filledButtonTheme.style?.backgroundColor?.resolve(<WidgetState>{}),
+      dark.amber,
+    );
+    expect(
+      theme.filledButtonTheme.style?.textStyle?.resolve(<WidgetState>{})?.fontSize,
+      14,
+    );
+    expect(
+      theme.filledButtonTheme.style?.textStyle?.resolve(<WidgetState>{})?.fontWeight,
+      FontWeight.w500,
+    );
+    expect(
+      theme.filledButtonTheme.style?.backgroundBuilder,
+      isNotNull,
+      reason: 'dark button draws its top inset highlight',
+    );
+    final inputBorder = theme.inputDecorationTheme.enabledBorder as OutlineInputBorder;
+    expect(inputBorder.borderSide.color, dark.lineStrong);
+    final focusedBorder =
+        theme.inputDecorationTheme.focusedBorder as OutlineInputBorder;
+    expect(focusedBorder.borderSide.color, dark.pine700);
+    expect(focusedBorder.borderSide.width, 2);
+    expect(theme.cardTheme.elevation, 0);
+  });
+
+  test('softBreeze follows the soft UI design tokens', () {
+    final soft = AppThemes.softBreeze.palette;
+    expect(AppThemes.softBreeze.label, '柔风');
+    expect(soft.brightness, Brightness.light);
+    expect(soft.fog, const Color(0xFFF1F5F9));
+    expect(soft.paper, const Color(0xFFFFFFFF));
+    expect(soft.ink, const Color(0xFF1F2937));
+    expect(soft.mutedLight, const Color(0xFF64748B));
+    expect(soft.favorite, const Color(0xFFEC4899));
+    expect(soft.jade, const Color(0xFF10B981));
+    expect(soft.cardRadius, 24);
+    expect(soft.controlRadius, 16);
+    expect(soft.inputRadius, 16);
+    expect(soft.cardPadding, 32);
+    expect(soft.sectionGap, 24);
+    expect(soft.borderAlpha, 0);
+    expect(soft.surfaceBorder, Colors.transparent);
+    expect(soft.surfaceBlur, 0);
+    expect(soft.shadowBlur, 32);
+    expect(soft.shadowOffsetY, 12);
+    expect(soft.shadowColor, const Color(0x4094A3B8));
+    expect(soft.glowShadowOpacity, 0);
+    expect(soft.buttonShadowColor, const Color(0x406366F1));
+    expect(soft.buttonGradient, isNull);
+    expect(soft.glowOpacity, greaterThan(0));
+    expect(soft.fontFamily, 'Inter');
+    expect(soft.fontFamilyFallback, contains('Nunito'));
+    expect(soft.fontFamilyFallback, contains('sans-serif'));
+    expect(soft.headingWeight, FontWeight.w600);
+    expect(soft.displayWeight, FontWeight.w700);
+    expect(soft.bodyHeight, 1.65);
+    expect(soft.displayLetterSpacing, lessThan(0));
+    expect(soft.iconStyle, AppIconStyle.rounded);
+    expect(soft.buttonPadding, const EdgeInsets.symmetric(horizontal: 24, vertical: 12));
+    expect(soft.inputContentPadding, const EdgeInsets.symmetric(horizontal: 20, vertical: 14));
+    expect(soft.buttonFontSize, 16);
+    expect(soft.buttonFontWeight, FontWeight.w500);
+    expect(soft.surfaceShadows, isNotEmpty);
+    expect(soft.surfaceShadows.first.blurRadius, 32);
+    expect(soft.surfaceShadows.first.offset, const Offset(0, 12));
+    expect(soft.surfaceShadows.first.color, const Color(0x4094A3B8));
+
+    final theme = buildAppTheme(AppThemes.softBreeze);
+    expect(theme.inputDecorationTheme.fillColor, soft.fog);
+    expect(theme.inputDecorationTheme.contentPadding, soft.inputContentPadding);
+    expect(
+      theme.filledButtonTheme.style?.backgroundColor?.resolve(<WidgetState>{}),
+      soft.amber,
+    );
+    expect(
+      theme.filledButtonTheme.style?.textStyle?.resolve(<WidgetState>{})?.fontSize,
+      16,
+    );
+    expect(
+      theme.filledButtonTheme.style?.textStyle?.resolve(<WidgetState>{})?.fontWeight,
+      FontWeight.w500,
+    );
+    final shape = theme.filledButtonTheme.style?.shape?.resolve(
+      <WidgetState>{},
+    );
+    expect(shape, RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)));
+    expect(theme.scaffoldBackgroundColor, Colors.transparent);
   });
 
   test('controller loads, switches and persists the selected theme', () async {

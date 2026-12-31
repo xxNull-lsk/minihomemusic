@@ -130,6 +130,7 @@ class SettingsView extends StatelessWidget {
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 840;
         final horizontalPadding = wide ? 24.0 : 14.0;
+        final gap = context.appColors.sectionGap;
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
@@ -144,17 +145,17 @@ class SettingsView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _buildAppearanceCard(context),
-                  const SizedBox(height: 14),
+                  SizedBox(height: gap),
                   _buildCacheCard(context, wide),
                   if (controller.isLan) ...<Widget>[
-                    const SizedBox(height: 14),
+                    SizedBox(height: gap),
                     _buildPlaybackCard(context),
                   ],
-                  const SizedBox(height: 14),
+                  SizedBox(height: gap),
                   _buildAccountCard(context),
-                  const SizedBox(height: 14),
+                  SizedBox(height: gap),
                   _buildClientLogCard(context),
-                  const SizedBox(height: 14),
+                  SizedBox(height: gap),
                   _buildAboutCard(context),
                 ],
               ),

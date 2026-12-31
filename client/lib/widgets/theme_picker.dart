@@ -22,9 +22,9 @@ class ThemePickerGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxWidth = constraints.maxWidth;
-        final columns = maxWidth >= 760
-            ? 5
-            : (maxWidth >= 500 ? 3 : (maxWidth >= 270 ? 2 : 1));
+        final columns = maxWidth >= 920
+            ? 6
+            : (maxWidth >= 640 ? 3 : (maxWidth >= 270 ? 2 : 1));
         const spacing = 10.0;
         final tileWidth = (maxWidth - spacing * (columns - 1)) / columns;
         return Wrap(
@@ -314,10 +314,12 @@ class _ThemePreview extends StatelessWidget {
         gradient: palette.surfaceGradient,
         color: palette.surfaceGradient == null ? palette.surfaceFill : null,
         borderRadius: panelRadius,
-        border: Border.all(
-          color: palette.surfaceBorder,
-          width: glass ? 1.1 : 0.8,
-        ),
+        border: palette.borderAlpha <= 0
+            ? null
+            : Border.all(
+                color: palette.surfaceBorder,
+                width: glass ? 1.1 : 0.8,
+              ),
         boxShadow: palette.surfaceShadows.isEmpty
             ? null
             : <BoxShadow>[
@@ -356,8 +358,8 @@ class _ThemePreview extends StatelessWidget {
               Text(
                 'Aa',
                 style: TextStyle(
-                  fontFamily: palette.fontFamily,
-                  fontFamilyFallback: palette.fontFamilyFallback,
+                  fontFamily: palette.displayFontFamily,
+                  fontFamilyFallback: palette.displayFontFamilyFallback,
                   fontSize: 10,
                   fontWeight: palette.headingWeight,
                   letterSpacing: palette.displayLetterSpacing,
@@ -442,7 +444,9 @@ class _ThemePreview extends StatelessWidget {
     );
 
     return Container(
-      color: glass ? palette.fog : palette.paper,
+      color: palette.surfaceBlur > 0 || palette.borderAlpha <= 0
+          ? palette.fog
+          : palette.paper,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
