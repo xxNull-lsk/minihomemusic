@@ -245,6 +245,7 @@ void main() {
       cacheClient: server.client(),
       audioEngineFactory: () async => engine,
       cacheDirectoryProvider: () async => cacheDir,
+      autoLoadWeather: false,
     );
     addTearDown(() {
       controller.dispose();

@@ -18,6 +18,7 @@ import '../services/audio_engine.dart';
 import '../services/background_playback.dart';
 import '../services/client_log.dart';
 import '../services/offline_cache.dart';
+import '../services/weather_background.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 
@@ -46,6 +47,8 @@ class AppController extends ChangeNotifier {
     CacheDirectoryProvider? cacheDirectoryProvider,
     BackgroundPlaybackService? backgroundPlayback,
     ClientLogService? logger,
+    WeatherBackgroundService? weatherService,
+    bool autoLoadWeather = true,
   }) : _log = logger ?? ClientLogService.instance,
        _preferencesLoader = preferencesLoader ?? SharedPreferences.getInstance,
        _apiClientFactory = apiClientFactory ?? http.Client.new,
@@ -58,7 +61,10 @@ class AppController extends ChangeNotifier {
            cacheDirectoryProvider ?? _defaultCacheDirectory,
        _backgroundPlayback =
            backgroundPlayback ??
-           createBackgroundPlaybackService(logger: logger) {
+           createBackgroundPlaybackService(logger: logger),
+       _weatherService =
+           weatherService ?? WeatherBackgroundService(logger: logger),
+       _autoLoadWeather = autoLoadWeather {
     _backgroundPlayback.setActionHandler(_handleBackgroundPlaybackAction);
   }
 
@@ -69,6 +75,7 @@ class AppController extends ChangeNotifier {
   static const _kCacheLimit = 'mhm_cache_limit_bytes';
   static const _kTheme = 'mhm_ui_theme';
   static const _kHue = 'mhm_ui_hue';
+  static const _kWeatherBackground = 'mhm_weather_background';
   static const _kSelectedPlaylist = 'mhm_selected_playlist';
   static const int mib = 1024 * 1024;
   static const int minCacheLimitBytes = 100 * mib;
@@ -90,6 +97,8 @@ class AppController extends ChangeNotifier {
   final AudioEngineFactory _audioEngineFactory;
   final CacheDirectoryProvider _cacheDirectoryProvider;
   final BackgroundPlaybackService _backgroundPlayback;
+  final WeatherBackgroundService _weatherService;
+  final bool _autoLoadWeather;
 
   ClientLogService get clientLogs => _log;
 
@@ -110,6 +119,7 @@ class AppController extends ChangeNotifier {
   Timer? _progressTicker;
   Timer? _libraryReloadTimer;
   Timer? _volumeDebounce;
+  Timer? _weatherRefreshTimer;
 
   final StreamController<ToastEvent> _toastController =
       StreamController<ToastEvent>.broadcast();
@@ -126,6 +136,9 @@ class AppController extends ChangeNotifier {
   int _cacheLimitBytes = 512 * mib;
   AppThemeId _themeId = AppThemes.defaultTheme.id;
   AppHueId _hueId = AppHueId.theme;
+  bool _weatherBackgroundEnabled = true;
+  WeatherState? _weather;
+  bool _weatherLoading = false;
   String? _cacheError;
 
   AuthStatus? _authStatus;
@@ -208,6 +221,8 @@ class AppController extends ChangeNotifier {
   String get lastUsername => _lastUsername;
   AppThemeId get themeId => _themeId;
   AppHueId get hueId => _hueId;
+  bool get weatherBackgroundEnabled => _weatherBackgroundEnabled;
+  WeatherState? get weather => _weather;
   AuthStatus? get authStatus => _authStatus;
   ApiClient? get api => _api;
   bool get isLan => _authStatus?.lan ?? _bootstrapLan;
@@ -628,10 +643,24 @@ class AppController extends ChangeNotifier {
       }
       final storedTheme = AppThemeId.fromStorage(_prefs?.getString(_kTheme));
       final storedHue = AppHueId.fromStorage(_prefs?.getString(_kHue));
+      _weatherBackgroundEnabled =
+          _prefs?.getBool(_kWeatherBackground) ?? true;
+      _weather = _weatherService.cached(_prefs);
       if (storedTheme != _themeId || storedHue != _hueId) {
         _themeId = storedTheme;
         _hueId = storedHue;
         notifyListeners();
+      }
+      if (_weatherBackgroundEnabled && _autoLoadWeather) {
+        unawaited(refreshWeather());
+        _weatherRefreshTimer ??= Timer.periodic(
+          const Duration(minutes: 30),
+          (_) {
+            if (!_disposed && _weatherBackgroundEnabled) {
+              unawaited(refreshWeather(force: true));
+            }
+          },
+        );
       }
       _log.debug(
         ClientLogCategory.app,
@@ -4177,6 +4206,45 @@ class AppController extends ChangeNotifier {
     await _prefs?.setString(_kHue, id.storageValue);
   }
 
+  Future<void> setWeatherBackgroundEnabled(bool enabled) async {
+    if (_weatherBackgroundEnabled == enabled) return;
+    _weatherBackgroundEnabled = enabled;
+    _log.info(
+      ClientLogCategory.ui,
+      '切换天气动画背景',
+      fields: <String, Object?>{'enabled': enabled},
+    );
+    notifyListeners();
+    await _prefs?.setBool(_kWeatherBackground, enabled);
+    if (enabled) {
+      unawaited(refreshWeather(force: true));
+      if (_autoLoadWeather) {
+        _weatherRefreshTimer ??= Timer.periodic(
+          const Duration(minutes: 30),
+          (_) {
+            if (!_disposed && _weatherBackgroundEnabled) {
+              unawaited(refreshWeather(force: true));
+            }
+          },
+        );
+      }
+    }
+  }
+
+  Future<void> refreshWeather({bool force = false}) async {
+    if (_weatherLoading) return;
+    _weatherLoading = true;
+    try {
+      final state = await _weatherService.load(prefs: _prefs, force: force);
+      if (!_disposed && state != null) {
+        _weather = state;
+        notifyListeners();
+      }
+    } finally {
+      _weatherLoading = false;
+    }
+  }
+
   Future<void> setCacheLimit(int bytes) async {
     final normalized = normalizeCacheLimitBytes(bytes);
     _cacheLimitBytes = normalized;
@@ -4230,6 +4298,8 @@ class AppController extends ChangeNotifier {
     _progressTicker = null;
     _libraryReloadTimer?.cancel();
     _volumeDebounce?.cancel();
+    _weatherRefreshTimer?.cancel();
+    _weatherRefreshTimer = null;
     _cacheStatsNotifyTimer?.cancel();
     _cacheStatsNotifyTimer = null;
     _eventsSub?.cancel();
@@ -4259,6 +4329,8 @@ class AppController extends ChangeNotifier {
     _progressTicker = null;
     _libraryReloadTimer?.cancel();
     _volumeDebounce?.cancel();
+    _weatherRefreshTimer?.cancel();
+    _weatherRefreshTimer = null;
     _cacheStatsNotifyTimer?.cancel();
     _cacheStatsNotifyTimer = null;
     _eventsSub?.cancel();

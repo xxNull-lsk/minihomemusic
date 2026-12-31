@@ -4,10 +4,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/weather_background.dart';
 import '../state/app_controller.dart';
 import '../theme.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/player_widgets.dart';
+import '../widgets/weather_background.dart';
 import 'queue_view.dart';
 
 enum _NowPlayingVisual { cover, lyrics, effects }
@@ -31,61 +33,78 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final controller = widget.controller;
         final colors = context.appColors;
+        final weatherOn = controller.weatherBackgroundEnabled;
+        final weather = controller.weather ?? WeatherState.fallback();
         return Scaffold(
           key: _scaffoldKey,
           backgroundColor: colors.pine950,
           drawer: QueueSongDrawer(controller: controller),
-          body: Container(
-            decoration: BoxDecoration(
-              color: colors.isFlat ? colors.pine900 : null,
-              gradient: colors.isFlat
-                  ? null
-                  : LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[colors.pine800, colors.pine950],
-                    ),
-            ),
-            child: SafeArea(
-              child: Column(
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                    child: Row(
-                      children: <Widget>[
-                        _NowPlayingQueueButton(
-                          controller: controller,
-                          onTap: () => _scaffoldKey.currentState?.openDrawer(),
+          body: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              Container(
+                decoration: BoxDecoration(
+                  color: colors.isFlat ? colors.pine900 : null,
+                  gradient: colors.isFlat
+                      ? null
+                      : LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: <Color>[colors.pine800, colors.pine950],
                         ),
-                        const Expanded(
-                          child: Center(
-                            child: Text(
-                              '正在播放',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
+                ),
+              ),
+              SafeArea(
+                child: Column(
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                      child: Row(
+                        children: <Widget>[
+                          _NowPlayingQueueButton(
+                            controller: controller,
+                            onTap: () =>
+                                _scaffoldKey.currentState?.openDrawer(),
+                          ),
+                          const Expanded(
+                            child: Center(
+                              child: Text(
+                                '正在播放',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        IconButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          tooltip: '收起',
-                          color: Colors.white70,
-                          icon: const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 30,
+                          IconButton(
+                            onPressed: () => Navigator.of(context).maybePop(),
+                            tooltip: '收起',
+                            color: Colors.white70,
+                            icon: const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 30,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  Expanded(child: _NowPlayingContent(controller: controller)),
-                ],
+                    Expanded(
+                      child: _NowPlayingContent(controller: controller),
+                    ),
+                  ],
+                ),
               ),
-            ),
+              if (weatherOn)
+                WeatherScene(
+                  weather: weather,
+                  palette: colors,
+                  dark: true,
+                ),
+            ],
           ),
         );
       },

@@ -1739,6 +1739,7 @@ class TestHarness {
       'mhm_session_cookie': FakeServer.cookieValue,
       'mhm_csrf_token': FakeServer.csrfValue,
       'mhm_cache_limit_bytes': 8 * 1024 * 1024,
+      'mhm_weather_background': false,
       ...extraPreferences,
     });
     final ownsCacheDir = cacheDir == null;
@@ -1753,6 +1754,7 @@ class TestHarness {
       cacheDirectoryProvider: () async => resolvedCacheDir,
       backgroundPlayback: backgroundPlayback,
       logger: log,
+      autoLoadWeather: false,
     );
     await controller.initialize();
     await waitFor(

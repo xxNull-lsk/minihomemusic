@@ -246,9 +246,72 @@ class SettingsView extends StatelessWidget {
               controller.setHue(id);
             },
           ),
+          const SizedBox(height: 18),
+          Container(height: 1, color: colors.line),
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              Icon(Icons.wb_cloudy_rounded, size: 18, color: colors.pine700),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '天气动画背景',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: colors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _weatherBackgroundSubtitle(),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.muted,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (controller.weatherBackgroundEnabled)
+                IconButton(
+                  onPressed: () => controller.refreshWeather(force: true),
+                  tooltip: '刷新天气',
+                  icon: Icon(
+                    context.appIcons.refresh(active: true),
+                    size: 18,
+                  ),
+                ),
+              Switch(
+                value: controller.weatherBackgroundEnabled,
+                onChanged: (value) {
+                  controller.setWeatherBackgroundEnabled(value);
+                },
+              ),
+            ],
+          ),
         ],
       ),
     );
+  }
+
+  String _weatherBackgroundSubtitle() {
+    if (!controller.weatherBackgroundEnabled) {
+      return '已关闭，首页与正在播放页面使用主题默认背景。';
+    }
+    final weather = controller.weather;
+    if (weather == null) {
+      return '根据当前设备 IP 定位所在区域并获取实时天气，在首页与正在播放页面播放对应动画。';
+    }
+    final location = weather.location.isEmpty ? '' : '${weather.location} · ';
+    final temp = weather.temperatureC == null
+        ? ''
+        : ' ${weather.temperatureC!.round()}°C';
+    return '根据设备 IP 定位播放实时天气：$location${weather.label}$temp';
   }
 
   Widget _buildCacheCard(BuildContext context, bool wide) {

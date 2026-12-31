@@ -9,6 +9,7 @@ import 'screens/connect_screen.dart';
 import 'screens/home_shell.dart';
 import 'services/client_log.dart';
 import 'services/linux_window_controller.dart';
+import 'services/weather_background.dart';
 import 'state/app_controller.dart';
 import 'theme.dart';
 import 'utils/screen_orientation.dart';
@@ -16,6 +17,7 @@ import 'widgets/brand_mark.dart';
 import 'widgets/hero_backdrop.dart';
 import 'widgets/linux_window_frame.dart';
 import 'widgets/top_tip.dart';
+import 'widgets/weather_background.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -210,6 +212,25 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp>
             final framed = LinuxWindowController.instance.available
                 ? LinuxWindowFrame(child: content)
                 : content;
+            if (_controller.weatherBackgroundEnabled &&
+                _controller.stage == AppStage.ready) {
+              final weather = _controller.weather ?? WeatherState.fallback();
+              return Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  if (palette.glowOpacity > 0)
+                    AmbientBackdrop(palette: palette),
+                  framed,
+                  WeatherScene(
+                    weather: weather,
+                    palette: palette,
+                    topInset: LinuxWindowController.instance.available
+                        ? kLinuxWindowTitleBarHeight
+                        : 0,
+                  ),
+                ],
+              );
+            }
             if (palette.glowOpacity <= 0) return framed;
             return Stack(
               fit: StackFit.expand,

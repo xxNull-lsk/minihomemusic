@@ -785,6 +785,7 @@ void main() {
       cacheClient: server2.client(),
       audioEngineFactory: () async => engine2,
       cacheDirectoryProvider: () async => sharedDir,
+      autoLoadWeather: false,
     );
     addTearDown(() async {
       controller2.dispose();
