@@ -2,6 +2,7 @@
 set -euo pipefail
 
 APP_ID="minihomemusic-client"
+DESKTOP_ID="com.minihomemusic.client"
 APP_NAME="MiniHomeMusic"
 APP_NAME_ZH="小家音乐台"
 BIN_NAME="minihomemusic_client"
@@ -94,7 +95,7 @@ fi
 if is_root; then
   REQUIRE_ROOT=1
   MENU_DIR="/usr/share/applications"
-  MENU_FILE="$MENU_DIR/$APP_ID.desktop"
+  MENU_FILE="$MENU_DIR/$DESKTOP_ID.desktop"
   TARGET_USER="${SUDO_USER:-root}"
   if [ "$TARGET_USER" = "root" ]; then
     TARGET_HOME="${HOME:-/root}"
@@ -105,7 +106,7 @@ if is_root; then
 else
   REQUIRE_ROOT=0
   MENU_DIR="$HOME/.local/share/applications"
-  MENU_FILE="$MENU_DIR/$APP_ID.desktop"
+  MENU_FILE="$MENU_DIR/$DESKTOP_ID.desktop"
   TARGET_USER="$(id -un)"
   TARGET_HOME="$HOME"
 fi
@@ -135,7 +136,7 @@ resolve_desktop_dir() {
 }
 
 DESKTOP_DIR="$(resolve_desktop_dir "$TARGET_HOME" "$TARGET_USER")"
-DESKTOP_FILE="$DESKTOP_DIR/$APP_ID.desktop"
+DESKTOP_FILE="$DESKTOP_DIR/$DESKTOP_ID.desktop"
 
 desktop_exec_quote() {
   local s="$1"
@@ -164,7 +165,7 @@ write_desktop_file() {
     printf '%s\n' 'Terminal=false'
     printf '%s\n' 'Categories=AudioVideo;Audio;Player;'
     printf '%s\n' 'StartupNotify=true'
-    printf '%s\n' 'StartupWMClass=com.minihomemusic.client'
+    printf 'StartupWMClass=%s\n' "$DESKTOP_ID"
   } > "$target"
   chmod 0644 "$target"
 }
@@ -187,6 +188,10 @@ if [ -f "$PREFIX/install.sh" ]; then
   chmod 0755 "$PREFIX/install.sh" 2>/dev/null || true
 fi
 ICON_PATH="$PREFIX/app_icon.png"
+
+# Replace desktop entries created by older installers, whose file name did not
+# match the GTK application id (com.minihomemusic.client).
+rm -f -- "$MENU_DIR/$APP_ID.desktop" "$DESKTOP_DIR/$APP_ID.desktop"
 
 write_desktop_file "$MENU_FILE" || warn "无法创建开始菜单项：$MENU_FILE"
 info "已创建开始菜单项：$MENU_FILE"
