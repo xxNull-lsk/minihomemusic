@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
+/// The MiniHomeMusic app mark: a rounded squircle with a luminous record and
+/// sound-ripple emblem. Liquid glass uses a bright blue gradient tile with a
+/// pure white glyph so the mark stays crisp on the blue sidebar and backdrop.
 class BrandMark extends StatelessWidget {
   const BrandMark({
     super.key,
@@ -17,21 +20,55 @@ class BrandMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
+    final glass = colors.isLiquidGlass;
     final bg = background ?? colors.pine900;
+    final radius = BorderRadius.circular(size * 0.30);
+    final border = Border.all(
+      color: Colors.white.withValues(alpha: 0.42),
+      width: (size * 0.045).clamp(0.8, 1.8),
+    );
+    final decoration = glass && background == null
+        ? BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                Color(0xFF64B5F6),
+                Color(0xFF1976D2),
+                Color(0xFF0D47A1),
+              ],
+              stops: <double>[0.0, 0.52, 1.0],
+            ),
+            borderRadius: rounded ? radius : null,
+            shape: rounded ? BoxShape.rectangle : BoxShape.circle,
+            border: border,
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: const Color(0xFF0D47A1).withValues(alpha: 0.30),
+                blurRadius: size * 0.36,
+                offset: Offset(0, size * 0.16),
+              ),
+            ],
+          )
+        : BoxDecoration(
+            color: bg,
+            borderRadius: rounded ? radius : null,
+            shape: rounded ? BoxShape.rectangle : BoxShape.circle,
+            border: glass ? border : null,
+          );
     return Container(
       width: size,
       height: size,
-      decoration: rounded
-          ? BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(size * 0.28),
-            )
-          : BoxDecoration(color: bg, shape: BoxShape.circle),
-      child: CustomPaint(
-        painter: _BrandPainter(
-          accent: colors.amber,
-          background: bg,
-          spoke: colors.onDeep,
+      decoration: decoration,
+      child: ClipRRect(
+        borderRadius: rounded ? radius : BorderRadius.circular(size),
+        child: CustomPaint(
+          painter: _BrandPainter(
+            primary: glass ? Colors.white : colors.onDeep,
+            secondary: glass ? colors.glowB : colors.amber,
+            hole: glass ? colors.pine900 : bg,
+            gloss: glass,
+          ),
         ),
       ),
     );
@@ -40,55 +77,114 @@ class BrandMark extends StatelessWidget {
 
 class _BrandPainter extends CustomPainter {
   const _BrandPainter({
-    required this.accent,
-    required this.background,
-    required this.spoke,
+    required this.primary,
+    required this.secondary,
+    required this.hole,
+    required this.gloss,
   });
 
-  final Color accent;
-  final Color background;
-  final Color spoke;
+  final Color primary;
+  final Color secondary;
+  final Color hole;
+  final bool gloss;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final unit = size.shortestSide / 64.0;
-    final amber = Paint()
-      ..color = accent
-      ..style = PaintingStyle.fill;
-    final ring = Paint()
-      ..color = accent.withValues(alpha: 0.55)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4 * unit;
-    final spokePaint = Paint()
-      ..color = spoke.withValues(alpha: 0.9)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6 * unit
-      ..strokeCap = StrokeCap.round;
 
-    canvas.drawCircle(center, 19 * unit, ring);
-    canvas.drawCircle(center, 12.5 * unit, amber);
-    canvas.drawCircle(center, 3.2 * unit, Paint()..color = background);
-    const gap = 13.0;
-    const outer = 19.0;
+    if (gloss) {
+      // Soft diagonal sheen across the upper-left of the glass tile.
+      final sheenRect = Offset.zero & size;
+      canvas.drawRect(
+        sheenRect,
+        Paint()
+          ..shader = const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.center,
+            colors: <Color>[Color(0x4DFFFFFF), Color(0x00FFFFFF)],
+          ).createShader(sheenRect),
+      );
+    }
+
+    // Outer rim.
+    canvas.drawCircle(
+      center,
+      18.6 * unit,
+      Paint()
+        ..color = primary.withValues(alpha: 0.96)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.1 * unit,
+    );
+
+    // Fine concentric groove.
+    canvas.drawCircle(
+      center,
+      14.0 * unit,
+      Paint()
+        ..color = secondary.withValues(alpha: 0.80)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2 * unit,
+    );
+
+    // Centre disc with a spindle hole.
+    canvas.drawCircle(center, 6.3 * unit, Paint()..color = primary);
+    canvas.drawCircle(center, 2.2 * unit, Paint()..color = hole);
+
+    // Four cardinal ticks and four diagonal dots read as a sound ripple.
+    final tickPaint = Paint()
+      ..color = primary.withValues(alpha: 0.96)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 2.1 * unit;
+    final dotPaint = Paint()..color = secondary.withValues(alpha: 0.95);
     for (final direction in <Offset>[
       Offset(0, -1),
+      Offset(1, 0),
       Offset(0, 1),
       Offset(-1, 0),
-      Offset(1, 0),
     ]) {
       canvas.drawLine(
-        center + direction * (gap * unit),
-        center + direction * (outer * unit),
-        spokePaint,
+        center + direction * (21.2 * unit),
+        center + direction * (23.8 * unit),
+        tickPaint,
+      );
+    }
+    const diagonal = 0.70710678;
+    for (final direction in <Offset>[
+      Offset(-diagonal, -diagonal),
+      Offset(diagonal, -diagonal),
+      Offset(diagonal, diagonal),
+      Offset(-diagonal, diagonal),
+    ]) {
+      canvas.drawCircle(
+        center + direction * (20.4 * unit),
+        1.15 * unit,
+        dotPaint,
+      );
+    }
+
+    // Subtle top-left highlight arc on the rim.
+    if (gloss) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: 16.3 * unit),
+        -2.55,
+        1.15,
+        false,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 1.35 * unit,
       );
     }
   }
 
   @override
   bool shouldRepaint(covariant _BrandPainter oldDelegate) {
-    return oldDelegate.accent != accent ||
-        oldDelegate.background != background ||
-        oldDelegate.spoke != spoke;
+    return oldDelegate.primary != primary ||
+        oldDelegate.secondary != secondary ||
+        oldDelegate.hole != hole ||
+        oldDelegate.gloss != gloss;
   }
 }

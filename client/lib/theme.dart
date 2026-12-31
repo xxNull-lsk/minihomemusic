@@ -566,6 +566,13 @@ class AppPalette extends ThemeExtension<AppPalette> {
 
   bool get isLiquidGlass => id == AppThemeId.liquidGlass;
 
+  /// Accent for bright-on-dark surfaces (now playing, vinyl, visualizer) where
+  /// [amber] is a light-surface colour and would be too dark to read.
+  Color get onDarkAccent => isLiquidGlass ? pine600 : amber;
+
+  /// Softer companion to [onDarkAccent] for dark-surface gradients.
+  Color get onDarkAccentSoft => isLiquidGlass ? glowB : amberDeep;
+
   Color get surfaceFill =>
       paper.withValues(alpha: (paper.a * surfaceOpacity).clamp(0.0, 1.0));
 

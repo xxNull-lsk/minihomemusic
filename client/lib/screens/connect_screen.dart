@@ -689,8 +689,10 @@ class _BrandPanel extends StatelessWidget {
                 PillBadge(
                   label: 'Android · Desktop 客户端',
                   icon: Icons.devices_rounded,
-                  foreground: colors.amber,
-                  background: colors.amber.withValues(alpha: 0.16),
+                  foreground: colors.isLiquidGlass ? Colors.white : colors.amber,
+                  background: colors.isLiquidGlass
+                      ? Colors.white.withValues(alpha: 0.18)
+                      : colors.amber.withValues(alpha: 0.16),
                 ),
               if (wide) const SizedBox(height: 16),
               Text(
@@ -783,7 +785,11 @@ class _FeatureLine extends StatelessWidget {
               color: colors.onDeep.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(11),
             ),
-            child: Icon(icon, size: 19, color: colors.amber),
+            child: Icon(
+              icon,
+              size: 19,
+              color: colors.isLiquidGlass ? Colors.white : colors.amber,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(

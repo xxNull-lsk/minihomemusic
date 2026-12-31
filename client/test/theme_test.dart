@@ -524,6 +524,17 @@ void main() {
     expect(clayHue, inInclusiveRange(340, 360));
     expect(p.favorite, p.clay);
     expect(hueOf(p.claySoft), inInclusiveRange(340, 360));
+
+    // 深色沉浸面板（播放页/黑胶/可视化）必须使用亮蓝强调色，而不是浅底主色。
+    expect(p.onDarkAccent, p.pine600);
+    expect(
+      _contrast(p.onDarkAccent, p.pine950),
+      greaterThanOrEqualTo(4.5),
+    );
+    expect(
+      _contrast(p.onDarkAccent, const Color(0xFF050507)),
+      greaterThanOrEqualTo(4.5),
+    );
   });
 
   test('warm theme follows the warm organic design tokens', () {

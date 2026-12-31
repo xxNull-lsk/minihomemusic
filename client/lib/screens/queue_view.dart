@@ -1854,7 +1854,7 @@ class _QueueLyricsViewState extends State<QueueLyricsView> {
         final line = _lines[index];
         final active = index == _activeIndex;
         final activeColor = widget.onDark
-            ? context.appColors.amber
+            ? context.appColors.onDarkAccent
             : context.appColors.pine700;
         final inactiveColor = widget.onDark
             ? Colors.white60
@@ -2170,7 +2170,7 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
                                   discSize: discSize,
                                   progress: progress,
                                   drop: _armDrop.value,
-                                  accent: context.appColors.amber,
+                                  accent: context.appColors.onDarkAccent,
                                 ),
                               );
                             },
@@ -2374,8 +2374,8 @@ class _EffectChoice extends StatelessWidget {
           height: 32,
           decoration: BoxDecoration(
             color: selected
-                ? context.appColors.amber
-                : Colors.white.withValues(alpha: 0.06),
+                ? context.appColors.onDarkAccent
+                : Colors.white.withValues(alpha: 0.12),
             shape: BoxShape.circle,
           ),
           child: Icon(
@@ -2431,14 +2431,23 @@ class _WaveGradientCache {
     if (_size == size && identical(_palette, palette) && _shaders != null) {
       return _shaders!;
     }
-    final seeds = <Color>[
-      palette.amber,
-      palette.pine600,
-      palette.jade,
-      palette.favorite,
-      palette.amberDeep,
-      palette.pine700,
-    ];
+    final seeds = palette.isLiquidGlass
+        ? <Color>[
+            palette.pine600,
+            palette.glowA,
+            palette.glowB,
+            palette.favorite,
+            palette.pine700,
+            palette.pine600,
+          ]
+        : <Color>[
+            palette.amber,
+            palette.pine600,
+            palette.jade,
+            palette.favorite,
+            palette.amberDeep,
+            palette.pine700,
+          ];
     final waves = <List<Color>>[
       for (var i = 0; i < 9; i++)
         <Color>[
@@ -2636,7 +2645,7 @@ class _EffectPainter extends CustomPainter {
     final energy = hasTrack ? _fftEnergy(spectrum.fft) : 0.0;
 
     if (effect == _PlayEffect.waves) {
-      _paintWaves(canvas, size, center);
+      _paintWaves(canvas, size, center, palette.onDarkAccent);
       return;
     }
 
@@ -2651,10 +2660,12 @@ class _EffectPainter extends CustomPainter {
       ).createShader(Rect.fromCircle(center: center, radius: shortest * 1.05));
     canvas.drawCircle(center, shortest * 1.05, backdrop);
 
+    final accent = palette.onDarkAccent;
+    final accentSoft = palette.onDarkAccentSoft;
     final glow = Paint()
       ..shader = RadialGradient(
         colors: <Color>[
-          palette.amber.withValues(alpha: 0.04 + energy * 0.22),
+          accent.withValues(alpha: 0.04 + energy * 0.22),
           Colors.transparent,
         ],
       ).createShader(Rect.fromCircle(center: center, radius: shortest * 0.6));
@@ -2664,10 +2675,10 @@ class _EffectPainter extends CustomPainter {
       case _PlayEffect.record:
         break;
       case _PlayEffect.bars:
-        _paintBars(canvas, size, center);
+        _paintBars(canvas, size, center, accent, accentSoft);
         break;
       case _PlayEffect.waves:
-        _paintWaves(canvas, size, center);
+        _paintWaves(canvas, size, center, accent);
         break;
     }
 
@@ -2682,7 +2693,13 @@ class _EffectPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, vignette);
   }
 
-  void _paintBars(Canvas canvas, Size size, Offset center) {
+  void _paintBars(
+    Canvas canvas,
+    Size size,
+    Offset center,
+    Color accent,
+    Color accentSoft,
+  ) {
     final count = (size.width / 14).clamp(24, 52).round();
     final bands = _spectrumBands(spectrum.fft, count);
     final baseline = size.height - 54;
@@ -2694,9 +2711,9 @@ class _EffectPainter extends CustomPainter {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: <Color>[
-          Color.lerp(palette.amber, Colors.white, 0.42)!,
-          palette.amber,
-          palette.pine600,
+          Color.lerp(accent, Colors.white, 0.42)!,
+          accent,
+          accentSoft,
         ],
         stops: <double>[0.0, 0.55, 1.0],
       ).createShader(Rect.fromLTWH(0, baseline - maxBar, size.width, maxBar));
@@ -2729,7 +2746,7 @@ class _EffectPainter extends CustomPainter {
         canvas.drawRRect(
           RRect.fromRectAndRadius(glowRect, Radius.circular(barWidth + 1)),
           Paint()
-            ..color = palette.amber.withValues(alpha: 0.04 + smooth * 0.1),
+            ..color = accent.withValues(alpha: 0.04 + smooth * 0.1),
         );
       }
       canvas.drawRRect(rrect, shaderPaint);
@@ -2738,14 +2755,19 @@ class _EffectPainter extends CustomPainter {
           Offset(x, baseline - height),
           barWidth * 0.22,
           Paint()
-            ..color = Color.lerp(palette.amber, Colors.white, 0.62)!
+            ..color = Color.lerp(accent, Colors.white, 0.62)!
                 .withValues(alpha: 0.3 + smooth * 0.5),
         );
       }
     }
   }
 
-  void _paintWaves(Canvas canvas, Size size, Offset center) {
+  void _paintWaves(
+    Canvas canvas,
+    Size size,
+    Offset center,
+    Color accent,
+  ) {
     final current = spectrum.wave;
     final shaders = _waveGradients.shadersFor(size, palette);
     const lineCount = 7;
@@ -2798,7 +2820,7 @@ class _EffectPainter extends CustomPainter {
       ..strokeCap = StrokeCap.butt
       ..strokeJoin = StrokeJoin.bevel
       ..strokeWidth = 5.5
-      ..color = palette.amber.withValues(alpha: 0.08);
+      ..color = accent.withValues(alpha: 0.08);
 
     for (var line = 0; line < lineCount; line++) {
       final lineIndex = line - (lineCount - 1) ~/ 2;

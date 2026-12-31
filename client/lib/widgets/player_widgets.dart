@@ -15,12 +15,12 @@ const Color _glassBlue = Color(0xFF2196F3);
 const LinearGradient _glassDockGradient = LinearGradient(
   begin: Alignment.topCenter,
   end: Alignment.bottomCenter,
-  colors: <Color>[Color(0xB81B78C7), Color(0xA33698EC)],
+  colors: <Color>[Color(0xB81C76C4), Color(0xA32E90DC)],
 );
 const LinearGradient _glassPlayGradient = LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: <Color>[Color(0xFF1E88E5), Color(0xFF1565C0)],
+  colors: <Color>[Color(0xFF1565C0), Color(0xFF0D47A1)],
 );
 
 IconData playModeIcon(PlayMode mode, {AppIcons? icons}) {
@@ -102,7 +102,7 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
             !controller.isPreparingCurrent &&
             duration > 0;
         final textColor = widget.dark
-            ? Colors.white70
+            ? Colors.white.withValues(alpha: 0.90)
             : context.appColors.muted;
         final glass = context.appColors.isLiquidGlass && widget.dark;
         final activeColor = glass ? _glassIce : context.appColors.amber;
@@ -332,7 +332,9 @@ class _VolumeControl extends StatelessWidget {
     final thumbColor = glass ? Colors.white : context.appColors.amber;
     final foreground = glass
         ? Colors.white
-        : (dark ? Colors.white70 : context.appColors.inkSoft);
+        : (dark
+              ? Colors.white.withValues(alpha: 0.90)
+              : context.appColors.inkSoft);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -372,7 +374,9 @@ class _VolumeControl extends StatelessWidget {
               fontSize: 12,
               color: glass
                   ? Colors.white
-                  : (dark ? Colors.white70 : context.appColors.muted),
+                  : (dark
+                        ? Colors.white.withValues(alpha: 0.90)
+                        : context.appColors.muted),
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
           ),
@@ -395,7 +399,9 @@ class _CacheStatusLine extends StatelessWidget {
     final preparing = controller.isPreparingCurrent;
     final cached = controller.isTrackCached(track);
     final glass = context.appColors.isLiquidGlass && onDark;
-    final textColor = onDark ? Colors.white70 : context.appColors.muted;
+    final textColor = onDark
+        ? Colors.white.withValues(alpha: 0.90)
+        : context.appColors.muted;
     final highlight = onDark
         ? (glass ? _glassIce : context.appColors.amber)
         : context.appColors.jade;
@@ -664,7 +670,9 @@ class _DockTrackInfo extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: glass ? Colors.white70 : Colors.white60,
+                      color: glass
+                          ? Colors.white.withValues(alpha: 0.90)
+                          : Colors.white60,
                       fontSize: 12,
                     ),
                   ),
@@ -678,8 +686,10 @@ class _DockTrackInfo extends StatelessWidget {
                 onPressed: () => controller.toggleFavorite(track),
                 tooltip: favorite ? '取消收藏' : '加入收藏',
                 color: favorite
-                    ? context.appColors.favorite
-                    : (glass ? Colors.white70 : Colors.white60),
+                    ? (glass ? Colors.white : context.appColors.favorite)
+                    : (glass
+                          ? Colors.white.withValues(alpha: 0.90)
+                          : Colors.white60),
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
                   context.appIcons.favorite(active: favorite),
@@ -785,7 +795,7 @@ class MiniPlayer extends StatelessWidget {
                       Icon(
                         context.appIcons.favorite(active: true),
                         size: 13,
-                        color: context.appColors.favorite,
+                        color: glass ? Colors.white : context.appColors.favorite,
                       ),
                     ],
                   ],
@@ -800,7 +810,9 @@ class MiniPlayer extends StatelessWidget {
                   style: TextStyle(
                     color: preparing
                         ? (glass ? _glassIce : context.appColors.amber)
-                        : (glass ? Colors.white70 : Colors.white60),
+                        : (glass
+                              ? Colors.white.withValues(alpha: 0.90)
+                              : Colors.white60),
                     fontSize: 11.5,
                   ),
                 ),

@@ -338,7 +338,7 @@ class _DesktopSidebar extends StatelessWidget {
                         Text(
                           '小家音乐台',
                           style: TextStyle(
-                            color: glass ? Colors.white70 : Colors.white54,
+                            color: glass ? Colors.white.withValues(alpha: 0.90) : Colors.white54,
                             fontSize: 12,
                           ),
                         ),
@@ -406,7 +406,7 @@ class _DesktopSidebar extends StatelessWidget {
                   Text(
                     '歌单',
                     style: TextStyle(
-                      color: glass ? Colors.white70 : Colors.white54,
+                      color: glass ? Colors.white.withValues(alpha: 0.90) : Colors.white54,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.6,
@@ -430,13 +430,15 @@ class _DesktopSidebar extends StatelessWidget {
                             height: 14,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: context.appColors.amber,
+                              color: glass
+                                  ? Colors.white
+                                  : context.appColors.amber,
                             ),
                           )
                         : Icon(
                             Icons.refresh_rounded,
                             size: 17,
-                            color: glass ? Colors.white70 : Colors.white54,
+                            color: glass ? Colors.white.withValues(alpha: 0.90) : Colors.white54,
                           ),
                   ),
                 ],
@@ -462,7 +464,7 @@ class _DesktopSidebar extends StatelessWidget {
                         child: Text(
                           '暂无歌单',
                           style: TextStyle(
-                            color: glass ? Colors.white54 : Colors.white38,
+                            color: glass ? Colors.white.withValues(alpha: 0.82) : Colors.white38,
                             fontSize: 11.5,
                           ),
                         ),
@@ -484,7 +486,7 @@ class _DesktopSidebar extends StatelessWidget {
                       child: Text(
                         '暂无歌单',
                         style: TextStyle(
-                          color: glass ? Colors.white54 : Colors.white38,
+                          color: glass ? Colors.white.withValues(alpha: 0.82) : Colors.white38,
                           fontSize: 11.5,
                         ),
                       ),
@@ -500,7 +502,9 @@ class _DesktopSidebar extends StatelessWidget {
               decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(
-                    color: Colors.white.withValues(alpha: glass ? 0.18 : 0.08),
+                    color: Colors.white.withValues(
+                      alpha: glass ? 0.24 : 0.08,
+                    ),
                   ),
                 ),
               ),
@@ -513,11 +517,13 @@ class _DesktopSidebar extends StatelessWidget {
                         width: 7,
                         height: 7,
                         decoration: BoxDecoration(
-                          color: status.scanning
-                              ? context.appColors.amber
-                              : (controller.realtimeConnected
-                                    ? context.appColors.jade
-                                    : context.appColors.amber),
+                          color: glass
+                              ? Colors.white
+                              : (status.scanning
+                                    ? context.appColors.amber
+                                    : (controller.realtimeConnected
+                                          ? context.appColors.jade
+                                          : context.appColors.amber)),
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -530,7 +536,9 @@ class _DesktopSidebar extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: glass ? Colors.white70 : Colors.white60,
+                            color: glass
+                                ? Colors.white.withValues(alpha: 0.92)
+                                : Colors.white60,
                             fontSize: 11.5,
                           ),
                         ),
@@ -544,7 +552,7 @@ class _DesktopSidebar extends StatelessWidget {
                         : '服务端 v${controller.version}',
                     style: TextStyle(
                       color: Colors.white.withValues(
-                        alpha: glass ? 0.54 : 0.32,
+                        alpha: glass ? 0.78 : 0.32,
                       ),
                       fontSize: 10.5,
                     ),
@@ -565,7 +573,7 @@ class _DesktopSidebar extends StatelessWidget {
     required VoidCallback onManage,
   }) {
     final glass = context.appColors.isLiquidGlass;
-    final tint = glass ? Colors.white70 : Colors.white54;
+    final tint = glass ? Colors.white.withValues(alpha: 0.90) : Colors.white54;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 2, 2),
       child: Row(
@@ -631,8 +639,8 @@ class _DesktopSidebar extends StatelessWidget {
                 icon,
                 size: 16,
                 color: selected
-                    ? context.appColors.amber
-                    : (glass ? Colors.white54 : Colors.white38),
+                    ? (glass ? Colors.white : context.appColors.amber)
+                    : (glass ? Colors.white.withValues(alpha: 0.84) : Colors.white38),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -648,7 +656,11 @@ class _DesktopSidebar extends StatelessWidget {
                           fontWeight: selected
                               ? FontWeight.w700
                               : FontWeight.w500,
-                          color: selected ? Colors.white : Colors.white70,
+                          color: selected
+                              ? Colors.white
+                              : (glass
+                                    ? Colors.white.withValues(alpha: 0.90)
+                                    : Colors.white70),
                         ),
                       ),
                     ),
@@ -660,7 +672,9 @@ class _DesktopSidebar extends StatelessWidget {
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: context.appColors.amber,
+                          color: glass
+                              ? Colors.white.withValues(alpha: 0.30)
+                              : context.appColors.amber,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
@@ -668,7 +682,7 @@ class _DesktopSidebar extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 9,
                             fontWeight: FontWeight.w800,
-                            color: context.appColors.pine950,
+                            color: glass ? Colors.white : context.appColors.pine950,
                           ),
                         ),
                       ),
@@ -681,15 +695,19 @@ class _DesktopSidebar extends StatelessWidget {
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.14),
+                          color: Colors.white.withValues(
+                            alpha: glass ? 0.24 : 0.14,
+                          ),
                           borderRadius: BorderRadius.circular(999),
                         ),
-                        child: const Text(
+                        child: Text(
                           '定时',
                           style: TextStyle(
                             fontSize: 9,
                             fontWeight: FontWeight.w700,
-                            color: Colors.white70,
+                            color: glass
+                                ? Colors.white.withValues(alpha: 0.94)
+                                : Colors.white70,
                           ),
                         ),
                       ),
@@ -702,7 +720,7 @@ class _DesktopSidebar extends StatelessWidget {
                 '${playlist.count}',
                 style: TextStyle(
                   fontSize: 11,
-                  color: glass ? Colors.white54 : Colors.white38,
+                  color: glass ? Colors.white.withValues(alpha: 0.82) : Colors.white38,
                 ),
               ),
             ],
@@ -719,11 +737,11 @@ class _DesktopSidebar extends StatelessWidget {
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: <Color>[
-                    Colors.white.withValues(alpha: 0.24),
-                    Colors.white.withValues(alpha: 0.12),
+                    Colors.white.withValues(alpha: 0.30),
+                    Colors.white.withValues(alpha: 0.16),
                   ],
                 ),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.42)),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.55)),
                 borderRadius: BorderRadius.circular(radius),
                 boxShadow: <BoxShadow>[
                   BoxShadow(
@@ -776,7 +794,9 @@ class _SidebarNavItem extends StatelessWidget {
               Icon(
                 icon,
                 size: 19,
-                color: selected ? context.appColors.amber : Colors.white54,
+                color: selected
+                    ? (glass ? Colors.white : context.appColors.amber)
+                    : (glass ? Colors.white.withValues(alpha: 0.84) : Colors.white54),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -785,7 +805,11 @@ class _SidebarNavItem extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? Colors.white : Colors.white70,
+                    color: selected
+                        ? Colors.white
+                        : (glass
+                              ? Colors.white.withValues(alpha: 0.90)
+                              : Colors.white70),
                   ),
                 ),
               ),
@@ -797,8 +821,12 @@ class _SidebarNavItem extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: selected
-                        ? context.appColors.amber
-                        : Colors.white.withValues(alpha: 0.12),
+                        ? (glass
+                              ? Colors.white.withValues(alpha: 0.26)
+                              : context.appColors.amber)
+                        : Colors.white.withValues(
+                            alpha: glass ? 0.22 : 0.12,
+                          ),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -807,8 +835,10 @@ class _SidebarNavItem extends StatelessWidget {
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       color: selected
-                          ? context.appColors.pine950
-                          : Colors.white70,
+                          ? (glass ? Colors.white : context.appColors.pine950)
+                          : (glass
+                                ? Colors.white.withValues(alpha: 0.94)
+                                : Colors.white70),
                     ),
                   ),
                 ),
@@ -826,11 +856,11 @@ class _SidebarNavItem extends StatelessWidget {
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: <Color>[
-                    Colors.white.withValues(alpha: 0.24),
-                    Colors.white.withValues(alpha: 0.12),
+                    Colors.white.withValues(alpha: 0.30),
+                    Colors.white.withValues(alpha: 0.16),
                   ],
                 ),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.42)),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.55)),
                 borderRadius: BorderRadius.circular(radius),
                 boxShadow: <BoxShadow>[
                   BoxShadow(

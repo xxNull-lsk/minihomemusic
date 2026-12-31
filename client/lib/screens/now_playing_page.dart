@@ -453,7 +453,7 @@ class _NowPlayingQueueButton extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
-                    color: context.appColors.pine950,
+                    color: context.appColors.onAmber,
                   ),
                 ),
               ),
