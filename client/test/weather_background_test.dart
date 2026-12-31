@@ -100,6 +100,42 @@ void main() {
     }
   });
 
+  testWidgets('clouds stay in top third while rain and snow fill window', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final palette = AppThemes.liquidGlass.palette;
+    for (final entry in <(WeatherKind, bool)>[
+      (WeatherKind.clear, false),
+      (WeatherKind.partlyCloudy, false),
+      (WeatherKind.cloudy, false),
+      (WeatherKind.rain, true),
+      (WeatherKind.thunder, true),
+      (WeatherKind.snow, true),
+      (WeatherKind.fog, true),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WeatherScene(
+              weather: WeatherState(kind: entry.$1, isDay: true),
+              palette: palette,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final band = find.byKey(const ValueKey<String>('weather-scene-band'));
+      expect(
+        tester.getSize(band).height,
+        closeTo(entry.$2 ? 600 : 204, 0.5),
+        reason: entry.$1.name,
+      );
+    }
+  });
+
   testWidgets('weather artwork is bundled with the client', (tester) async {
     for (final asset in const <String>[
       'assets/weather/sun.webp',
@@ -173,7 +209,7 @@ void main() {
       MiniHomeMusicApp(controller: harness.controller, autoInitialize: false),
     );
     await tester.pump();
-    await tester.tap(find.text('本地设置').first);
+    await tester.tap(find.byTooltip('本地设置'));
     await tester.pumpAndSettle();
     expect(find.text('天气动画背景'), findsOneWidget);
     await tester.ensureVisible(find.text('天气动画背景'));

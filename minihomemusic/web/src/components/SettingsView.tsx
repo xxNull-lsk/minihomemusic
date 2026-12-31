@@ -151,7 +151,10 @@ function formFromSettings(settings: Settings): SettingsForm {
     aiApiUrl: settings.ai_api_url || '',
     aiApiKey: '',
     aiModel: settings.ai_model || '',
-    aiRecommendThemes: (settings.ai_recommend_themes || []).map((theme) => ({ ...theme })),
+    aiRecommendThemes: (settings.ai_recommend_themes || []).map((theme) => ({
+      ...theme,
+      max_songs: theme.max_songs || 50,
+    })),
     upgradeUrl: settings.upgrade_url || '',
   }
 }
@@ -3701,6 +3704,7 @@ export function SettingsView({
       schedule_start_date: localDateInputValue(),
       voice_command: `刷新本地${name}`,
       count: 8,
+      max_songs: 50,
       schedule_enabled: true,
     })
     setThemeDialogError('')
@@ -3710,6 +3714,7 @@ export function SettingsView({
   const openEditThemeDialog = (theme: AIRecommendTheme) => {
     setThemeDraft({
       ...theme,
+      max_songs: theme.max_songs || 50,
       schedule_mode: theme.schedule_mode || 'daily',
       schedule_weekdays: theme.schedule_weekdays?.length ? theme.schedule_weekdays : [1, 3, 5],
       schedule_interval_days: theme.schedule_interval_days || 2,
@@ -3764,6 +3769,7 @@ export function SettingsView({
     const scheduleWeekdays = Array.from(new Set(themeDraft.schedule_weekdays || [])).sort((a, b) => a - b)
     const scheduleIntervalDays = Number(themeDraft.schedule_interval_days)
     const scheduleStartDate = (themeDraft.schedule_start_date || '').trim()
+    const maxSongs = Number(themeDraft.max_songs)
     if (scheduleMode === 'weekdays' && scheduleWeekdays.length === 0) {
       setThemeDialogError('请至少选择一个定时星期')
       return
@@ -3777,6 +3783,10 @@ export function SettingsView({
     }
     if (scheduleMode === 'interval' && scheduleStartDate === '') {
       setThemeDialogError('请选择间隔定时的开始日期')
+      return
+    }
+    if (!Number.isInteger(maxSongs) || maxSongs < 1 || maxSongs > 9999) {
+      setThemeDialogError('最大歌曲数量需为 1-9999 的整数')
       return
     }
     const duplicate = form.aiRecommendThemes.some(
@@ -3819,6 +3829,7 @@ export function SettingsView({
         Number.isInteger(scheduleIntervalDays) && scheduleIntervalDays >= 1 ? scheduleIntervalDays : 2,
       schedule_start_date: scheduleStartDate,
       count: themeDraft.count || 8,
+      max_songs: maxSongs,
     }
     const nextThemes =
       themeDialogMode === 'create'
@@ -6795,7 +6806,7 @@ export function SettingsView({
             <div>
               <h3>AI推荐主题</h3>
               <p>
-                每个主题独立设置个人喜好、下载目录、定时周期、是否启用定时和语音唤醒命令；AI 推荐主题对应的歌单会在歌单列表中显示 AI 标识，不重复出现在本地文件夹歌单列表中，请在此处统一修改主题、更换下载目录或刷新歌单。
+                每个主题独立设置个人喜好、下载目录、定时周期、最大歌曲数量、是否启用定时和语音唤醒命令；达到最大歌曲数量后该歌单不再推荐新歌。AI 推荐主题对应的歌单会在歌单列表中显示 AI 标识，不重复出现在本地文件夹歌单列表中，请在此处统一修改主题、更换下载目录或刷新歌单。
               </p>
             </div>
             <button type="button" className="btn btn-outline" onClick={openCreateThemeDialog}>
@@ -6826,6 +6837,7 @@ export function SettingsView({
                         最后刷新时间：{theme.last_refreshed_at ? formatDateTime(theme.last_refreshed_at) : '尚未刷新'}
                       </span>
                       <span>每次 {theme.count} 首</span>
+                      <span>最多 {theme.max_songs || 50} 首</span>
                       <span>语音命令：{theme.voice_command || '未设置'}</span>
                       {theme.keywords ? <span>个人喜好：{theme.keywords}</span> : null}
                     </div>
@@ -7771,7 +7783,7 @@ export function SettingsView({
             onClick={(event) => event.stopPropagation()}
           >
             <h3 id="theme-dialog-title">{themeDialogMode === 'create' ? '新增 AI 推荐主题' : '修改 AI 推荐主题'}</h3>
-            <p>每个主题独立设置下载目录、定时周期、个人喜好与语音唤醒命令，保存设置后生效。</p>
+            <p>每个主题独立设置下载目录、定时周期、个人喜好、最大歌曲数量与语音唤醒命令，保存设置后生效。</p>
             <div className="theme-dialog-form">
               <div className="form-grid">
                 <label className="field">
@@ -7820,6 +7832,19 @@ export function SettingsView({
                     }
                   />
                   <small>每次最多 30 首；已缓存的同歌名/歌手歌曲不会重复下载。</small>
+                </label>
+                <label className="field">
+                  <span>最大歌曲数量</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={9999}
+                    value={themeDraft.max_songs}
+                    onChange={(event) =>
+                      updateThemeDraft('max_songs', Number.parseInt(event.target.value, 10) || 0)
+                    }
+                  />
+                  <small>默认 50 首；歌单达到该数量后不再推荐新歌。</small>
                 </label>
                 <label className="field">
                   <span>语音唤醒命令</span>

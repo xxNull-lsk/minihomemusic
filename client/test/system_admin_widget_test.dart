@@ -153,7 +153,7 @@ void main() {
       await tester.pump();
 
       // Enter the standalone sub-feature from the main navigation.
-      await _tapVisible(tester, find.text('后台管理'));
+      await _tapVisible(tester, find.byTooltip('后台管理'));
       await _pumpUntil(
         tester,
         () => find.text('智能音箱').evaluate().isNotEmpty,
@@ -716,6 +716,8 @@ void main() {
         MiniHomeMusicApp(controller: harness.controller, autoInitialize: false),
       );
       await tester.pump();
+      await _tapVisible(tester, find.byTooltip('菜单'));
+      await tester.pump(const Duration(milliseconds: 350));
       await _tapVisible(tester, find.text('后台管理'));
       await _pumpUntil(
         tester,

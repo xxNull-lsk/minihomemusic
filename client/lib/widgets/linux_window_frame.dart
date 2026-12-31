@@ -1,20 +1,28 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 
 import '../services/linux_window_controller.dart';
 import '../theme.dart';
-import 'brand_mark.dart';
 
-/// Height of the custom title bar that replaces Linux system window chrome.
-const double kLinuxWindowTitleBarHeight = 40;
+/// Height of the floating window control buttons shown in the top-right corner.
+const double kLinuxWindowControlsHeight = 30;
 
-/// Wraps the app content with a frameless-window title bar and resize edges.
+/// Width of the three floating window control buttons.
+const double kLinuxWindowControlsWidth = 106;
+
+/// Horizontal space reserved in app top bars for the window controls overlay.
+const double kLinuxWindowControlsReserve = kLinuxWindowControlsWidth + 18;
+
+/// Space app top bars should leave free while the Linux window controls overlay
+/// is active. Returns zero on other platforms and in widget tests.
+double get linuxWindowControlsInset =>
+    LinuxWindowController.instance.available ? kLinuxWindowControlsReserve : 0;
+
+/// Wraps the app content with frameless-window controls and resize edges.
 ///
-/// The bar stays above the navigator so it is available on every screen
-/// (boot splash, connect screen, home, and dialogs) and keeps the window
-/// draggable even while a modal route is open.
+/// Window controls float in the top-right corner above the navigator so they
+/// remain available on every screen, while dragging any non-interactive blank
+/// area moves the window.
 class LinuxWindowFrame extends StatefulWidget {
   const LinuxWindowFrame({super.key, required this.child, this.controller});
 
@@ -64,24 +72,41 @@ class _LinuxWindowFrameState extends State<LinuxWindowFrame> {
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        Column(
-          children: <Widget>[
-            _LinuxTitleBar(controller: controller),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // The title bar is outside the navigator. Keep MediaQuery
-                  // consistent with the reduced content area so layouts that
-                  // size themselves from the window height stay accurate.
-                  final media = MediaQuery.of(context);
-                  return MediaQuery(
-                    data: media.copyWith(size: constraints.biggest),
-                    child: widget.child,
-                  );
-                },
+        GestureDetector(
+          key: const ValueKey<String>('linux-window-drag-area'),
+          behavior: HitTestBehavior.translucent,
+          onPanStart: (_) => controller.startDragging(),
+          child: widget.child,
+        ),
+        Positioned(
+          top: 7,
+          right: 8,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              _WindowControlButton(
+                key: const ValueKey<String>('linux-window-minimize'),
+                label: '最小化',
+                icon: Icons.minimize_rounded,
+                onPressed: controller.minimize,
               ),
-            ),
-          ],
+              _WindowControlButton(
+                key: const ValueKey<String>('linux-window-maximize'),
+                label: controller.isMaximized ? '还原' : '最大化',
+                icon: controller.isMaximized
+                    ? Icons.filter_none_rounded
+                    : Icons.crop_square_rounded,
+                onPressed: controller.toggleMaximize,
+              ),
+              _WindowControlButton(
+                key: const ValueKey<String>('linux-window-close'),
+                label: '关闭',
+                icon: Icons.close_rounded,
+                isClose: true,
+                onPressed: controller.close,
+              ),
+            ],
+          ),
         ),
         if (!maximized) ..._buildResizeHandles(controller),
       ],
@@ -193,111 +218,6 @@ class _LinuxWindowFrameState extends State<LinuxWindowFrame> {
   }
 }
 
-class _LinuxTitleBar extends StatelessWidget {
-  const _LinuxTitleBar({required this.controller});
-
-  final LinuxWindowController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final glass = colors.id == AppThemeId.liquidGlass;
-    final bar = Container(
-      key: const ValueKey<String>('linux-window-title-bar'),
-      height: kLinuxWindowTitleBarHeight,
-      decoration: BoxDecoration(
-        color: glass ? Colors.white.withValues(alpha: 0.22) : colors.fog,
-        border: Border(
-          bottom: BorderSide(
-            color: glass
-                ? Colors.white.withValues(alpha: 0.46)
-                : colors.line.withValues(alpha: 0.8),
-          ),
-        ),
-      ),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: GestureDetector(
-              key: const ValueKey<String>('linux-window-drag-area'),
-              behavior: HitTestBehavior.translucent,
-              onPanStart: (_) => controller.startDragging(),
-              onDoubleTap: () => controller.toggleMaximize(),
-              child: Row(
-                children: <Widget>[
-                  const SizedBox(width: 12),
-                  const BrandMark(size: 20),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text.rich(
-                      TextSpan(
-                        children: <InlineSpan>[
-                          TextSpan(
-                            text: '小家音乐台',
-                            style: TextStyle(
-                              color: colors.ink,
-                              fontSize: 12.5,
-                              fontWeight: colors.headingWeight,
-                              letterSpacing: 0.2,
-                            ),
-                          ),
-                          TextSpan(
-                            text: '  ·  MiniHomeMusic',
-                            style: TextStyle(
-                              color: colors.mutedLight,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w400,
-                            ),
-                          ),
-                        ],
-                      ),
-                      style: TextStyle(
-                        fontFamily: colors.fontFamily,
-                        fontFamilyFallback: colors.fontFamilyFallback,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-              ),
-            ),
-          ),
-          _WindowControlButton(
-            key: const ValueKey<String>('linux-window-minimize'),
-            label: '最小化',
-            icon: Icons.minimize_rounded,
-            onPressed: controller.minimize,
-          ),
-          _WindowControlButton(
-            key: const ValueKey<String>('linux-window-maximize'),
-            label: controller.isMaximized ? '还原' : '最大化',
-            icon: controller.isMaximized
-                ? Icons.filter_none_rounded
-                : Icons.crop_square_rounded,
-            onPressed: controller.toggleMaximize,
-          ),
-          _WindowControlButton(
-            key: const ValueKey<String>('linux-window-close'),
-            label: '关闭',
-            icon: Icons.close_rounded,
-            isClose: true,
-            onPressed: controller.close,
-          ),
-        ],
-      ),
-    );
-    if (!glass) return bar;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-        child: bar,
-      ),
-    );
-  }
-}
-
 class _WindowControlButton extends StatefulWidget {
   const _WindowControlButton({
     super.key,
@@ -366,11 +286,14 @@ class _WindowControlButtonState extends State<_WindowControlButton> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 110),
             curve: Curves.easeOut,
-            width: widget.isClose ? 46 : 44,
-            height: kLinuxWindowTitleBarHeight,
-            color: background,
+            width: widget.isClose ? 38 : 34,
+            height: kLinuxWindowControlsHeight,
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(8),
+            ),
             alignment: Alignment.center,
-            child: Icon(widget.icon, size: 16, color: foreground),
+            child: Icon(widget.icon, size: 15, color: foreground),
           ),
         ),
       ),

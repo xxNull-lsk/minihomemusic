@@ -709,9 +709,72 @@ func (s *Server) sanitizePluginTrack(track model.Track, pluginID, itemID string)
 	return clean, nil
 }
 
+type searchOutcome struct {
+	Results  []model.Track
+	Total    int
+	HasMore  bool
+	Warnings []string
+}
+
+const (
+	defaultSearchPageSize = 24
+	maxSearchPageSize     = 50
+	maxSearchPageNumber   = 1000
+)
+
+func searchHasMore(total, page, limit, count int) bool {
+	if total > 0 {
+		return page*limit < total
+	}
+	return count >= limit
+}
+
+func (s *Server) searchBuiltinWindow(ctx context.Context, svc onlineService, query string, windowEnd int) ([]model.Track, int, bool, error) {
+	if windowEnd <= 0 {
+		return []model.Track{}, 0, false, nil
+	}
+	all := make([]model.Track, 0, windowEnd)
+	total := 0
+	offset := 0
+	for len(all) < windowEnd {
+		size := windowEnd - len(all)
+		if size > maxSearchPageSize {
+			size = maxSearchPageSize
+		}
+		chunk, chunkTotal, err := svc.SearchPage(ctx, query, offset, size)
+		if err != nil {
+			return nil, total, false, err
+		}
+		if chunkTotal > 0 {
+			total = chunkTotal
+		}
+		if len(chunk) == 0 {
+			break
+		}
+		all = append(all, chunk...)
+		offset += len(chunk)
+		if total > 0 && offset >= total {
+			break
+		}
+		if len(chunk) < size {
+			break
+		}
+	}
+	if len(all) > windowEnd {
+		all = all[:windowEnd]
+	}
+	hasMore := false
+	if total > 0 {
+		hasMore = windowEnd < total
+	} else {
+		hasMore = len(all) >= windowEnd
+	}
+	return all, total, hasMore, nil
+}
+
 func interleaveTracks(lists [][]model.Track, limit int) []model.Track {
 	if limit <= 0 {
-		limit = 20
+		limit = defaultSearchPageSize
 	}
 	out := make([]model.Track, 0, limit)
 	for pos := 0; len(out) < limit; pos++ {
@@ -735,49 +798,74 @@ func interleaveTracks(lists [][]model.Track, limit int) []model.Track {
 	return out
 }
 
-func (s *Server) searchTracks(ctx context.Context, source, query string, limit int) ([]model.Track, []string, error) {
+func (s *Server) searchTracks(ctx context.Context, source, query string, page, limit int) (searchOutcome, error) {
+	if page < 1 {
+		page = 1
+	}
+	if page > maxSearchPageNumber {
+		page = maxSearchPageNumber
+	}
+	if limit <= 0 {
+		limit = defaultSearchPageSize
+	}
+	if limit > maxSearchPageSize {
+		limit = maxSearchPageSize
+	}
+	offset := (page - 1) * limit
+
 	switch {
 	case source == "netease":
 		svc := s.getOnline()
 		if svc == nil {
-			return nil, nil, errors.New("在线音乐服务不可用")
+			return searchOutcome{}, errors.New("在线音乐服务不可用")
 		}
-		results, err := svc.Search(ctx, query, limit)
+		results, total, err := svc.SearchPage(ctx, query, offset, limit)
 		if err != nil {
-			return nil, nil, err
+			return searchOutcome{}, err
+		}
+		if results == nil {
+			results = []model.Track{}
 		}
 		for i := range results {
 			if results[i].Provider == "" {
 				results[i].Provider = "网易云"
 			}
 		}
-		return results, nil, nil
+		return searchOutcome{
+			Results: results,
+			Total:   total,
+			HasMore: searchHasMore(total, page, limit, len(results)),
+		}, nil
 	case source == "all":
 		svc := s.getOnline()
 		mgr := s.getPlugins()
+		windowEnd := page * limit
 		var (
-			wg           sync.WaitGroup
-			builtin      []model.Track
-			builtinErr   error
-			pluginTracks []model.Track
-			pluginErrs   []plugins.PluginSearchError
+			wg             sync.WaitGroup
+			builtin        []model.Track
+			builtinTotal   int
+			builtinHasMore bool
+			builtinErr     error
+			pluginTracks   []model.Track
+			pluginErrs     []plugins.PluginSearchError
+			pluginHasMore  bool
 		)
 		if svc != nil {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				builtin, builtinErr = svc.Search(ctx, query, limit)
+				builtin, builtinTotal, builtinHasMore, builtinErr = s.searchBuiltinWindow(ctx, svc, query, windowEnd)
 			}()
 		}
 		if mgr != nil {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				pluginTracks, pluginErrs = mgr.SearchEnabled(ctx, query, limit)
+				pluginTracks, pluginErrs, pluginHasMore = mgr.SearchEnabledCumulative(ctx, query, windowEnd)
 			}()
 		}
 		wg.Wait()
-		var warnings []string
+		warnings := make([]string, 0, 1+len(pluginErrs))
 		for i := range builtin {
 			if builtin[i].Provider == "" {
 				builtin[i].Provider = "网易云"
@@ -800,42 +888,73 @@ func (s *Server) searchTracks(ctx context.Context, source, query string, limit i
 		}
 		if len(lists) == 0 {
 			if builtinErr != nil {
-				return nil, warnings, builtinErr
+				return searchOutcome{Warnings: warnings}, builtinErr
 			}
 			if len(pluginErrs) > 0 {
-				return nil, warnings, errors.New(pluginErrs[0].Error)
+				return searchOutcome{Warnings: warnings}, errors.New(pluginErrs[0].Error)
 			}
-			return []model.Track{}, warnings, nil
+			return searchOutcome{Results: []model.Track{}, Warnings: warnings}, nil
 		}
-		return interleaveTracks(lists, limit), warnings, nil
+		combinedLimit := 0
+		for _, list := range lists {
+			combinedLimit += len(list)
+		}
+		combined := interleaveTracks(lists, combinedLimit)
+		results := []model.Track{}
+		if offset < len(combined) {
+			end := offset + limit
+			if end > len(combined) {
+				end = len(combined)
+			}
+			results = append(results, combined[offset:end]...)
+		}
+		hasEnabledPlugins := false
+		if mgr != nil {
+			for _, info := range mgr.List() {
+				if info.Enabled {
+					hasEnabledPlugins = true
+					break
+				}
+			}
+		}
+		total := 0
+		if !hasEnabledPlugins {
+			total = builtinTotal
+		}
+		hasMore := builtinHasMore || pluginHasMore || offset+limit < len(combined)
+		return searchOutcome{
+			Results:  results,
+			Total:    total,
+			HasMore:  hasMore,
+			Warnings: warnings,
+		}, nil
 	case strings.HasPrefix(source, "plugin:"):
 		mgr := s.getPlugins()
 		if mgr == nil {
-			return nil, nil, errors.New("插件系统不可用")
+			return searchOutcome{}, errors.New("插件系统不可用")
 		}
-		pluginID := strings.TrimPrefix(source, "plugin:")
-		results, err := mgr.Search(ctx, pluginID, query, limit)
+		results, hasMore, err := mgr.SearchPage(ctx, strings.TrimPrefix(source, "plugin:"), query, page, limit)
 		if err != nil {
-			return nil, nil, err
+			return searchOutcome{}, err
 		}
 		if results == nil {
 			results = []model.Track{}
 		}
-		return results, nil, nil
+		return searchOutcome{Results: results, HasMore: hasMore}, nil
 	default:
 		mgr := s.getPlugins()
 		if mgr != nil {
 			if _, ok := mgr.Plugin(source); ok {
-				results, err := mgr.Search(ctx, source, query, limit)
+				results, hasMore, err := mgr.SearchPage(ctx, source, query, page, limit)
 				if err != nil {
-					return nil, nil, err
+					return searchOutcome{}, err
 				}
 				if results == nil {
 					results = []model.Track{}
 				}
-				return results, nil, nil
+				return searchOutcome{Results: results, HasMore: hasMore}, nil
 			}
 		}
-		return nil, nil, fmt.Errorf("不支持的在线音源: %s", source)
+		return searchOutcome{}, fmt.Errorf("不支持的在线音源: %s", source)
 	}
 }

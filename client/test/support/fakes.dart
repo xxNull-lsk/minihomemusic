@@ -1267,11 +1267,23 @@ class FakeServer {
     if (path == '/api/search' && method == 'GET') {
       final query = request.url.queryParameters['q'] ?? '';
       final source = request.url.queryParameters['source'] ?? 'all';
-      final results = query.trim().isEmpty ? <Track>[] : searchResults;
+      final rawPage = int.tryParse(request.url.queryParameters['page'] ?? '');
+      final page = rawPage == null || rawPage < 1 ? 1 : rawPage;
+      final rawLimit = int.tryParse(request.url.queryParameters['limit'] ?? '');
+      final limit = (rawLimit ?? 24).clamp(1, 50).toInt();
+      final all = query.trim().isEmpty ? <Track>[] : searchResults;
+      final total = all.length;
+      final start = (page - 1) * limit;
+      final results = start >= total
+          ? <Track>[]
+          : all.sublist(start, (start + limit).clamp(0, total));
       return _json(<String, dynamic>{
         'query': query,
         'source': source,
-        'total': results.length,
+        'page': page,
+        'limit': limit,
+        'total': total,
+        'has_more': start + results.length < total,
         'results': results
             .map((track) => track.toJson())
             .toList(growable: false),

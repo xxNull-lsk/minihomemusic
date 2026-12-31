@@ -73,55 +73,61 @@ Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
 
 void main() {
   group('LinuxWindowFrame', () {
-    testWidgets('title bar buttons drive minimize, maximize, restore and close', (
-      WidgetTester tester,
-    ) async {
-      final platform = _FakeWindowPlatform();
-      final controller = LinuxWindowController(platform: platform);
-      addTearDown(controller.dispose);
-      await _pumpFrame(tester, controller);
+    testWidgets(
+      'floating top-right controls drive minimize, maximize, restore and close',
+      (WidgetTester tester) async {
+        final platform = _FakeWindowPlatform();
+        final controller = LinuxWindowController(platform: platform);
+        addTearDown(controller.dispose);
+        await _pumpFrame(tester, controller);
 
-      expect(
-        find.byKey(const ValueKey<String>('linux-window-title-bar')),
-        findsOneWidget,
-      );
-      expect(
-        tester
-            .widgetList<Semantics>(find.byType(Semantics))
-            .any((semantics) => semantics.properties.label == '最小化'),
-        isTrue,
-      );
+        expect(
+          find.byKey(const ValueKey<String>('linux-window-title-bar')),
+          findsNothing,
+        );
+        final closeRect = tester.getRect(
+          find.byKey(const ValueKey<String>('linux-window-close')),
+        );
+        expect(closeRect.top, 7);
+        expect(closeRect.right, 800 - 8);
+        expect(
+          tester
+              .widgetList<Semantics>(find.byType(Semantics))
+              .any((semantics) => semantics.properties.label == '最小化'),
+          isTrue,
+        );
 
-      await _tapAndSettle(
-        tester,
-        find.byKey(const ValueKey<String>('linux-window-minimize')),
-      );
-      expect(platform.calls, contains('minimize'));
+        await _tapAndSettle(
+          tester,
+          find.byKey(const ValueKey<String>('linux-window-minimize')),
+        );
+        expect(platform.calls, contains('minimize'));
 
-      await _tapAndSettle(
-        tester,
-        find.byKey(const ValueKey<String>('linux-window-maximize')),
-      );
-      expect(platform.calls, contains('maximize'));
-      expect(controller.isMaximized, isTrue);
-      expect(find.byIcon(Icons.filter_none_rounded), findsOneWidget);
+        await _tapAndSettle(
+          tester,
+          find.byKey(const ValueKey<String>('linux-window-maximize')),
+        );
+        expect(platform.calls, contains('maximize'));
+        expect(controller.isMaximized, isTrue);
+        expect(find.byIcon(Icons.filter_none_rounded), findsOneWidget);
 
-      await _tapAndSettle(
-        tester,
-        find.byKey(const ValueKey<String>('linux-window-maximize')),
-      );
-      expect(platform.calls, contains('unmaximize'));
-      expect(controller.isMaximized, isFalse);
-      expect(find.byIcon(Icons.crop_square_rounded), findsOneWidget);
+        await _tapAndSettle(
+          tester,
+          find.byKey(const ValueKey<String>('linux-window-maximize')),
+        );
+        expect(platform.calls, contains('unmaximize'));
+        expect(controller.isMaximized, isFalse);
+        expect(find.byIcon(Icons.crop_square_rounded), findsOneWidget);
 
-      await _tapAndSettle(
-        tester,
-        find.byKey(const ValueKey<String>('linux-window-close')),
-      );
-      expect(platform.calls, contains('close'));
-    });
+        await _tapAndSettle(
+          tester,
+          find.byKey(const ValueKey<String>('linux-window-close')),
+        );
+        expect(platform.calls, contains('close'));
+      },
+    );
 
-    testWidgets('dragging the title bar starts a native move drag', (
+    testWidgets('dragging blank window space starts a native move drag', (
       WidgetTester tester,
     ) async {
       final platform = _FakeWindowPlatform();
@@ -137,24 +143,43 @@ void main() {
       expect(platform.calls, contains('drag'));
     });
 
-    testWidgets('double tapping the title bar toggles maximize', (
+    testWidgets('child controls still respond while blank areas drag the window', (
       WidgetTester tester,
     ) async {
       final platform = _FakeWindowPlatform();
       final controller = LinuxWindowController(platform: platform);
       addTearDown(controller.dispose);
-      await _pumpFrame(tester, controller);
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      var tapped = 0;
 
-      final dragArea = find.byKey(
-        const ValueKey<String>('linux-window-drag-area'),
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppThemes.aurora),
+          home: LinuxWindowFrame(
+            controller: controller,
+            child: Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () => tapped += 1,
+                  child: const Text('内容按钮'),
+                ),
+              ),
+            ),
+          ),
+        ),
       );
-      await tester.tap(dragArea);
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tap(dragArea);
-      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
 
-      expect(platform.calls, contains('maximize'));
-      expect(controller.isMaximized, isTrue);
+      await tester.tap(find.text('内容按钮'));
+      await tester.pump();
+      expect(tapped, 1);
+      expect(platform.calls, isNot(contains('drag')));
+
+      await tester.dragFrom(const Offset(30, 120), const Offset(80, 0));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(platform.calls, contains('drag'));
     });
 
     testWidgets('edge handles start resizing and hide while maximized', (
@@ -192,23 +217,23 @@ void main() {
       );
     });
 
-    testWidgets('content starts below the 40px title bar', (
+    testWidgets('content fills the window without a separate title bar', (
       WidgetTester tester,
     ) async {
       final controller = LinuxWindowController(platform: _FakeWindowPlatform());
       addTearDown(controller.dispose);
       await _pumpFrame(tester, controller);
 
-      final titleBar = find.byKey(
-        const ValueKey<String>('linux-window-title-bar'),
-      );
       final content = find.byKey(const ValueKey<String>('window-content'));
-      expect(tester.getSize(titleBar).height, kLinuxWindowTitleBarHeight);
-      expect(tester.getTopLeft(content).dy, kLinuxWindowTitleBarHeight);
-      expect(tester.getSize(content).height, 600 - kLinuxWindowTitleBarHeight);
+      expect(tester.getTopLeft(content), Offset.zero);
+      expect(tester.getSize(content), const Size(800, 600));
+      expect(
+        find.byKey(const ValueKey<String>('linux-window-title-bar')),
+        findsNothing,
+      );
     });
 
-    testWidgets('every appearance preset renders the title bar', (
+    testWidgets('every appearance preset renders floating window controls', (
       WidgetTester tester,
     ) async {
       final controller = LinuxWindowController(platform: _FakeWindowPlatform());
@@ -218,7 +243,7 @@ void main() {
         await _pumpFrame(tester, controller, theme: spec);
         expect(tester.takeException(), isNull, reason: spec.label);
         expect(
-          find.byKey(const ValueKey<String>('linux-window-title-bar')),
+          find.byKey(const ValueKey<String>('linux-window-close')),
           findsOneWidget,
           reason: spec.label,
         );

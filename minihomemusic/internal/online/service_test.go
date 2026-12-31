@@ -81,7 +81,7 @@ func TestSearchParsesAndNormalisesResults(t *testing.T) {
 	hits := 0
 	response := `{
 		"code": 200,
-		"result": {"songs": [
+		"result": {"songCount": 42, "songs": [
 			{
 				"id": 1001,
 				"name": " Song One ",
@@ -190,7 +190,7 @@ func TestSearchParsesAndNormalisesResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	if !strings.Contains(gotQuery, "limit=20") {
+	if !strings.Contains(gotQuery, "limit=24") {
 		t.Errorf("default limit missing: %q", gotQuery)
 	}
 	mu.Unlock()
@@ -200,6 +200,20 @@ func TestSearchParsesAndNormalisesResults(t *testing.T) {
 	mu.Lock()
 	if !strings.Contains(gotQuery, "limit=50") {
 		t.Errorf("clamped limit missing: %q", gotQuery)
+	}
+	mu.Unlock()
+
+	// SearchPage forwards the upstream offset and returns the total count.
+	pageTracks, total, err := svc.SearchPage(context.Background(), "x", 3, 2)
+	if err != nil {
+		t.Fatalf("SearchPage: %v", err)
+	}
+	if len(pageTracks) != 2 || total != 42 {
+		t.Fatalf("SearchPage = %d tracks, total %d", len(pageTracks), total)
+	}
+	mu.Lock()
+	if !strings.Contains(gotQuery, "offset=3") || !strings.Contains(gotQuery, "limit=2") {
+		t.Errorf("SearchPage query = %q, want offset=3 and limit=2", gotQuery)
 	}
 	mu.Unlock()
 

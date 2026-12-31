@@ -89,6 +89,8 @@ class _SystemAdminViewState extends State<SystemAdminView> {
     _logs = AdminLogsController(widget.app);
     _maintenance = AdminMaintenanceController(widget.app);
     widget.sectionNotifier?.addListener(_onSectionRequested);
+    final initialSection = widget.sectionNotifier?.value;
+    if (initialSection != null) _section = initialSection;
     _loadSection(_section);
   }
 

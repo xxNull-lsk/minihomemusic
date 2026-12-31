@@ -449,6 +449,7 @@ class AIRecommendTheme {
     this.scheduleStartDate = '',
     this.voiceCommand = '',
     this.count = 8,
+    this.maxSongs = 50,
     this.scheduleEnabled = false,
     this.createdAt = '',
     this.lastRefreshedAt = '',
@@ -465,11 +466,13 @@ class AIRecommendTheme {
   final String scheduleStartDate;
   final String voiceCommand;
   final int count;
+  final int maxSongs;
   final bool scheduleEnabled;
   final String createdAt;
   final String lastRefreshedAt;
 
   factory AIRecommendTheme.fromJson(Map<String, dynamic> json) {
+    final maxSongs = asInt(json['max_songs'], 50);
     return AIRecommendTheme(
       id: asString(json['id']),
       name: asString(json['name']),
@@ -484,6 +487,7 @@ class AIRecommendTheme {
       scheduleStartDate: asString(json['schedule_start_date']),
       voiceCommand: asString(json['voice_command']),
       count: asInt(json['count'], 8),
+      maxSongs: maxSongs > 0 ? maxSongs : 50,
       scheduleEnabled: asBool(json['schedule_enabled']),
       createdAt: asString(json['created_at']),
       lastRefreshedAt: asString(json['last_refreshed_at']),
@@ -502,6 +506,7 @@ class AIRecommendTheme {
     'schedule_start_date': scheduleStartDate,
     'voice_command': voiceCommand,
     'count': count,
+    'max_songs': maxSongs,
     'schedule_enabled': scheduleEnabled,
     if (createdAt.isNotEmpty) 'created_at': createdAt,
     if (lastRefreshedAt.isNotEmpty) 'last_refreshed_at': lastRefreshedAt,
@@ -519,6 +524,7 @@ class AIRecommendTheme {
     String? scheduleStartDate,
     String? voiceCommand,
     int? count,
+    int? maxSongs,
     bool? scheduleEnabled,
     String? createdAt,
     String? lastRefreshedAt,
@@ -535,6 +541,7 @@ class AIRecommendTheme {
       scheduleStartDate: scheduleStartDate ?? this.scheduleStartDate,
       voiceCommand: voiceCommand ?? this.voiceCommand,
       count: count ?? this.count,
+      maxSongs: maxSongs ?? this.maxSongs,
       scheduleEnabled: scheduleEnabled ?? this.scheduleEnabled,
       createdAt: createdAt ?? this.createdAt,
       lastRefreshedAt: lastRefreshedAt ?? this.lastRefreshedAt,
@@ -979,6 +986,9 @@ class SearchResponse {
     required this.source,
     required this.total,
     required this.results,
+    this.page = 1,
+    this.limit = 24,
+    this.hasMore = false,
     this.warnings = const <String>[],
   });
 
@@ -986,6 +996,9 @@ class SearchResponse {
   final String source;
   final int total;
   final List<Track> results;
+  final int page;
+  final int limit;
+  final bool hasMore;
   final List<String> warnings;
 
   factory SearchResponse.fromJson(Map<String, dynamic> json) {
@@ -996,6 +1009,9 @@ class SearchResponse {
       results: asJsonList(
         json['results'],
       ).map((item) => Track.fromJson(asJsonMap(item))).toList(growable: false),
+      page: asInt(json['page'], 1),
+      limit: asInt(json['limit'], 24),
+      hasMore: asBool(json['has_more']),
       warnings: asJsonList(
         json['warnings'],
       ).map((item) => item.toString()).toList(growable: false),

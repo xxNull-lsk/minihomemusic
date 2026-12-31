@@ -21,6 +21,9 @@ const (
 	DefaultBind          = "0.0.0.0"
 	DefaultPluginListURL = "https://raw.gitcode.com/maotoumao/MusicFreePlugins/raw/master/plugins.json"
 	DefaultUpgradeURL    = "https://github.com/xxNull-lsk/minihomemusic/releases"
+
+	DefaultAIRecommendMaxSongs  = 50
+	MaxAIRecommendMaxSongsLimit = 9999
 )
 
 // CSVList accepts either a JSON array of strings or a comma separated string.
@@ -99,6 +102,7 @@ type AIRecommendTheme struct {
 	ScheduleStartDate    string `json:"schedule_start_date"`
 	VoiceCommand         string `json:"voice_command"`
 	Count                int    `json:"count"`
+	MaxSongs             int    `json:"max_songs"`
 	ScheduleEnabled      bool   `json:"schedule_enabled"`
 	CreatedAt            string `json:"created_at,omitempty"`
 	LastRefreshedAt      string `json:"last_refreshed_at,omitempty"`
@@ -135,6 +139,7 @@ func defaultAIRecommendTheme() AIRecommendTheme {
 		ScheduleWeekdays:   []int{},
 		VoiceCommand:       "刷新本地热门歌曲",
 		Count:              8,
+		MaxSongs:           DefaultAIRecommendMaxSongs,
 		ScheduleEnabled:    false,
 		scheduleEnabledSet: true,
 	}
@@ -607,6 +612,9 @@ func normaliseAIRecommendThemes(themes *[]AIRecommendTheme) {
 		if theme.Count <= 0 {
 			theme.Count = 8
 		}
+		if theme.MaxSongs <= 0 {
+			theme.MaxSongs = DefaultAIRecommendMaxSongs
+		}
 		theme.VoiceCommand = strings.TrimSpace(theme.VoiceCommand)
 		if theme.Directory == "" && theme.Name != "" {
 			// By default each theme caches into a top-level folder named after
@@ -750,6 +758,9 @@ func validate(cfg Config) error {
 		}
 		if theme.Count < 1 || theme.Count > 30 {
 			return fmt.Errorf("主题「%s」推荐数量需在 1-30 之间", theme.Name)
+		}
+		if theme.MaxSongs < 1 || theme.MaxSongs > MaxAIRecommendMaxSongsLimit {
+			return fmt.Errorf("主题「%s」最大歌曲数量需在 1-%d 之间", theme.Name, MaxAIRecommendMaxSongsLimit)
 		}
 		if strings.TrimSpace(theme.VoiceCommand) == "" {
 			return fmt.Errorf("主题「%s」需要填写语音唤醒命令", theme.Name)

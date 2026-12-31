@@ -15,6 +15,7 @@ interface SearchViewProps {
 }
 
 const suggestions = ['周杰伦 晴天', '陈奕迅 十年', '五月天 倔强', '孙燕姿 遇见', '毛不易 平凡的一天']
+const SEARCH_PAGE_SIZE = 24
 
 function providerLabel(track: Track): string {
   let label = (track.provider || '').trim()
@@ -79,10 +80,15 @@ export function SearchView({
   const [query, setQuery] = useState('')
   const [submitted, setSubmitted] = useState('')
   const [source, setSource] = useState('all')
+  const [searchedSource, setSearchedSource] = useState('all')
   const [resultSource, setResultSource] = useState('all')
   const [results, setResults] = useState<Track[]>([])
   const [warnings, setWarnings] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
+  const [pageLoading, setPageLoading] = useState(false)
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
   const [downloadTrack, setDownloadTrack] = useState<Track | null>(null)
@@ -113,6 +119,7 @@ export function SearchView({
     resultSource !== 'all' && selectedResultSource
       ? results.filter((track) => resultSourceKey(track) === resultSource)
       : results
+  const totalPages = total > 0 ? Math.max(1, Math.ceil(total / SEARCH_PAGE_SIZE)) : 0
 
   useEffect(() => {
     if (!sourceOptions.some((option) => option.value === source)) {
@@ -123,26 +130,69 @@ export function SearchView({
   const runSearch = async (raw: string) => {
     const term = raw.trim()
     if (!term) return
+    const sourceKey = source
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
     setQuery(term)
     setSubmitted(term)
+    setSearchedSource(sourceKey)
     setLoading(true)
+    setPageLoading(false)
     setError('')
     setHasSearched(true)
     setResultSource('all')
+    setPage(1)
     try {
-      const response = await api.searchOnline(term, 24, source)
+      const response = await api.searchOnline(term, {
+        limit: SEARCH_PAGE_SIZE,
+        source: sourceKey,
+        page: 1,
+      })
       if (requestId !== requestIdRef.current) return
       setResults(response.results)
       setWarnings(response.warnings || [])
+      setPage(response.page || 1)
+      setTotal(response.total || 0)
+      setHasMore(Boolean(response.has_more))
     } catch (err) {
       if (requestId !== requestIdRef.current) return
       setResults([])
       setWarnings([])
+      setPage(1)
+      setTotal(0)
+      setHasMore(false)
       setError(err instanceof Error ? err.message : '搜索失败，请稍后再试')
     } finally {
       if (requestId === requestIdRef.current) setLoading(false)
+    }
+  }
+
+  const goToPage = async (targetPage: number) => {
+    if (loading || pageLoading || !submitted) return
+    const nextPage = Math.max(1, Math.floor(targetPage))
+    if (nextPage === page) return
+    const requestId = requestIdRef.current + 1
+    requestIdRef.current = requestId
+    setPageLoading(true)
+    setError('')
+    try {
+      const response = await api.searchOnline(submitted, {
+        limit: SEARCH_PAGE_SIZE,
+        source: searchedSource,
+        page: nextPage,
+      })
+      if (requestId !== requestIdRef.current) return
+      setResults(response.results)
+      setWarnings(response.warnings || [])
+      setPage(response.page || nextPage)
+      setTotal(response.total || 0)
+      setHasMore(Boolean(response.has_more))
+      setResultSource('all')
+    } catch (err) {
+      if (requestId !== requestIdRef.current) return
+      setError(err instanceof Error ? err.message : '加载该页失败，请稍后再试')
+    } finally {
+      if (requestId === requestIdRef.current) setPageLoading(false)
     }
   }
 
@@ -291,7 +341,8 @@ export function SearchView({
               <p>
                 {resultSource !== 'all' && selectedResultSource
                   ? `来源「${selectedResultSource.label}」：${filteredResults.length} / ${results.length} 首`
-                  : `${results.length} 首在线歌曲`}
+                  : `本页 ${results.length} 首`}
+                {' · '}第 {page} 页{total > 0 ? ` · 共 ${total} 首` : ''}
                 {' · '}部分版权受限歌曲可能无法播放
               </p>
             </div>
@@ -299,7 +350,7 @@ export function SearchView({
               type="button"
               className="btn btn-primary"
               onClick={() => onPlayResults(filteredResults, 0)}
-              disabled={filteredResults.length === 0}
+              disabled={filteredResults.length === 0 || pageLoading}
             >
               <IconPlay size={16} />
               播放全部
@@ -334,7 +385,12 @@ export function SearchView({
               </button>
             ))}
           </div>
-          <div className="track-table online-results" role="table" aria-label="在线搜索结果">
+          <div
+            className={cx('track-table online-results', pageLoading && 'is-refreshing')}
+            role="table"
+            aria-label="在线搜索结果"
+            aria-busy={pageLoading}
+          >
             <div className="track-head" role="row">
               <span role="columnheader">#</span>
               <span role="columnheader">歌曲</span>
@@ -424,6 +480,31 @@ export function SearchView({
                 </div>
               )
             })}
+          </div>
+          <div className="search-pagination" role="navigation" aria-label="搜索结果分页">
+            <span className="search-pagination-info">
+              {pageLoading
+                ? '正在加载该页…'
+                : `第 ${page} 页${totalPages > 0 ? ` / 共 ${totalPages} 页` : ''} · 本页 ${results.length} 首`}
+            </span>
+            <div className="search-pagination-actions">
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => void goToPage(page - 1)}
+                disabled={loading || pageLoading || page <= 1}
+              >
+                上一页
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => void goToPage(page + 1)}
+                disabled={loading || pageLoading || !hasMore}
+              >
+                下一页
+              </button>
+            </div>
           </div>
         </>
       ) : hasSearched && !error ? (

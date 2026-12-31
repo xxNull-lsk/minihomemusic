@@ -37,6 +37,7 @@ import (
 // downloader.
 type onlineService interface {
 	Search(ctx context.Context, query string, limit int) ([]model.Track, error)
+	SearchPage(ctx context.Context, query string, offset, limit int) ([]model.Track, int, error)
 	Resolve(ctx context.Context, source, id string) (string, error)
 	Stream(w http.ResponseWriter, r *http.Request, source, id string)
 	DownloadTrack(ctx context.Context, source, id, destDir, baseName string) (string, error)

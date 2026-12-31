@@ -499,7 +499,7 @@ class _AdminAiTabState extends State<AdminAiTab> {
                     AdminSubSectionTitle('AI 推荐主题'),
                     SizedBox(height: 4),
                     AdminHintText(
-                      '每个主题独立设置个人喜好、下载目录、定时周期、是否启用定时和语音唤醒命令；AI 推荐主题对应的歌单会在歌单列表中显示 AI 标识，不重复出现在本地文件夹歌单列表中，请在此处统一修改主题、更换下载目录或刷新歌单。',
+                      '每个主题独立设置个人喜好、下载目录、定时周期、最大歌曲数量、是否启用定时和语音唤醒命令；达到最大歌曲数量后该歌单不再推荐新歌。AI 推荐主题对应的歌单会在歌单列表中显示 AI 标识，不重复出现在本地文件夹歌单列表中，请在此处统一修改主题、更换下载目录或刷新歌单。',
                     ),
                   ],
                 );
@@ -601,6 +601,7 @@ class _ThemeCard extends StatelessWidget {
       '创建时间：${theme.createdAt.trim().isEmpty ? '未记录' : formatDateTime(theme.createdAt)}',
       '最后刷新时间：${theme.lastRefreshedAt.trim().isEmpty ? '尚未刷新' : formatDateTime(theme.lastRefreshedAt)}',
       '每次 ${theme.count} 首',
+      '最多 ${theme.maxSongs} 首',
       '语音命令：${theme.voiceCommand.trim().isEmpty ? '未设置' : theme.voiceCommand.trim()}',
       if (theme.keywords.trim().isNotEmpty) '个人喜好：${theme.keywords.trim()}',
     ];

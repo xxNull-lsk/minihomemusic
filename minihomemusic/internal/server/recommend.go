@@ -346,11 +346,48 @@ func (s *Server) refreshSmartRecommendationThemeLocked(ctx context.Context, cfg 
 	if err != nil {
 		return SmartRecommendResult{}, fmt.Errorf("主题「%s」下载目录无效: %w", theme.Name, err)
 	}
+	maxSongs := theme.MaxSongs
+	if maxSongs <= 0 {
+		maxSongs = config.DefaultAIRecommendMaxSongs
+	}
+	result := SmartRecommendResult{
+		Directory: dirLabel,
+		ThemeID:   theme.ID,
+		ThemeName: theme.Name,
+		Tracks:    []model.Track{},
+	}
+	allTracks, _ := lib.Tracks("all", "")
+	existingKeys := make(map[string]model.Track)
+	cleanDest := filepath.Clean(destDir)
+	existingCount := 0
+	for _, track := range allTracks {
+		if track.Type != "local" || track.Path == "" {
+			continue
+		}
+		if filepath.Clean(filepath.Dir(track.Path)) != cleanDest {
+			continue
+		}
+		existingCount++
+		existingKeys[normalizeRecommendKey(track.Title, track.Artist)] = track
+	}
+	if existingCount >= maxSongs {
+		result.Message = fmt.Sprintf("歌单已有 %d 首，达到最大歌曲数量（%d 首），不再推荐新歌", existingCount, maxSongs)
+		s.logger.Info("智能推荐主题已达最大歌曲数量，跳过推荐",
+			"trigger", trigger,
+			"theme_id", theme.ID,
+			"theme", theme.Name,
+			"existing", existingCount,
+			"max_songs", maxSongs,
+		)
+		return result, nil
+	}
 	s.logger.Info("开始刷新智能推荐主题",
 		"trigger", trigger,
 		"theme_id", theme.ID,
 		"theme", theme.Name,
 		"count", theme.Count,
+		"max_songs", maxSongs,
+		"existing", existingCount,
 		"keywords", theme.Keywords,
 		"directory", dirLabel,
 		"model", cfg.AIModel,
@@ -363,28 +400,18 @@ func (s *Server) refreshSmartRecommendationThemeLocked(ctx context.Context, cfg 
 	if err := lib.EnsureDirectory(dirLabel); err != nil {
 		return SmartRecommendResult{}, fmt.Errorf("创建主题下载目录失败: %w", err)
 	}
-	allTracks, _ := lib.Tracks("all", "")
-	existingKeys := make(map[string]model.Track)
-	cleanDest := filepath.Clean(destDir)
-	for _, track := range allTracks {
-		if track.Type != "local" || track.Path == "" {
-			continue
-		}
-		if filepath.Clean(filepath.Dir(track.Path)) != cleanDest {
-			continue
-		}
-		existingKeys[normalizeRecommendKey(track.Title, track.Artist)] = track
-	}
-	result := SmartRecommendResult{
-		Directory: dirLabel,
-		ThemeID:   theme.ID,
-		ThemeName: theme.Name,
-		Total:     len(suggestions),
-		Tracks:    []model.Track{},
-	}
+	result.Total = len(suggestions)
+	remaining := maxSongs - existingCount
 	for _, suggestion := range suggestions {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
+		}
+		if result.Added >= remaining {
+			s.logger.Info("智能推荐歌单已达最大歌曲数量，停止继续添加",
+				"theme", theme.Name,
+				"max_songs", maxSongs,
+			)
+			break
 		}
 		key := normalizeRecommendKey(suggestion.Title, suggestion.Artist)
 		if cached, ok := existingKeys[key]; ok {
@@ -417,6 +444,9 @@ func (s *Server) refreshSmartRecommendationThemeLocked(ctx context.Context, cfg 
 	if result.Failed > 0 {
 		result.Message += fmt.Sprintf("，失败 %d 首", result.Failed)
 	}
+	if existingCount+result.Added >= maxSongs {
+		result.Message += fmt.Sprintf("，歌单达到最大歌曲数量（%d 首）", maxSongs)
+	}
 	s.logger.Info("智能推荐主题刷新完成",
 		"trigger", trigger,
 		"theme_id", theme.ID,
@@ -426,6 +456,7 @@ func (s *Server) refreshSmartRecommendationThemeLocked(ctx context.Context, cfg 
 		"added", result.Added,
 		"skipped", result.Skipped,
 		"failed", result.Failed,
+		"max_songs", maxSongs,
 	)
 	if result.Added == 0 && result.Skipped == 0 && result.Failed > 0 {
 		return result, fmt.Errorf("智能推荐下载失败: %s", result.Errors[0])
@@ -489,9 +520,16 @@ func (s *Server) refreshAllSmartRecommendations(ctx context.Context, trigger str
 		aggregate.Failed += result.Failed
 		aggregate.Tracks = append(aggregate.Tracks, result.Tracks...)
 		aggregate.Errors = append(aggregate.Errors, result.Errors...)
+		if result.Total == 0 && result.Added == 0 && result.Skipped == 0 && result.Failed == 0 && result.Message != "" {
+			parts = append(parts, fmt.Sprintf("%s：%s", theme.Name, result.Message))
+			continue
+		}
 		part := fmt.Sprintf("%s：新增 %d 首，已缓存 %d 首", theme.Name, result.Added, result.Skipped)
 		if result.Failed > 0 {
 			part += fmt.Sprintf("，失败 %d 首", result.Failed)
+		}
+		if strings.Contains(result.Message, "达到最大歌曲数量") {
+			part += "，达到最大歌曲数量"
 		}
 		parts = append(parts, part)
 	}

@@ -675,11 +675,17 @@ class ApiClient {
     String query, {
     String source = 'all',
     int limit = 24,
+    int page = 1,
   }) async {
     final json = await _requestMap(
       'GET',
       '/api/search',
-      query: {'q': query.trim(), 'limit': '$limit', 'source': source},
+      query: {
+        'q': query.trim(),
+        'limit': '$limit',
+        'page': '$page',
+        'source': source,
+      },
       timeout: const Duration(seconds: 45),
     );
     return SearchResponse.fromJson(json);

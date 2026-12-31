@@ -398,6 +398,7 @@ func TestAIRecommendSettingsAPI(t *testing.T) {
 			"schedule_start_date":    "2026-12-20",
 			"voice_command":          "刷新轻音乐",
 			"count":                  12,
+			"max_songs":              120,
 			"schedule_enabled":       true,
 		},
 	}
@@ -420,7 +421,7 @@ func TestAIRecommendSettingsAPI(t *testing.T) {
 		got.Directory != "智能推荐/轻音乐" || got.ScheduleTime != "08:00,20:30" ||
 		got.ScheduleMode != "weekdays" || len(got.ScheduleWeekdays) != 3 ||
 		got.ScheduleWeekdays[0] != 1 || got.ScheduleWeekdays[1] != 3 || got.ScheduleWeekdays[2] != 5 ||
-		got.VoiceCommand != "刷新轻音乐" || got.Count != 12 || !got.ScheduleEnabled {
+		got.VoiceCommand != "刷新轻音乐" || got.Count != 12 || got.MaxSongs != 120 || !got.ScheduleEnabled {
 		t.Fatalf("theme = %+v", got)
 	}
 	// Duplicate directories, duplicate voice commands and bad schedules are rejected.
@@ -453,6 +454,13 @@ func TestAIRecommendSettingsAPI(t *testing.T) {
 			{"id": "a", "name": "A", "directory": "智能推荐/A", "schedule_time": "08:00", "schedule_mode": "interval", "schedule_interval_days": 0, "voice_command": "刷新A", "count": 3, "schedule_enabled": false},
 		},
 	}), http.StatusBadRequest)
+	env.expectStatus(env.request(http.MethodPut, "/api/settings", map[string]any{
+		"ai_api_url": "https://api.example.com/v1",
+		"ai_model":   "demo-model",
+		"ai_recommend_themes": []map[string]any{
+			{"id": "a", "name": "A", "directory": "智能推荐/A", "schedule_time": "08:00", "voice_command": "刷新A", "count": 3, "max_songs": 10000, "schedule_enabled": false},
+		},
+	}), http.StatusBadRequest)
 
 	intervalResp := env.request(http.MethodPut, "/api/settings", map[string]any{
 		"ai_api_url": "https://api.example.com/v1",
@@ -477,7 +485,9 @@ func TestAIRecommendSettingsAPI(t *testing.T) {
 		} `json:"settings"`
 	}](t, intervalResp)
 	intervalTheme := intervalBody.Settings.AIRecommendThemes[0]
-	if intervalTheme.ScheduleMode != "interval" || intervalTheme.ScheduleIntervalDays != 4 || intervalTheme.ScheduleStartDate != "2027-01-01" {
+	if intervalTheme.ScheduleMode != "interval" || intervalTheme.ScheduleIntervalDays != 4 ||
+		intervalTheme.ScheduleStartDate != "2027-01-01" ||
+		intervalTheme.MaxSongs != config.DefaultAIRecommendMaxSongs {
 		t.Fatalf("interval theme = %+v", intervalTheme)
 	}
 }

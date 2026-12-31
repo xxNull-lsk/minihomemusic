@@ -33,6 +33,7 @@ void main() {
       'schedule_start_date': '2026-12-20',
       'voice_command': '刷新本地轻音乐',
       'count': 12,
+      'max_songs': 80,
       'schedule_enabled': true,
       'created_at': '2026-12-20T09:00:00+08:00',
       'last_refreshed_at': '2026-12-21T09:00:00+08:00',
@@ -41,10 +42,19 @@ void main() {
     expect(parsed.scheduleWeekdays, <int>[1, 3, 5]);
     expect(parsed.scheduleMode, 'weekdays');
     expect(parsed.scheduleEnabled, isTrue);
+    expect(parsed.maxSongs, 80);
     final encoded = parsed.toJson();
     expect(encoded['schedule_weekdays'], <int>[1, 3, 5]);
     expect(encoded['schedule_interval_days'], 3);
+    expect(encoded['max_songs'], 80);
     expect(AIRecommendTheme.fromJson(encoded).name, '轻音乐');
+    expect(
+      AIRecommendTheme.fromJson(<String, dynamic>{
+        'id': 'legacy',
+        'name': '旧主题',
+      }).maxSongs,
+      50,
+    );
 
     final settings = Settings.fromJson(<String, dynamic>{
       'ai_select_enabled': true,
@@ -165,6 +175,7 @@ void main() {
     expect(next.scheduleEnabled, isTrue);
     expect(next.scheduleMode, 'daily');
     expect(next.count, 8);
+    expect(next.maxSongs, 50);
     expect(validateThemeClockTimes(next.scheduleTime), isTrue);
     expect(validThemeDate(next.scheduleStartDate), isTrue);
   });

@@ -269,8 +269,10 @@ void main() {
 
       expect(find.byTooltip('切换主题'), findsNothing);
 
-      await tester.tap(find.text('本地设置').first);
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byTooltip('菜单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('本地设置'));
+      await tester.pumpAndSettle();
       expect(find.text('外观主题'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -290,8 +292,10 @@ void main() {
       expect(find.byTooltip('选择输出设备'), findsNothing);
       expect(find.byTooltip('公网访问仅支持本机播放'), findsNothing);
 
-      await tester.tap(find.text('本地设置').first);
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byTooltip('菜单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('本地设置'));
+      await tester.pumpAndSettle();
       expect(find.text('外观主题'), findsOneWidget);
       expect(find.text('播放与输出'), findsNothing);
       expect(find.text('本机播放'), findsNothing);

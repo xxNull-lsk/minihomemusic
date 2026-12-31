@@ -8,6 +8,7 @@ import '../services/weather_background.dart';
 import '../state/app_controller.dart';
 import '../theme.dart';
 import '../widgets/cover_art.dart';
+import '../widgets/linux_window_frame.dart';
 import '../widgets/player_widgets.dart';
 import '../widgets/weather_background.dart';
 import 'queue_view.dart';
@@ -67,7 +68,12 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                 child: Column(
                   children: <Widget>[
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                      padding: EdgeInsets.fromLTRB(
+                        8,
+                        4,
+                        8 + linuxWindowControlsInset,
+                        0,
+                      ),
                       child: Row(
                         children: <Widget>[
                           _NowPlayingQueueButton(

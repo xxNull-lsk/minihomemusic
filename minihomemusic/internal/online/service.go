@@ -22,6 +22,11 @@ import (
 const (
 	SourceNetease = "netease"
 	userAgent     = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+	// DefaultSearchPageSize is the default number of results per search page.
+	DefaultSearchPageSize = 24
+	// MaxSearchPageSize bounds one upstream search request.
+	MaxSearchPageSize = 50
 )
 
 const maxDownloadBytes = 256 << 20
@@ -80,7 +85,8 @@ func New(proxy string) (*Service, error) {
 type searchResponse struct {
 	Code   int `json:"code"`
 	Result struct {
-		Songs []struct {
+		SongCount int `json:"songCount"`
+		Songs     []struct {
 			ID      int64  `json:"id"`
 			Name    string `json:"name"`
 			Fee     int    `json:"fee"`
@@ -99,15 +105,25 @@ type searchResponse struct {
 
 // Search queries the built-in online catalogue and returns normalised tracks.
 func (s *Service) Search(ctx context.Context, query string, limit int) ([]model.Track, error) {
+	tracks, _, err := s.SearchPage(ctx, query, 0, limit)
+	return tracks, err
+}
+
+// SearchPage queries one offset/limit page of the built-in catalogue and
+// returns the normalised tracks together with the upstream total count.
+func (s *Service) SearchPage(ctx context.Context, query string, offset, limit int) ([]model.Track, int, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
-		return []model.Track{}, nil
+		return []model.Track{}, 0, nil
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	if limit <= 0 {
-		limit = 20
+		limit = DefaultSearchPageSize
 	}
-	if limit > 50 {
-		limit = 50
+	if limit > MaxSearchPageSize {
+		limit = MaxSearchPageSize
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -115,31 +131,35 @@ func (s *Service) Search(ctx context.Context, query string, limit int) ([]model.
 	params := url.Values{}
 	params.Set("s", query)
 	params.Set("type", "1")
-	params.Set("offset", "0")
+	params.Set("offset", strconv.Itoa(offset))
 	params.Set("limit", strconv.Itoa(limit))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.searchURL+"?"+params.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	s.setBrowserHeaders(req, false)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("在线搜索请求失败: %w", err)
+		return nil, 0, fmt.Errorf("在线搜索请求失败: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("在线搜索返回 HTTP %d", resp.StatusCode)
+		return nil, 0, fmt.Errorf("在线搜索返回 HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, fmt.Errorf("读取在线搜索结果失败: %w", err)
+		return nil, 0, fmt.Errorf("读取在线搜索结果失败: %w", err)
 	}
 	var parsed searchResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("解析在线搜索结果失败: %w", err)
+		return nil, 0, fmt.Errorf("解析在线搜索结果失败: %w", err)
 	}
 	if parsed.Code != 0 && parsed.Code != 200 {
-		return nil, fmt.Errorf("在线搜索服务返回错误码 %d", parsed.Code)
+		return nil, 0, fmt.Errorf("在线搜索服务返回错误码 %d", parsed.Code)
+	}
+	total := parsed.Result.SongCount
+	if total < 0 {
+		total = 0
 	}
 
 	out := make([]model.Track, 0, len(parsed.Result.Songs))
@@ -183,7 +203,7 @@ func (s *Service) Search(ctx context.Context, query string, limit int) ([]model.
 		}
 	}
 	s.enrichSongDetails(ctx, out)
-	return out, nil
+	return out, total, nil
 }
 
 func (s *Service) setBrowserHeaders(req *http.Request, rangeProbe bool) {

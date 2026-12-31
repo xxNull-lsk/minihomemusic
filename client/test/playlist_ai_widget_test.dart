@@ -41,6 +41,17 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await tester.pump();
 }
 
+Future<void> _openMoreMenu(WidgetTester tester) async {
+  await _tapVisible(tester, find.byTooltip('更多操作'));
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
+Future<void> _tapMoreAction(WidgetTester tester, String label) async {
+  await _openMoreMenu(tester);
+  await _tapVisible(tester, find.text(label));
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
 FakeServer _buildServer() {
   const themeHot = AIRecommendTheme(
     id: 'theme-hot',
@@ -127,23 +138,19 @@ void main() {
             find.text('星河').evaluate().isNotEmpty,
         description: 'folder playlist selected',
       );
-      expect(find.byTooltip('新建歌单'), findsOneWidget);
-      expect(find.byTooltip('重命名'), findsOneWidget);
-      expect(find.byTooltip('删除歌单'), findsOneWidget);
-      expect(find.byTooltip('管理歌单'), findsOneWidget);
-      expect(find.byTooltip('上传歌曲'), findsOneWidget);
+      expect(find.byTooltip('更多操作'), findsOneWidget);
+      expect(find.byTooltip('新建歌单'), findsNothing);
+      expect(find.byTooltip('重命名'), findsNothing);
+      expect(find.byTooltip('删除歌单'), findsNothing);
+      expect(find.byTooltip('管理歌单'), findsNothing);
+      expect(find.byTooltip('上传歌曲'), findsNothing);
       expect(find.text('新建歌单'), findsNothing);
       expect(find.text('管理歌单'), findsNothing);
       expect(find.text('浏览本地曲库与文件夹歌单'), findsNothing);
       final folderActionY = tester.getCenter(find.text('播放全部')).dy;
       for (final finder in <Finder>[
         find.text('随机播放'),
-        find.byTooltip('上传歌曲'),
-        find.byTooltip('新建歌单'),
-        find.byTooltip('重命名'),
-        find.byTooltip('删除歌单'),
-        find.byTooltip('管理歌单'),
-        find.text('刷新曲库'),
+        find.byTooltip('更多操作'),
       ]) {
         expect(
           (tester.getCenter(finder).dy - folderActionY).abs() <= 1,
@@ -151,9 +158,20 @@ void main() {
           reason: '$finder should stay on the same action row',
         );
       }
+      await _openMoreMenu(tester);
+      for (final label in <String>[
+        '上传歌曲',
+        '新建歌单',
+        '重命名',
+        '删除歌单',
+        '管理歌单',
+        '刷新曲库',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: '$label menu item');
+      }
 
       // Upload dialog targets the current folder playlist by default.
-      await _tapVisible(tester, find.byTooltip('上传歌曲'));
+      await _tapVisible(tester, find.text('上传歌曲'));
       await _pumpUntil(
         tester,
         () =>
@@ -236,8 +254,8 @@ void main() {
         description: 'track moved out of folder playlist',
       );
 
-      // Create, rename and delete a folder playlist from the hero.
-      await _tapVisible(tester, find.byTooltip('新建歌单'));
+      // Create, rename and delete a folder playlist from the hero menu.
+      await _tapMoreAction(tester, '新建歌单');
       await _pumpUntil(
         tester,
         () => find.text('新建文件夹歌单').evaluate().isNotEmpty,
@@ -266,7 +284,7 @@ void main() {
         description: 'folder playlist created',
       );
 
-      await _tapVisible(tester, find.byTooltip('重命名'));
+      await _tapMoreAction(tester, '重命名');
       await _pumpUntil(
         tester,
         () => find.text('重命名文件夹歌单').evaluate().isNotEmpty,
@@ -295,7 +313,7 @@ void main() {
         description: 'folder playlist renamed',
       );
 
-      await _tapVisible(tester, find.byTooltip('删除歌单'));
+      await _tapMoreAction(tester, '删除歌单');
       await _pumpUntil(
         tester,
         () => find.text('删除文件夹歌单？').evaluate().isNotEmpty,
@@ -324,17 +342,13 @@ void main() {
         () =>
             find.text('AI推荐主题').evaluate().isNotEmpty &&
             find.text('定时刷新').evaluate().isNotEmpty &&
-            find.text('刷新歌单').evaluate().isNotEmpty,
+            find.byTooltip('更多操作').evaluate().isNotEmpty,
         description: 'AI playlist hero shown',
       );
       final aiActionY = tester.getCenter(find.text('播放全部')).dy;
       for (final finder in <Finder>[
         find.text('随机播放'),
-        find.text('刷新歌单'),
-        find.byTooltip('新增主题'),
-        find.byTooltip('删除主题'),
-        find.byTooltip('管理主题'),
-        find.text('刷新曲库'),
+        find.byTooltip('更多操作'),
       ]) {
         expect(
           (tester.getCenter(finder).dy - aiActionY).abs() <= 1,
@@ -342,8 +356,27 @@ void main() {
           reason: '$finder should stay on the same action row',
         );
       }
+      expect(
+        find.byType(PopupMenuItem<String>).evaluate().length,
+        0,
+        reason: 'hero menu should be closed before opening it',
+      );
+      expect(find.text('刷新歌单'), findsNothing);
       expect(find.text('新增主题'), findsNothing);
+      expect(find.text('删除主题'), findsNothing);
       expect(find.text('管理主题'), findsNothing);
+      expect(find.text('刷新曲库'), findsNothing);
+      await _openMoreMenu(tester);
+      for (final label in <String>[
+        '上传歌曲',
+        '刷新歌单',
+        '刷新曲库',
+        '新增主题',
+        '删除主题',
+        '管理主题',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: '$label menu item');
+      }
       await _tapVisible(tester, find.text('刷新歌单'));
       await _pumpUntil(
         tester,
@@ -353,7 +386,7 @@ void main() {
         description: 'AI playlist refreshed',
       );
 
-      await _tapVisible(tester, find.byTooltip('管理主题'));
+      await _tapMoreAction(tester, '管理主题');
       await _pumpUntil(
         tester,
         () =>
@@ -392,6 +425,7 @@ void main() {
         () => find.text('新增 AI 推荐主题').evaluate().isNotEmpty,
         description: 'add AI theme dialog opened',
       );
+      expect(find.text('最大歌曲数量'), findsOneWidget);
       await tester.enterText(
         find
             .descendant(
@@ -437,6 +471,7 @@ void main() {
         matching: find.byType(TextField),
       );
       await tester.enterText(editFields.at(3), '12');
+      await tester.enterText(editFields.at(4), '80');
       await _tapVisible(
         tester,
         find.descendant(
@@ -448,7 +483,8 @@ void main() {
         tester,
         () =>
             find.byType(Dialog).evaluate().isEmpty &&
-            controller.settings.aiRecommendThemes.first.count == 12,
+            controller.settings.aiRecommendThemes.first.count == 12 &&
+            controller.settings.aiRecommendThemes.first.maxSongs == 80,
         description: 'AI theme edited',
       );
 
@@ -660,15 +696,17 @@ void main() {
         () =>
             find.byType(PlaylistDrawer).evaluate().isEmpty &&
             find.text('文件夹歌单').evaluate().isNotEmpty &&
-            find.text('播放全部').evaluate().isNotEmpty &&
+            find.byTooltip('播放全部').evaluate().isNotEmpty &&
             find.byTooltip('更多操作').evaluate().isNotEmpty,
         description: 'narrow folder hero shown',
       );
       expect(find.text('新建歌单'), findsNothing);
       expect(find.text('刷新曲库'), findsNothing);
-      final compactY = tester.getCenter(find.text('播放全部')).dy;
+      expect(find.text('播放全部'), findsNothing);
+      expect(find.text('随机播放'), findsNothing);
+      final compactY = tester.getCenter(find.byTooltip('播放全部')).dy;
       expect(
-        (tester.getCenter(find.text('随机播放')).dy - compactY).abs() <= 1,
+        (tester.getCenter(find.byTooltip('随机播放')).dy - compactY).abs() <= 1,
         isTrue,
         reason: 'primary actions should stay on one compact row',
       );

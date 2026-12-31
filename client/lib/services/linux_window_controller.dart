@@ -16,9 +16,9 @@ enum LinuxWindowResizeEdge {
   bottomRight,
 }
 
-/// Native window operations used by the custom Linux title bar.
+/// Native window operations used by the frameless Linux window controls.
 ///
-/// Keeping this behind an interface lets widget tests exercise the title bar
+/// Keeping this behind an interface lets widget tests exercise the controls
 /// without the platform plugin or a real desktop window.
 abstract class LinuxWindowPlatform {
   Future<void> minimize();
@@ -94,7 +94,7 @@ class LinuxWindowController extends ChangeNotifier with WindowListener {
   bool _isMaximized = false;
   bool _isFullScreen = false;
 
-  /// Whether the custom Flutter title bar should replace system chrome.
+  /// Whether the frameless Linux window controls should replace system chrome.
   bool get available => _available;
 
   bool get isMaximized => _isMaximized;

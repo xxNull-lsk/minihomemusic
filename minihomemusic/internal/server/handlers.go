@@ -1047,22 +1047,40 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	limit := 20
+	limit := defaultSearchPageSize
 	if raw := q.Get("limit"); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
 			limit = parsed
 		}
 	}
-	if limit > 50 {
-		limit = 50
+	if limit > maxSearchPageSize {
+		limit = maxSearchPageSize
+	}
+	page := 1
+	if raw := q.Get("page"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			page = parsed
+		}
+	}
+	if page > maxSearchPageNumber {
+		page = maxSearchPageNumber
 	}
 	if query == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"query": "", "source": source, "total": 0, "results": []model.Track{}})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"query":    "",
+			"source":   source,
+			"page":     page,
+			"limit":    limit,
+			"total":    0,
+			"has_more": false,
+			"results":  []model.Track{},
+		})
 		return
 	}
-	results, warnings, err := s.searchTracks(r.Context(), source, query, limit)
+	outcome, err := s.searchTracks(r.Context(), source, query, page, limit)
+	warnings := outcome.Warnings
 	if err != nil {
-		s.logger.Warn("在线搜索歌曲失败", "query", query, "source", source, "error", err.Error())
+		s.logger.Warn("在线搜索歌曲失败", "query", query, "source", source, "page", page, "limit", limit, "error", err.Error())
 		s.recordAudit(r, auditlog.Entry{
 			Type:    auditlog.TypeSystem,
 			Action:  "online_search",
@@ -1071,6 +1089,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			Meta: map[string]any{
 				"query":    query,
 				"source":   source,
+				"page":     page,
 				"limit":    limit,
 				"warnings": warnings,
 				"error":    err.Error(),
@@ -1085,18 +1104,25 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
+	results := outcome.Results
 	if results == nil {
 		results = []model.Track{}
 	}
-	s.logger.Info("在线搜索歌曲", "query", query, "source", source, "results", len(results), "warnings", len(warnings))
+	s.logger.Info("在线搜索歌曲", "query", query, "source", source, "page", page, "limit", limit, "results", len(results), "warnings", len(warnings))
 	message := fmt.Sprintf("在线搜索“%s”（%s）：找到 %d 首歌曲", query, source, len(results))
+	if page > 1 {
+		message += fmt.Sprintf("（第 %d 页）", page)
+	}
 	if len(warnings) > 0 {
 		message += fmt.Sprintf("，%d 个来源失败", len(warnings))
 	}
 	meta := map[string]any{
 		"query":         query,
 		"source":        source,
+		"page":          page,
 		"limit":         limit,
+		"total":         outcome.Total,
+		"has_more":      outcome.HasMore,
 		"result_count":  len(results),
 		"warning_count": len(warnings),
 	}
@@ -1116,10 +1142,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		Meta:    meta,
 	})
 	payload := map[string]any{
-		"query":   query,
-		"source":  source,
-		"total":   len(results),
-		"results": results,
+		"query":    query,
+		"source":   source,
+		"page":     page,
+		"limit":    limit,
+		"total":    outcome.Total,
+		"has_more": outcome.HasMore,
+		"results":  results,
 	}
 	if len(warnings) > 0 {
 		payload["warnings"] = warnings

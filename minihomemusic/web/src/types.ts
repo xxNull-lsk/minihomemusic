@@ -152,6 +152,7 @@ export interface AIRecommendTheme {
   schedule_start_date: string
   voice_command: string
   count: number
+  max_songs: number
   schedule_enabled: boolean
   created_at?: string
   last_refreshed_at?: string
@@ -267,7 +268,10 @@ export interface TracksResponse {
 export interface SearchResponse {
   query: string
   source: string
+  page: number
+  limit: number
   total: number
+  has_more: boolean
   results: Track[]
   warnings?: string[]
 }

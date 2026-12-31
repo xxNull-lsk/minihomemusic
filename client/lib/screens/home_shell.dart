@@ -8,8 +8,8 @@ import '../state/app_controller.dart';
 import '../theme.dart';
 import '../utils/ai_themes.dart';
 import '../widgets/brand_mark.dart';
-import '../widgets/common.dart';
 import '../widgets/hero_backdrop.dart';
+import '../widgets/linux_window_frame.dart';
 import '../widgets/player_widgets.dart';
 import '../widgets/weather_background.dart';
 import 'library_view.dart';
@@ -52,6 +52,32 @@ class _HomeShellState extends State<HomeShell> {
     _selectSection(AppSection.admin);
   }
 
+  Future<void> _openSettingsPage() {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _SettingsPageScaffold(
+          title: '本地设置',
+          child: SettingsView(controller: widget.controller),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAdminPage(AdminSection section) {
+    _adminSection.value = section;
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _SettingsPageScaffold(
+          title: '后台管理',
+          child: SystemAdminView(
+            app: widget.controller,
+            sectionNotifier: _adminSection,
+          ),
+        ),
+      ),
+    );
+  }
+
   void _selectPlaylist(String playlistId) {
     setState(() => _section = AppSection.library);
     widget.controller.selectPlaylist(playlistId);
@@ -83,8 +109,12 @@ class _HomeShellState extends State<HomeShell> {
             final pages = <Widget>[
               LibraryView(
                 controller: controller,
-                onOpenAdminLibrary: () => _openAdmin(AdminSection.library),
-                onOpenAdminAi: () => _openAdmin(AdminSection.ai),
+                onOpenAdminLibrary: () => desktop
+                    ? _openAdmin(AdminSection.library)
+                    : _openAdminPage(AdminSection.library),
+                onOpenAdminAi: () => desktop
+                    ? _openAdmin(AdminSection.ai)
+                    : _openAdminPage(AdminSection.ai),
               ),
               SearchView(controller: controller),
               QueueView(controller: controller),
@@ -161,18 +191,12 @@ class _HomeShellState extends State<HomeShell> {
             final wideLayout =
                 MediaQuery.orientationOf(context) == Orientation.landscape ||
                 constraints.maxWidth >= 780;
-            final showQueueTab =
-                MediaQuery.orientationOf(context) != Orientation.portrait;
-            final showNowPlayingTab = !showQueueTab;
-            final tabSections = <AppSection?>[
-              AppSection.library,
-              AppSection.search,
-              if (showNowPlayingTab) null,
-              if (showQueueTab) AppSection.queue,
-              AppSection.settings,
-              AppSection.admin,
-            ];
-            final selectedTabIndex = tabSections.indexOf(_section);
+            final selectedTabIndex = switch (_section) {
+              AppSection.library => 0,
+              AppSection.queue => 1,
+              AppSection.search => 2,
+              _ => 0,
+            };
             final showPlaylistDrawer = _section == AppSection.library;
             final showQueueDrawer = _section == AppSection.queue && !wideLayout;
             return withWeather(
@@ -184,8 +208,9 @@ class _HomeShellState extends State<HomeShell> {
                   ? PlaylistDrawer(
                       controller: controller,
                       onSelectPlaylist: _selectPlaylist,
-                      onManagePlaylists: () => _openAdmin(AdminSection.library),
-                      onManageAiThemes: () => _openAdmin(AdminSection.ai),
+                      onManagePlaylists: () =>
+                          _openAdminPage(AdminSection.library),
+                      onManageAiThemes: () => _openAdminPage(AdminSection.ai),
                     )
                   : (showQueueDrawer
                         ? QueueSongDrawer(controller: controller)
@@ -203,6 +228,9 @@ class _HomeShellState extends State<HomeShell> {
                               (showPlaylistDrawer || showQueueDrawer)
                               ? () => _scaffoldKey.currentState?.openDrawer()
                               : null,
+                          onOpenSettings: _openSettingsPage,
+                          onOpenAdmin: () =>
+                              _openAdminPage(AdminSection.binding),
                         ),
                         Expanded(child: body),
                       ],
@@ -215,16 +243,19 @@ class _HomeShellState extends State<HomeShell> {
                     context: context,
                     removeTop: true,
                     child: NavigationBar(
-                      selectedIndex: selectedTabIndex < 0
-                          ? 0
-                          : selectedTabIndex,
+                      selectedIndex: selectedTabIndex,
                       onDestinationSelected: (index) {
-                        final section = tabSections[index];
-                        if (section == null) {
-                          _showNowPlaying();
-                          return;
+                        switch (index) {
+                          case 0:
+                            _selectSection(AppSection.library);
+                            break;
+                          case 1:
+                            _showNowPlaying();
+                            break;
+                          case 2:
+                            _selectSection(AppSection.search);
+                            break;
                         }
-                        _selectSection(section);
                       },
                       destinations: <NavigationDestination>[
                         NavigationDestination(
@@ -235,46 +266,23 @@ class _HomeShellState extends State<HomeShell> {
                           label: '音乐库',
                         ),
                         NavigationDestination(
+                          icon: Icon(
+                            context.appIcons.playCircle(playing: false),
+                          ),
+                          selectedIcon: Icon(
+                            context.appIcons.playCircle(
+                              playing: false,
+                              active: true,
+                            ),
+                          ),
+                          label: '正在播放',
+                        ),
+                        NavigationDestination(
                           icon: Icon(context.appIcons.search()),
                           selectedIcon: Icon(
                             context.appIcons.search(active: true),
                           ),
                           label: '搜歌',
-                        ),
-                        if (showNowPlayingTab)
-                          NavigationDestination(
-                            icon: Icon(
-                              context.appIcons.playCircle(playing: false),
-                            ),
-                            selectedIcon: Icon(
-                              context.appIcons.playCircle(
-                                playing: false,
-                                active: true,
-                              ),
-                            ),
-                            label: '正在播放',
-                          ),
-                        if (showQueueTab)
-                          NavigationDestination(
-                            icon: Icon(context.appIcons.queue()),
-                            selectedIcon: Icon(
-                              context.appIcons.queue(active: true),
-                            ),
-                            label: '队列',
-                          ),
-                        NavigationDestination(
-                          icon: Icon(context.appIcons.settings()),
-                          selectedIcon: Icon(
-                            context.appIcons.settings(active: true),
-                          ),
-                          label: '本地设置',
-                        ),
-                        NavigationDestination(
-                          icon: Icon(context.appIcons.admin()),
-                          selectedIcon: Icon(
-                            context.appIcons.admin(active: true),
-                          ),
-                          label: '后台管理',
                         ),
                       ],
                     ),
@@ -401,26 +409,10 @@ class _DesktopSidebar extends StatelessWidget {
                     selected: section == AppSection.queue,
                     onTap: () => onSelectSection(AppSection.queue),
                   ),
-                  _SidebarNavItem(
-                    icon: context.appIcons.settings(
-                      active: section == AppSection.settings,
-                    ),
-                    label: '本地设置',
-                    selected: section == AppSection.settings,
-                    onTap: () => onSelectSection(AppSection.settings),
-                  ),
-                  _SidebarNavItem(
-                    icon: context.appIcons.admin(
-                      active: section == AppSection.admin,
-                    ),
-                    label: '后台管理',
-                    selected: section == AppSection.admin,
-                    onTap: () => onSelectSection(AppSection.admin),
-                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 12, 6),
               child: Row(
@@ -520,7 +512,7 @@ class _DesktopSidebar extends StatelessWidget {
               ),
             ),
             Container(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+              padding: const EdgeInsets.fromLTRB(18, 12, 10, 14),
               decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(
@@ -530,54 +522,41 @@ class _DesktopSidebar extends StatelessWidget {
                   ),
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: glass
-                              ? Colors.white
-                              : (status.scanning
-                                    ? context.appColors.amber
-                                    : (controller.realtimeConnected
-                                          ? context.appColors.jade
-                                          : context.appColors.amber)),
-                          shape: BoxShape.circle,
-                        ),
+                  Expanded(
+                    child: Text(
+                      '${status.tracks} 首歌曲',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: glass
+                            ? Colors.white.withValues(alpha: 0.92)
+                            : Colors.white60,
+                        fontSize: 11.5,
                       ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          status.scanning
-                              ? '正在扫描曲库…'
-                              : '${status.tracks} 首歌曲 · ${controller.realtimeConnected ? '实时同步' : '重连中'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: glass
-                                ? Colors.white.withValues(alpha: 0.92)
-                                : Colors.white60,
-                            fontSize: 11.5,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    controller.version.isEmpty
-                        ? 'MiniHomeMusic'
-                        : '服务端 v${controller.version}',
-                    style: TextStyle(
-                      color: Colors.white.withValues(
-                        alpha: glass ? 0.78 : 0.32,
-                      ),
-                      fontSize: 10.5,
                     ),
+                  ),
+                  const SizedBox(width: 6),
+                  _buildFooterAction(
+                    context,
+                    icon: context.appIcons.settings(
+                      active: section == AppSection.settings,
+                    ),
+                    tooltip: '本地设置',
+                    selected: section == AppSection.settings,
+                    onTap: () => onSelectSection(AppSection.settings),
+                  ),
+                  const SizedBox(width: 2),
+                  _buildFooterAction(
+                    context,
+                    icon: context.appIcons.admin(
+                      active: section == AppSection.admin,
+                    ),
+                    tooltip: '后台管理',
+                    selected: section == AppSection.admin,
+                    onTap: () => onSelectSection(AppSection.admin),
                   ),
                 ],
               ),
@@ -585,6 +564,35 @@ class _DesktopSidebar extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildFooterAction(
+    BuildContext context, {
+    required IconData icon,
+    required String tooltip,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final glass = context.appColors.isLiquidGlass;
+    final color = selected
+        ? (glass ? Colors.white : context.appColors.amber)
+        : (glass
+              ? Colors.white.withValues(alpha: 0.84)
+              : Colors.white54);
+    return IconButton(
+      onPressed: onTap,
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        backgroundColor: selected
+            ? Colors.white.withValues(alpha: glass ? 0.22 : 0.12)
+            : Colors.transparent,
+        shape: const CircleBorder(),
+      ),
+      icon: Icon(icon, size: 18, color: color),
     );
   }
 
@@ -905,12 +913,16 @@ class _TopBar extends StatelessWidget {
     required this.desktop,
     required this.section,
     this.onOpenPlaylists,
+    this.onOpenSettings,
+    this.onOpenAdmin,
   });
 
   final AppController controller;
   final bool desktop;
   final AppSection section;
   final VoidCallback? onOpenPlaylists;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenAdmin;
 
   String get _title {
     switch (section) {
@@ -952,7 +964,7 @@ class _TopBar extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(
             desktop ? 24 : 12,
             desktop ? 7 : 7,
-            desktop ? 20 : 10,
+            (desktop ? 20 : 10) + linuxWindowControlsInset,
             desktop ? 7 : 7,
           ),
           child: Row(
@@ -988,12 +1000,78 @@ class _TopBar extends StatelessWidget {
                 ),
               ),
               if (showOutput) ...<Widget>[
-                _RealtimePill(controller: controller, compact: !desktop),
-                if (controller.isLan) ...<Widget>[
+                if (controller.activeTarget != OutputTarget.local) ...<Widget>[
+                  _RealtimePill(controller: controller, compact: !desktop),
                   const SizedBox(width: 8),
+                ],
+                if (controller.isLan) ...<Widget>[
                   OutputTargetButton(controller: controller),
                   const SizedBox(width: 2),
                 ],
+              ],
+              if (onOpenSettings != null || onOpenAdmin != null) ...<Widget>[
+                const SizedBox(width: 2),
+                PopupMenuButton<String>(
+                  tooltip: '菜单',
+                  icon: Icon(
+                    Icons.more_horiz_rounded,
+                    size: 22,
+                    color: context.appColors.inkSoft,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'settings') {
+                      onOpenSettings?.call();
+                    } else if (value == 'admin') {
+                      onOpenAdmin?.call();
+                    }
+                  },
+                  itemBuilder: (context) => <PopupMenuEntry<String>>[
+                    if (onOpenSettings != null)
+                      PopupMenuItem<String>(
+                        value: 'settings',
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              context.appIcons.settings(),
+                              size: 18,
+                              color: context.appColors.muted,
+                            ),
+                            const SizedBox(width: 9),
+                            Text(
+                              '本地设置',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: context.appColors.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (onOpenAdmin != null)
+                      PopupMenuItem<String>(
+                        value: 'admin',
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              context.appIcons.admin(),
+                              size: 18,
+                              color: context.appColors.muted,
+                            ),
+                            const SizedBox(width: 9),
+                            Text(
+                              '后台管理',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: context.appColors.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ],
             ],
           ),
@@ -1010,6 +1088,48 @@ class _TopBar extends StatelessWidget {
   }
 }
 
+class _SettingsPageScaffold extends StatelessWidget {
+  const _SettingsPageScaffold({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Scaffold(
+      backgroundColor: colors.fog,
+      appBar: AppBar(
+        backgroundColor: colors.fog,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+          tooltip: '返回',
+          icon: Icon(
+            Icons.arrow_back_rounded,
+            color: colors.ink,
+          ),
+        ),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: colors.ink,
+          ),
+        ),
+        actions: <Widget>[
+          if (linuxWindowControlsInset > 0)
+            const SizedBox(width: kLinuxWindowControlsReserve),
+        ],
+      ),
+      body: SafeArea(top: false, child: child),
+    );
+  }
+}
+
 class _RealtimePill extends StatelessWidget {
   const _RealtimePill({required this.controller, this.compact = false});
 
@@ -1019,40 +1139,35 @@ class _RealtimePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final connected = controller.realtimeConnected;
-    if (compact) {
-      return Tooltip(
-        message: connected ? '实时同步已连接' : '实时同步重连中…',
-        child: Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            color: connected
-                ? context.appColors.jadeSoft
-                : context.appColors.amberSoft,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
-            size: 15,
-            color: connected
-                ? context.appColors.jade
-                : context.appColors.amberDeep,
-          ),
-        ),
-      );
-    }
+    final colors = context.appColors;
+    final foreground = connected ? colors.jade : colors.amberDeep;
+    // Plain dot + label so the status never reads as a tappable control.
     return Tooltip(
-      message: connected ? '播放器、曲库与设备状态实时同步中' : '实时连接中断，正在自动重连',
-      child: PillBadge(
-        label: connected ? '实时同步' : '重连中…',
-        icon: connected ? Icons.sync_rounded : Icons.sync_problem_rounded,
-        foreground: connected
-            ? context.appColors.jade
-            : context.appColors.amberDeep,
-        background: connected
-            ? context.appColors.jadeSoft
-            : context.appColors.amberSoft,
-        compact: true,
+      message: connected
+          ? '播放器、曲库与设备状态实时同步中'
+          : '实时连接中断，正在自动重连',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: compact ? 6 : 7,
+            height: compact ? 6 : 7,
+            decoration: BoxDecoration(
+              color: foreground,
+              shape: BoxShape.circle,
+            ),
+          ),
+          SizedBox(width: compact ? 4 : 6),
+          Text(
+            connected ? '实时同步' : '重连中…',
+            style: TextStyle(
+              color: foreground,
+              fontSize: compact ? 10.5 : 11.5,
+              fontWeight: FontWeight.w600,
+              height: 1.1,
+            ),
+          ),
+        ],
       ),
     );
   }

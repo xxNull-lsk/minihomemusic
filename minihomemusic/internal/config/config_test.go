@@ -558,7 +558,8 @@ func TestParseClockTimesAndRecommendValidation(t *testing.T) {
 	}
 	cfg := store.Get()
 	if len(cfg.AIRecommendThemes) != 1 || cfg.AIRecommendThemes[0].ScheduleEnabled ||
-		cfg.AIRecommendThemes[0].VoiceCommand != "刷新本地热门歌曲" {
+		cfg.AIRecommendThemes[0].VoiceCommand != "刷新本地热门歌曲" ||
+		cfg.AIRecommendThemes[0].MaxSongs != DefaultAIRecommendMaxSongs {
 		t.Fatalf("unexpected recommend defaults: %+v", cfg.AIRecommendThemes)
 	}
 	if _, err := store.Update(func(c *Config) error {
@@ -586,7 +587,7 @@ func TestParseClockTimesAndRecommendValidation(t *testing.T) {
 		c.AIModel = "model"
 		c.AIRecommendThemes = []AIRecommendTheme{{
 			ID: "a", Name: "轻音乐", Keywords: " 钢琴, 放松 ", Directory: "轻音乐",
-			ScheduleTime: "08:00,20:30", VoiceCommand: "刷新轻音乐", Count: 12, ScheduleEnabled: true,
+			ScheduleTime: "08:00,20:30", VoiceCommand: "刷新轻音乐", Count: 12, MaxSongs: 120, ScheduleEnabled: true,
 		}}
 		return nil
 	})
@@ -594,7 +595,7 @@ func TestParseClockTimesAndRecommendValidation(t *testing.T) {
 		t.Fatalf("valid recommend update: %v", err)
 	}
 	got := updated.AIRecommendThemes[0]
-	if !got.ScheduleEnabled || got.ScheduleTime != "08:00,20:30" || got.Keywords != "钢琴, 放松" || got.Count != 12 {
+	if !got.ScheduleEnabled || got.ScheduleTime != "08:00,20:30" || got.Keywords != "钢琴, 放松" || got.Count != 12 || got.MaxSongs != 120 {
 		t.Fatalf("updated recommend theme = %+v", got)
 	}
 }
@@ -614,7 +615,8 @@ func TestAIRecommendThemeMigrationAndValidation(t *testing.T) {
 		t.Fatalf("migrated themes = %+v", themes)
 	}
 	if themes[0].Name != "热门歌曲" || themes[0].Keywords != "旧偏好" || themes[0].ScheduleTime != "09:30" ||
-		themes[0].Count != 5 || themes[0].Directory != "热门歌曲" || themes[0].VoiceCommand != "刷新本地热门歌曲" ||
+		themes[0].Count != 5 || themes[0].MaxSongs != DefaultAIRecommendMaxSongs ||
+		themes[0].Directory != "热门歌曲" || themes[0].VoiceCommand != "刷新本地热门歌曲" ||
 		!themes[0].ScheduleEnabled {
 		t.Fatalf("migrated legacy theme = %+v", themes[0])
 	}
@@ -643,7 +645,7 @@ func TestAIRecommendThemeMigrationAndValidation(t *testing.T) {
 	}
 	theme := updated.AIRecommendThemes[0]
 	if theme.ID == "" || theme.Directory != "钢琴曲" || theme.VoiceCommand != "刷新本地钢琴曲" ||
-		theme.ScheduleTime != "08:00" || theme.Count != 8 {
+		theme.ScheduleTime != "08:00" || theme.Count != 8 || theme.MaxSongs != DefaultAIRecommendMaxSongs {
 		t.Fatalf("normalised theme = %+v", theme)
 	}
 	if _, err := store.Update(func(c *Config) error {
@@ -748,6 +750,7 @@ func TestThemeScheduleModesValidationAndMatching(t *testing.T) {
 		{"interval zero", AIRecommendTheme{Name: "A", Directory: "A", ScheduleMode: "interval", ScheduleIntervalDays: 0, VoiceCommand: "刷新A", Count: 1}, "定时间隔天数"},
 		{"interval too large", AIRecommendTheme{Name: "A", Directory: "A", ScheduleMode: "interval", ScheduleIntervalDays: 366, VoiceCommand: "刷新A", Count: 1}, "定时间隔天数"},
 		{"start date invalid", AIRecommendTheme{Name: "A", Directory: "A", ScheduleMode: "interval", ScheduleIntervalDays: 2, ScheduleStartDate: "2026/12/20", VoiceCommand: "刷新A", Count: 1}, "定时开始日期"},
+		{"max songs too large", AIRecommendTheme{Name: "A", Directory: "A", ScheduleMode: "daily", VoiceCommand: "刷新A", Count: 1, MaxSongs: MaxAIRecommendMaxSongsLimit + 1}, "最大歌曲数量"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -870,6 +873,9 @@ func TestAIRecommendThemeTimestampsMigration(t *testing.T) {
 		t.Fatalf("Load legacy themes: %v", err)
 	}
 	theme := store.Get().AIRecommendThemes[0]
+	if theme.MaxSongs != DefaultAIRecommendMaxSongs {
+		t.Fatalf("legacy theme max_songs = %d, want %d", theme.MaxSongs, DefaultAIRecommendMaxSongs)
+	}
 	if _, err := time.Parse(time.RFC3339, theme.CreatedAt); err != nil {
 		t.Fatalf("legacy theme created_at = %q: %v", theme.CreatedAt, err)
 	}

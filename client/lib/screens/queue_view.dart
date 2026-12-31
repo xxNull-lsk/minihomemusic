@@ -398,6 +398,14 @@ Future<void> showCoverSearchDialog(
     controller.showMessage('仅支持本地歌曲更换封面', error: true);
     return;
   }
+  if (MediaQuery.sizeOf(context).width < 900) {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CoverSearchPage(controller: controller, track: track),
+      ),
+    );
+    return;
+  }
   await showDialog<void>(
     context: context,
     builder: (_) => _CoverSearchDialog(controller: controller, track: track),
@@ -588,6 +596,94 @@ Map<String, String> _coverPreviewHeaders(AppController controller) {
   return controller.api?.authHeaders ?? const <String, String>{};
 }
 
+class CoverSearchPage extends StatelessWidget {
+  const CoverSearchPage({
+    super.key,
+    required this.controller,
+    required this.track,
+  });
+
+  final AppController controller;
+  final Track track;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Scaffold(
+      backgroundColor: colors.fog,
+      appBar: AppBar(
+        title: const Text('搜索并更换封面'),
+        backgroundColor: colors.paper,
+        surfaceTintColor: Colors.transparent,
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colors.paper,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: colors.line),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: CoverArt(
+                        cover: track.cover,
+                        seed: '${track.title}${track.artist}',
+                        controller: controller,
+                        size: 46,
+                        radius: 10,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '为《${track.title}》更换封面',
+                            softWrap: true,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: colors.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${track.artistLabel} · 本地歌曲',
+                            style: TextStyle(fontSize: 12, color: colors.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: _CoverSearchPanel(
+                  controller: controller,
+                  track: track,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _CoverSearchDialog extends StatefulWidget {
   const _CoverSearchDialog({required this.controller, required this.track});
 
@@ -599,6 +695,50 @@ class _CoverSearchDialog extends StatefulWidget {
 }
 
 class _CoverSearchDialogState extends State<_CoverSearchDialog> {
+  bool _applying = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('搜索并更换封面'),
+      content: SizedBox(
+        width: 460,
+        height: 440,
+        child: _CoverSearchPanel(
+          controller: widget.controller,
+          track: widget.track,
+          onApplyingChanged: (value) {
+            if (!mounted) return;
+            setState(() => _applying = value);
+          },
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _applying ? null : () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+}
+
+class _CoverSearchPanel extends StatefulWidget {
+  const _CoverSearchPanel({
+    required this.controller,
+    required this.track,
+    this.onApplyingChanged,
+  });
+
+  final AppController controller;
+  final Track track;
+  final ValueChanged<bool>? onApplyingChanged;
+
+  @override
+  State<_CoverSearchPanel> createState() => _CoverSearchPanelState();
+}
+
+class _CoverSearchPanelState extends State<_CoverSearchPanel> {
   late final TextEditingController _queryController;
   List<Track> _results = const <Track>[];
   bool _loading = false;
@@ -664,6 +804,7 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
       _applyingId = candidate.id;
       _error = null;
     });
+    widget.onApplyingChanged?.call(true);
     try {
       final url = await widget.controller.api!.updateLibraryCover(
         widget.track.id,
@@ -679,6 +820,7 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
         _applyingId = null;
         _error = e is ApiError ? e.message : '下载或保存封面失败';
       });
+      widget.onApplyingChanged?.call(false);
     }
   }
 
@@ -763,170 +905,155 @@ class _CoverSearchDialogState extends State<_CoverSearchDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('搜索并更换封面'),
-      content: SizedBox(
-        width: 460,
-        height: 440,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            TextField(
-              controller: _queryController,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => _search(),
-              decoration: InputDecoration(
-                hintText: '搜索歌名或歌手…',
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: IconButton(
-                  tooltip: '搜索',
-                  onPressed: _loading ? null : _search,
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 19),
-                ),
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TextField(
+          controller: _queryController,
+          textInputAction: TextInputAction.search,
+          onSubmitted: (_) => _search(),
+          decoration: InputDecoration(
+            hintText: '搜索歌名或歌手…',
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            suffixIcon: IconButton(
+              tooltip: '搜索',
+              onPressed: _loading ? null : _search,
+              icon: const Icon(Icons.arrow_forward_rounded, size: 19),
             ),
-            const SizedBox(height: 10),
-            if (_error != null) ...<Widget>[
-              Text(
-                _error!,
-                style: TextStyle(fontSize: 12, color: context.appColors.clay),
-              ),
-              const SizedBox(height: 8),
-            ],
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _results.isEmpty
-                  ? Center(
-                      child: Text(
-                        '没有找到可选封面，换个关键词试试。',
-                        style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
-                      ),
-                    )
-                  : GridView.builder(
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 210,
-                            mainAxisExtent: 274,
-                            mainAxisSpacing: 10,
-                            crossAxisSpacing: 10,
-                          ),
-                      itemCount: _results.length,
-                      itemBuilder: (context, index) {
-                        final candidate = _results[index];
-                        final applying = _applyingId == candidate.id;
-                        final imageUrl = _coverPreviewUrl(
-                          widget.controller,
-                          candidate.cover,
-                        );
-                        return Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: context.appColors.paperStrong,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: context.appColors.line),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Expanded(
-                                child: InkWell(
-                                  onTap: () => _preview(candidate),
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Image.network(
-                                      imageUrl,
-                                      headers: _coverPreviewHeaders(
-                                        widget.controller,
-                                      ),
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Container(
-                                        color: context.appColors.fogDeep,
-                                        child: Icon(
-                                          Icons.music_note_rounded,
-                                          size: 36,
-                                          color: context.appColors.muted,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                candidate.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                candidate.artistLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: context.appColors.muted,
-                                ),
-                              ),
-                              Text(
-                                '来源：${candidate.providerLabel}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: context.appColors.amberDeep,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              SizedBox(
-                                height: 30,
-                                child: FilledButton(
-                                  onPressed: _applyingId == null
-                                      ? () => _apply(candidate)
-                                      : null,
-                                  style: FilledButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                    ),
-                                    minimumSize: const Size(0, 30),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  child: applying
-                                      ? SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: context.appColors.onAmber,
-                                          ),
-                                        )
-                                      : const Text(
-                                          '使用',
-                                          style: TextStyle(fontSize: 12),
-                                        ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
+          ),
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: _applyingId == null
-              ? () => Navigator.of(context).pop()
-              : null,
-          child: const Text('关闭'),
+        const SizedBox(height: 10),
+        if (_error != null) ...<Widget>[
+          Text(
+            _error!,
+            style: TextStyle(fontSize: 12, color: context.appColors.clay),
+          ),
+          const SizedBox(height: 8),
+        ],
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _results.isEmpty
+              ? Center(
+                  child: Text(
+                    '没有找到可选封面，换个关键词试试。',
+                    style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
+                  ),
+                )
+              : GridView.builder(
+                  gridDelegate:
+                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 210,
+                        mainAxisExtent: 274,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                      ),
+                  itemCount: _results.length,
+                  itemBuilder: (context, index) {
+                    final candidate = _results[index];
+                    final applying = _applyingId == candidate.id;
+                    final imageUrl = _coverPreviewUrl(
+                      widget.controller,
+                      candidate.cover,
+                    );
+                    return Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: context.appColors.paperStrong,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: context.appColors.line),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Expanded(
+                            child: InkWell(
+                              onTap: () => _preview(candidate),
+                              borderRadius: BorderRadius.circular(8),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.network(
+                                  imageUrl,
+                                  headers: _coverPreviewHeaders(
+                                    widget.controller,
+                                  ),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Container(
+                                    color: context.appColors.fogDeep,
+                                    child: Icon(
+                                      Icons.music_note_rounded,
+                                      size: 36,
+                                      color: context.appColors.muted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            candidate.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            candidate.artistLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: context.appColors.muted,
+                            ),
+                          ),
+                          Text(
+                            '来源：${candidate.providerLabel}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: context.appColors.amberDeep,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            height: 30,
+                            child: FilledButton(
+                              onPressed: _applyingId == null
+                                  ? () => _apply(candidate)
+                                  : null,
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                minimumSize: const Size(0, 30),
+                                tapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: applying
+                                  ? SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: context.appColors.onAmber,
+                                      ),
+                                    )
+                                  : const Text(
+                                      '使用',
+                                      style: TextStyle(fontSize: 12),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -1064,8 +1191,14 @@ class _LyricsSearchPanel extends StatefulWidget {
 
 class _LyricsSearchPanelState extends State<_LyricsSearchPanel> {
   late final TextEditingController _queryController;
+  List<Track> _candidates = const <Track>[];
   List<Track> _results = const <Track>[];
-  bool _loading = false;
+  final Set<String> _availableKeys = <String>{};
+  bool _searching = false;
+  bool _probing = false;
+  int _probeTotal = 0;
+  int _probeChecked = 0;
+  int _searchGeneration = 0;
   String? _error;
   String? _applyingId;
   String? _previewKey;
@@ -1109,32 +1242,147 @@ class _LyricsSearchPanelState extends State<_LyricsSearchPanel> {
 
   Future<void> _search() async {
     final query = _queryController.text.trim();
-    if (query.isEmpty || _loading) return;
+    if (query.isEmpty || _searching) return;
+    final generation = ++_searchGeneration;
     setState(() {
-      _loading = true;
+      _searching = true;
+      _probing = false;
       _error = null;
+      _candidates = const <Track>[];
+      _results = const <Track>[];
+      _availableKeys.clear();
+      _previewKey = null;
+      _previewErrors.clear();
+      _previewLoading.clear();
+      _probeTotal = 0;
+      _probeChecked = 0;
     });
     try {
-      final response = await widget.controller.api?.searchOnline(
+      final api = widget.controller.api;
+      if (api == null) {
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() => _searching = false);
+        return;
+      }
+      final response = await api.searchOnline(
         query,
         source: 'all',
         limit: 30,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
+      final seen = <String>{};
+      final candidates = <Track>[];
+      for (final track in response.results) {
+        if ((track.remoteId ?? '').trim().isEmpty) continue;
+        if (!seen.add(_previewKeyFor(track))) continue;
+        candidates.add(track);
+      }
       setState(() {
-        _results = (response?.results ?? const <Track>[])
-            .where((track) => (track.remoteId ?? '').trim().isNotEmpty)
-            .toList(growable: false);
-        _previewKey = null;
-        _loading = false;
+        _searching = false;
+        _probing = candidates.isNotEmpty;
+        _candidates = candidates;
+        _probeTotal = candidates.length;
+        _probeChecked = 0;
       });
+      if (candidates.isNotEmpty) {
+        await _probeCandidates(generation, candidates);
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
-        _loading = false;
+        _searching = false;
+        _probing = false;
         _error = e is ApiError ? e.message : '搜索歌词失败';
       });
     }
+  }
+
+  List<Track> _visibleCandidates() {
+    return _candidates
+        .where(
+          (candidate) => _availableKeys.contains(_previewKeyFor(candidate)),
+        )
+        .toList(growable: false);
+  }
+
+  Future<void> _probeCandidates(
+    int generation,
+    List<Track> candidates,
+  ) async {
+    final api = widget.controller.api;
+    if (api == null) {
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _probing = false);
+      }
+      return;
+    }
+    Future<void> probeOne(Track candidate) async {
+      if (!mounted || generation != _searchGeneration) return;
+      final key = _previewKeyFor(candidate);
+      if ((_previewCache[key] ?? '').trim().isNotEmpty) {
+        setState(() {
+          _probeChecked += 1;
+          _availableKeys.add(key);
+          _results = _visibleCandidates();
+        });
+        return;
+      }
+      try {
+        final lyrics = (await api.previewLibraryLyrics(
+          remoteId: (candidate.remoteId ?? '').trim(),
+          source: _sourceFor(candidate),
+        )).trim();
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() {
+          _probeChecked += 1;
+          if (lyrics.isNotEmpty) {
+            _previewCache[key] = lyrics;
+            _availableKeys.add(key);
+            _results = _visibleCandidates();
+          }
+        });
+      } catch (_) {
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() {
+          _probeChecked += 1;
+        });
+      }
+    }
+
+    final tasks = <Future<void> Function()>[];
+    final pluginGroups = <String, List<Track>>{};
+    for (final candidate in candidates) {
+      final source = _sourceFor(candidate);
+      if (source.startsWith('plugin:')) {
+        pluginGroups.putIfAbsent(source, () => <Track>[]).add(candidate);
+      } else {
+        tasks.add(() => probeOne(candidate));
+      }
+    }
+    for (final group in pluginGroups.values) {
+      tasks.add(() async {
+        for (final candidate in group) {
+          if (!mounted || generation != _searchGeneration) return;
+          await probeOne(candidate);
+        }
+      });
+    }
+
+    var nextTask = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (!mounted || generation != _searchGeneration) return;
+        final index = nextTask++;
+        if (index >= tasks.length) return;
+        await tasks[index]();
+      }
+    }
+
+    await Future.wait(<Future<void>>[
+      for (var i = 0; i < math.min(6, tasks.length); i++) worker(),
+    ]);
+    if (!mounted || generation != _searchGeneration) return;
+    setState(() => _probing = false);
   }
 
   Future<void> _togglePreview(Track candidate) async {
@@ -1402,8 +1650,42 @@ class _LyricsSearchPanelState extends State<_LyricsSearchPanel> {
     );
   }
 
+  Widget _buildProbeStatus(BuildContext context) {
+    final colors = context.appColors;
+    final total = _probeTotal;
+    final checked = total > 0 ? _probeChecked.clamp(0, total) : 0;
+    final label = total > 0 ? '正在检查可下载歌词 $checked/$total' : '正在检查可下载歌词…';
+    return Row(
+      children: <Widget>[
+        SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: colors.amberDeep,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 12, color: colors.muted),
+          ),
+        ),
+        Text(
+          '仅显示可下载歌词',
+          style: TextStyle(fontSize: 11, color: colors.amberDeep),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final noCandidatesText = _probeTotal > 0
+        ? '没有找到可下载的歌词来源，换个关键词试试。'
+        : '没有找到匹配的歌词来源，换个关键词试试。';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -1416,7 +1698,7 @@ class _LyricsSearchPanelState extends State<_LyricsSearchPanel> {
             prefixIcon: const Icon(Icons.search_rounded, size: 20),
             suffixIcon: IconButton(
               tooltip: '搜索',
-              onPressed: _loading ? null : _search,
+              onPressed: _searching ? null : _search,
               icon: const Icon(Icons.arrow_forward_rounded, size: 19),
             ),
           ),
@@ -1425,22 +1707,49 @@ class _LyricsSearchPanelState extends State<_LyricsSearchPanel> {
         if (_error != null) ...<Widget>[
           Text(
             _error!,
-            style: TextStyle(fontSize: 12, color: context.appColors.clay),
+            style: TextStyle(fontSize: 12, color: colors.clay),
           ),
           const SizedBox(height: 8),
         ],
         Expanded(
-          child: _loading
+          child: _searching
               ? const Center(child: CircularProgressIndicator())
               : _results.isEmpty
-              ? Center(
-                  child: Text(
-                    '没有找到匹配的歌词来源，换个关键词试试。',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: context.appColors.muted,
+              ? _probing
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: _buildProbeStatus(context),
+                        ),
+                      )
+                    : Center(
+                        child: Text(
+                          noCandidatesText,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.muted,
+                          ),
+                        ),
+                      )
+              : _probing
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+                      child: _buildProbeStatus(context),
                     ),
-                  ),
+                    Expanded(
+                      child: ListView.separated(
+                        padding: const EdgeInsets.only(top: 2, bottom: 8),
+                        itemCount: _results.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) =>
+                            _buildCandidate(context, _results[index]),
+                      ),
+                    ),
+                  ],
                 )
               : ListView.separated(
                   padding: const EdgeInsets.only(top: 2, bottom: 8),

@@ -167,17 +167,19 @@ void main() {
       ];
       final harness = await _pumpAndOpenNowPlaying(tester, server: server);
 
-      expect(find.byTooltip('加入收藏'), findsOneWidget);
-      expect(find.byTooltip('查看歌曲详情'), findsOneWidget);
-      final favoriteCenter = tester.getCenter(find.byTooltip('加入收藏'));
-      final infoCenter = tester.getCenter(find.byTooltip('查看歌曲详情'));
+      final favoriteButton = find.byTooltip('加入收藏').hitTestable();
+      final infoButton = find.byTooltip('查看歌曲详情').hitTestable();
+      expect(favoriteButton, findsOneWidget);
+      expect(infoButton, findsOneWidget);
+      final favoriteCenter = tester.getCenter(favoriteButton);
+      final infoCenter = tester.getCenter(infoButton);
       expect(
         (favoriteCenter.dx - infoCenter.dx).abs(),
         lessThan(90),
         reason: '歌曲详情按钮应紧邻收藏按钮',
       );
 
-      await tester.tap(find.byTooltip('查看歌曲详情'));
+      await tester.tap(infoButton);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(AlertDialog), findsOneWidget);
@@ -192,15 +194,18 @@ void main() {
       await tester.pump();
       await _pumpUntil(
         tester,
-        () => find.text('搜索并更换封面').evaluate().isNotEmpty,
-        description: 'cover search dialog opened',
+        () => find.byType(CoverSearchPage).evaluate().isNotEmpty,
+        description: 'mobile cover search page opened',
       );
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(CoverSearchPage), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
       await _pumpUntil(
         tester,
         () => find.text('星河候选封面').evaluate().isNotEmpty,
         description: 'cover candidates loaded',
       );
+      expect(find.text('为《星河》更换封面'), findsOneWidget);
       expect(find.textContaining('来源：网易云'), findsOneWidget);
 
       await tester.tap(find.widgetWithText(FilledButton, '使用'));
@@ -218,9 +223,54 @@ void main() {
             false,
         description: 'local cover applied to player track',
       );
+      await _pumpUntil(
+        tester,
+        () => find.byType(CoverSearchPage).evaluate().isEmpty,
+        description: 'cover search page closed after applying',
+      );
       await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(CoverSearchPage), findsNothing);
       expect(find.text('搜索并更换封面'), findsNothing);
       expect(find.text('歌曲信息'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      harness.disposeSync();
+    },
+  );
+
+  testWidgets(
+    'wide screen cover search stays in a dialog',
+    (WidgetTester tester) async {
+      final server = FakeServer();
+      server.searchResults = <Track>[
+        makeOnlineTrack(
+          'online:netease:9002',
+          '宽屏封面候选',
+          cover: 'https://example.com/wide-cover.jpg',
+        ),
+      ];
+      final harness = await _pumpAndOpenNowPlaying(tester, server: server);
+      tester.view.physicalSize = const Size(1200, 800);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.byTooltip('查看歌曲详情').hitTestable());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('更换封面'));
+      await tester.pump();
+      await _pumpUntil(
+        tester,
+        () => find.text('搜索并更换封面').evaluate().isNotEmpty,
+        description: 'wide cover search dialog opened',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(CoverSearchPage), findsNothing);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await _pumpUntil(
+        tester,
+        () => find.text('宽屏封面候选').evaluate().isNotEmpty,
+        description: 'wide cover candidates loaded',
+      );
 
       await tester.pumpWidget(const SizedBox.shrink());
       harness.disposeSync();
@@ -262,26 +312,42 @@ void main() {
 
       await _pumpUntil(
         tester,
-        () => find.text('星河 完整原唱版').evaluate().isNotEmpty,
-        description: 'lyrics candidates loaded',
+        () =>
+            find.text('星河 完整原唱版').evaluate().isNotEmpty &&
+            find.textContaining('正在检查可下载歌词').evaluate().isEmpty,
+        description: 'lyrics candidates loaded and checked',
       );
       expect(find.text('星河 插件版（完整名称）'), findsOneWidget);
       expect(find.text('来源：网易云'), findsOneWidget);
       expect(find.text('来源：测试插件（plugin:test）'), findsOneWidget);
+      expect(server.previewLyricsCalls, 2);
+      expect(
+        server.previewLyricsRequests.any(
+          (request) =>
+              request['remote_id'] == '2001' &&
+              request['source'] == 'netease',
+        ),
+        isTrue,
+      );
+      expect(
+        server.previewLyricsRequests.any(
+          (request) =>
+              request['remote_id'] == '3001' &&
+              request['source'] == 'plugin:test',
+        ),
+        isTrue,
+      );
+      expect(server.lyricsDownloadCalls, 0);
 
-      // Preview lyrics for the first candidate.
+      // Preview uses the lyrics already fetched during automatic checking.
       await tester.tap(find.text('预览歌词').first);
       await _pumpUntil(
         tester,
         () =>
-            server.previewLyricsCalls == 1 &&
+            server.previewLyricsCalls == 2 &&
             find.textContaining('第一首预览歌词').evaluate().isNotEmpty,
         description: 'first lyrics preview shown',
       );
-      expect(server.previewLyricsRequests.first, <String, String>{
-        'remote_id': '2001',
-        'source': 'netease',
-      });
       expect(find.text('收起预览'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -294,10 +360,14 @@ void main() {
             find.textContaining('插件预览歌词').evaluate().isNotEmpty,
         description: 'plugin lyrics preview shown',
       );
-      expect(server.previewLyricsRequests.last, <String, String>{
-        'remote_id': '3001',
-        'source': 'plugin:test',
-      });
+      expect(
+        server.previewLyricsRequests.any(
+          (request) =>
+              request['remote_id'] == '3001' &&
+              request['source'] == 'plugin:test',
+        ),
+        isTrue,
+      );
       expect(find.textContaining('第一首预览歌词'), findsNothing);
       expect(tester.takeException(), isNull);
 
@@ -326,6 +396,81 @@ void main() {
       );
       expect(find.byType(AlertDialog), findsNothing);
       expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      harness.disposeSync();
+    },
+  );
+
+  testWidgets(
+    'lyrics search auto-checks downloadability and hides unavailable sources',
+    (WidgetTester tester) async {
+      final server = FakeServer();
+      server.searchResults = <Track>[
+        makeOnlineTrack('online:netease:4001', '可下载歌词候选'),
+        makeOnlineTrack('online:netease:4002', '暂无歌词错误候选'),
+        makeOnlineTrack('online:netease:4003', '空歌词候选'),
+        _pluginLyricsCandidate(),
+      ];
+      server.previewLyrics['netease:4001'] = '[00:00.00]可下载歌词内容';
+      server.previewLyricsErrors['netease:4002'] = '该歌曲暂无歌词';
+      server.previewLyrics['netease:4003'] = '';
+      server.previewLyrics['plugin:test:3001'] = '[00:00.00]插件可下载歌词';
+      final harness = await _pumpAndOpenNowPlaying(tester, server: server);
+
+      await tester.tap(find.text('歌词').first);
+      await _pumpFrames(tester, frames: 20);
+      await _pumpUntil(
+        tester,
+        () => find.text('搜索歌词').hitTestable().evaluate().isNotEmpty,
+        description: 'lyrics view and search button visible',
+      );
+      await tester.tap(find.text('搜索歌词').hitTestable());
+      await _pumpUntil(
+        tester,
+        () => find.byType(LyricsSearchPage).evaluate().isNotEmpty,
+        description: 'mobile lyrics search page opened',
+      );
+      await _pumpUntil(
+        tester,
+        () =>
+            server.previewLyricsCalls == 4 &&
+            find.textContaining('正在检查可下载歌词').evaluate().isEmpty &&
+            find.text('可下载歌词候选').evaluate().isNotEmpty,
+        description: 'lyrics availability checked',
+      );
+
+      expect(find.text('可下载歌词候选'), findsOneWidget);
+      expect(find.text('星河 插件版（完整名称）'), findsOneWidget);
+      expect(find.text('暂无歌词错误候选'), findsNothing);
+      expect(find.text('空歌词候选'), findsNothing);
+      expect(server.previewLyricsCalls, 4);
+      expect(server.lyricsDownloadCalls, 0);
+      expect(find.text('使用此歌词'), findsNWidgets(2));
+
+      server.searchResults = <Track>[
+        makeOnlineTrack('online:netease:4004', '全部不可下载候选'),
+      ];
+      server.previewLyricsErrors['netease:4004'] = '该歌曲暂无歌词';
+      final queryField = find.descendant(
+        of: find.byType(LyricsSearchPage),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(queryField, '无歌词');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _pumpUntil(
+        tester,
+        () =>
+            server.previewLyricsCalls == 5 &&
+            find
+                .text('没有找到可下载的歌词来源，换个关键词试试。')
+                .evaluate()
+                .isNotEmpty,
+        description: 'all unavailable sources hidden',
+      );
+      expect(find.text('全部不可下载候选'), findsNothing);
+      expect(find.text('使用此歌词'), findsNothing);
+      expect(server.lyricsDownloadCalls, 0);
 
       await tester.pumpWidget(const SizedBox.shrink());
       harness.disposeSync();

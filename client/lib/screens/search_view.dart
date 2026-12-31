@@ -149,6 +149,14 @@ class _SearchViewState extends State<SearchView> {
     setState(() => _resultSource = 'all');
   }
 
+  Future<void> _changeSearchPage(int page) async {
+    final controller = widget.controller;
+    if (controller.searching || controller.searchPageLoading) return;
+    if (page < 1) return;
+    setState(() => _resultSource = 'all');
+    await controller.goToSearchPage(page);
+  }
+
   Future<void> _openDownload(Track track) async {
     await showDialog<void>(
       context: context,
@@ -548,12 +556,86 @@ class _SearchViewState extends State<SearchView> {
                       },
                     ),
                   ),
+                  _buildPagination(controller),
                 ],
               ),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPagination(AppController controller) {
+    final page = controller.searchPage;
+    final pageCount = controller.searchResults.length;
+    final total = controller.searchTotal;
+    final busy = controller.searching || controller.searchPageLoading;
+    final canPrev = !busy && page > 1;
+    final canNext = !busy && controller.searchHasMore;
+    final info = total > 0
+        ? '第 $page 页 · 本页 $pageCount 首 · 共 $total 首'
+        : '第 $page 页 · 本页 $pageCount 首';
+    final colors = context.appColors;
+    final buttonStyle = OutlinedButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size(0, 34),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.line)),
+      ),
+      child: Row(
+        children: <Widget>[
+          OutlinedButton.icon(
+            onPressed: canPrev ? () => _changeSearchPage(page - 1) : null,
+            icon: const Icon(Icons.chevron_left_rounded, size: 18),
+            label: const Text('上一页'),
+            style: buttonStyle,
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  if (controller.searchPageLoading) ...<Widget>[
+                    const SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    child: Text(
+                      info,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colors.muted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: canNext ? () => _changeSearchPage(page + 1) : null,
+            icon: const Icon(Icons.chevron_right_rounded, size: 18),
+            label: const Text('下一页'),
+            style: buttonStyle,
+          ),
+        ],
+      ),
     );
   }
 }

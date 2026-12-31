@@ -53,6 +53,11 @@ void main() {
       expect(find.text('星河'), findsOneWidget);
       expect(find.text('MiniHomeMusic'), findsOneWidget);
       expect(find.text('全部歌曲'), findsWidgets);
+      expect(find.byTooltip('本地设置'), findsOneWidget);
+      expect(find.byTooltip('后台管理'), findsOneWidget);
+      expect(find.text('本地设置'), findsNothing);
+      expect(find.text('后台管理'), findsNothing);
+      expect(find.textContaining('服务端 v'), findsNothing);
 
       await tester.tap(find.text('在线搜歌').first);
       await tester.pump();
@@ -86,7 +91,7 @@ void main() {
       expect(File(harness.engine.sourcePaths.single).existsSync(), isTrue);
       await tester.pump();
 
-      await tester.tap(find.text('本地设置').first);
+      await tester.tap(find.byTooltip('本地设置'));
       await tester.pump();
       expect(find.text('本机缓存'), findsOneWidget);
       expect(find.textContaining('1 首已缓存'), findsOneWidget);
@@ -140,8 +145,15 @@ void main() {
         navBar.destinations
             .map((destination) => (destination as NavigationDestination).label)
             .toList(),
-        <String>['音乐库', '搜歌', '正在播放', '本地设置', '后台管理'],
+        <String>['音乐库', '正在播放', '搜歌'],
       );
+      expect(find.byTooltip('菜单'), findsOneWidget);
+      await tester.tap(find.byTooltip('菜单'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('本地设置'), findsOneWidget);
+      expect(find.text('后台管理'), findsOneWidget);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump(const Duration(milliseconds: 350));
 
       await tester.tap(find.byTooltip('选择歌单'));
       await tester.pump();
@@ -336,7 +348,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('本地设置').first);
+    await tester.tap(find.byTooltip('本地设置'));
     await tester.pumpAndSettle();
 
     expect(find.text('外观主题'), findsOneWidget);
@@ -408,7 +420,7 @@ void main() {
         MiniHomeMusicApp(controller: controller, autoInitialize: false),
       );
       await tester.pump();
-      await tester.tap(find.text('本地设置').first);
+      await tester.tap(find.byTooltip('本地设置'));
       await tester.pump();
 
       await tester.ensureVisible(find.text('自定义上限'));

@@ -32,6 +32,7 @@ type fakeOnlineService struct {
 	downloadErr map[string]error
 	queries     []string
 	limits      []int
+	offsets     []int
 	downloads   []fakeDownloadCall
 }
 
@@ -44,6 +45,26 @@ func (f *fakeOnlineService) Search(_ context.Context, query string, limit int) (
 		return nil, f.searchErr
 	}
 	return append([]model.Track(nil), f.results...), nil
+}
+
+func (f *fakeOnlineService) SearchPage(_ context.Context, query string, offset, limit int) ([]model.Track, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queries = append(f.queries, query)
+	f.limits = append(f.limits, limit)
+	f.offsets = append(f.offsets, offset)
+	if f.searchErr != nil {
+		return nil, 0, f.searchErr
+	}
+	total := len(f.results)
+	if offset >= total {
+		return []model.Track{}, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return append([]model.Track(nil), f.results[offset:end]...), total, nil
 }
 
 func (f *fakeOnlineService) Resolve(context.Context, string, string) (string, error) {

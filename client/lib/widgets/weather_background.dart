@@ -113,17 +113,24 @@ class _WeatherSceneState extends State<WeatherScene> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final available = constraints.maxHeight;
-        final bandHeight = (available * widget.heightFraction).clamp(
-          1.0,
-          available,
+        final fullWindow = _weatherUsesFullWindow(widget.weather.kind);
+        final fraction = fullWindow ? 1.0 : widget.heightFraction;
+        final bandHeight = (available * fraction).clamp(1.0, available);
+        final painted = RepaintBoundary(
+          child: CustomPaint(
+            painter: _WeatherScenePainter(
+              weather: widget.weather,
+              palette: widget.palette,
+              progressListenable: _progress,
+              topInset: widget.topInset,
+              dark: widget.dark,
+            ),
+            child: const SizedBox.expand(),
+          ),
         );
-        return IgnorePointer(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: SizedBox(
-              height: bandHeight,
-              width: double.infinity,
-              child: ShaderMask(
+        final scene = fullWindow
+            ? painted
+            : ShaderMask(
                 shaderCallback: (rect) => const LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
@@ -135,19 +142,16 @@ class _WeatherSceneState extends State<WeatherScene> {
                   stops: <double>[0.0, 0.72, 1.0],
                 ).createShader(rect),
                 blendMode: BlendMode.dstIn,
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _WeatherScenePainter(
-                      weather: widget.weather,
-                      palette: widget.palette,
-                      progressListenable: _progress,
-                      topInset: widget.topInset,
-                      dark: widget.dark,
-                    ),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
-              ),
+                child: painted,
+              );
+        return IgnorePointer(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              key: const ValueKey<String>('weather-scene-band'),
+              height: bandHeight,
+              width: double.infinity,
+              child: scene,
             ),
           ),
         );
@@ -177,12 +181,9 @@ class _WeatherScenePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final bounds = Offset.zero & size;
     final top = topInset.clamp(0.0, h * 0.2);
     final kind = weather.kind;
     final day = weather.isDay;
-
-    _paintAtmosphere(canvas, bounds, kind, day);
 
     final showSun =
         day &&
@@ -234,124 +235,10 @@ class _WeatherScenePainter extends CustomPainter {
     }
   }
 
-  /// Soft sky wash behind the weather elements. Kept translucent so the glass
-  /// interface underneath still defines the page; this is the weather layer
-  /// that sits above the app content.
-  void _paintAtmosphere(
-    Canvas canvas,
-    Rect bounds,
-    WeatherKind kind,
-    bool day,
-  ) {
-    final Color color;
-    final double alpha;
-    if (day) {
-      switch (kind) {
-        case WeatherKind.clear:
-          color = const Color(0xFF2F86E0);
-          alpha = 0.18;
-          break;
-        case WeatherKind.partlyCloudy:
-          color = const Color(0xFF4C93DD);
-          alpha = 0.16;
-          break;
-        case WeatherKind.cloudy:
-          color = const Color(0xFF6E93C2);
-          alpha = 0.20;
-          break;
-        case WeatherKind.rain:
-          color = const Color(0xFF4E739E);
-          alpha = 0.24;
-          break;
-        case WeatherKind.thunder:
-          color = const Color(0xFF3E587C);
-          alpha = 0.28;
-          break;
-        case WeatherKind.snow:
-          color = const Color(0xFF6FA2D4);
-          alpha = 0.20;
-          break;
-        case WeatherKind.fog:
-          color = const Color(0xFF8FA4B8);
-          alpha = 0.22;
-          break;
-      }
-    } else {
-      switch (kind) {
-        case WeatherKind.clear:
-          color = const Color(0xFF16305E);
-          alpha = 0.34;
-          break;
-        case WeatherKind.partlyCloudy:
-          color = const Color(0xFF1C3A6C);
-          alpha = 0.32;
-          break;
-        case WeatherKind.cloudy:
-          color = const Color(0xFF334A64);
-          alpha = 0.30;
-          break;
-        case WeatherKind.rain:
-          color = const Color(0xFF1F344C);
-          alpha = 0.34;
-          break;
-        case WeatherKind.thunder:
-          color = const Color(0xFF17273C);
-          alpha = 0.38;
-          break;
-        case WeatherKind.snow:
-          color = const Color(0xFF3D5B80);
-          alpha = 0.30;
-          break;
-        case WeatherKind.fog:
-          color = const Color(0xFF4A5D6E);
-          alpha = 0.28;
-          break;
-      }
-    }
-    final adjusted = dark ? alpha.clamp(0.0, 1.0) * 0.8 : alpha;
-
-    // Elliptical sky patch gathered toward the top, like ACE's sky wash.
-    final radius = bounds.width * 0.86;
-    canvas.save();
-    canvas.translate(bounds.width * 0.56, bounds.top - bounds.height * 0.02);
-    canvas.scale(1, 0.62);
-    final rect = Rect.fromCircle(center: Offset.zero, radius: radius);
-    canvas.drawCircle(
-      Offset.zero,
-      radius,
-      Paint()
-        ..shader = RadialGradient(
-          colors: <Color>[
-            color.withValues(alpha: adjusted),
-            color.withValues(alpha: adjusted * 0.48),
-            color.withValues(alpha: 0.0),
-          ],
-          stops: const <double>[0.0, 0.52, 1.0],
-        ).createShader(rect),
-    );
-    canvas.restore();
-
-    // Gentle fade down the page so the lower half stays airy.
-    canvas.drawRect(
-      bounds,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            color.withValues(alpha: adjusted * 0.42),
-            color.withValues(alpha: adjusted * 0.10),
-            color.withValues(alpha: 0.0),
-          ],
-          stops: const <double>[0.0, 0.42, 0.82],
-        ).createShader(bounds),
-    );
-  }
-
   void _paintSun(Canvas canvas, double w, double h, double top) {
     final shortest = math.min(w, h);
     final center = Offset(w * 0.78, top + h * 0.16);
-    final size = shortest * 0.66;
+    final size = math.min(shortest * 0.66, 240.0);
 
     canvas.drawCircle(
       center,
@@ -480,7 +367,7 @@ class _WeatherScenePainter extends CustomPainter {
   void _paintMoon(Canvas canvas, double w, double h) {
     final shortest = math.min(w, h);
     final center = Offset(w * 0.78, h * 0.16);
-    final radius = shortest * 0.085;
+    final radius = math.min(shortest * 0.085, 40.0);
     canvas.drawCircle(
       center,
       radius * 5.0,
@@ -1195,6 +1082,20 @@ class _Cloud {
   final double alpha;
   final int sheet;
   final bool flip;
+}
+
+bool _weatherUsesFullWindow(WeatherKind kind) {
+  switch (kind) {
+    case WeatherKind.rain:
+    case WeatherKind.thunder:
+    case WeatherKind.snow:
+    case WeatherKind.fog:
+      return true;
+    case WeatherKind.clear:
+    case WeatherKind.partlyCloudy:
+    case WeatherKind.cloudy:
+      return false;
+  }
 }
 
 double _frac(double value) => value - value.floorToDouble();

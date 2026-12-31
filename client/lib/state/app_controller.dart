@@ -172,6 +172,10 @@ class AppController extends ChangeNotifier {
   List<Track> _searchResults = const <Track>[];
   bool _searching = false;
   int _searchRequestSeq = 0;
+  int _searchPage = 1;
+  int _searchTotal = 0;
+  bool _searchHasMore = false;
+  bool _searchPageLoading = false;
 
   bool _realtimeConnected = false;
   bool _realtimeEverConnected = false;
@@ -253,6 +257,10 @@ class AppController extends ChangeNotifier {
   String get searchSource => _searchSource;
   List<Track> get searchResults => _searchResults;
   bool get searching => _searching;
+  int get searchPage => _searchPage;
+  int get searchTotal => _searchTotal;
+  bool get searchHasMore => _searchHasMore;
+  bool get searchPageLoading => _searchPageLoading;
   Stream<ToastEvent> get toasts => _toastController.stream;
   int get cacheLimitBytes => _cacheLimitBytes;
   bool get cacheLimitUnlimited => _cacheLimitBytes < 0;
@@ -1293,6 +1301,10 @@ class AppController extends ChangeNotifier {
     _searchSource = 'all';
     _searchResults = const <Track>[];
     _searching = false;
+    _searchPage = 1;
+    _searchTotal = 0;
+    _searchHasMore = false;
+    _searchPageLoading = false;
     _realtimeConnected = false;
     _realtimeEverConnected = false;
     _offlineMode = false;
@@ -1947,10 +1959,16 @@ class AppController extends ChangeNotifier {
 
   // --- Search / downloads --------------------------------------------------
 
+  static const int searchPageSize = 24;
+
   Future<void> search(String query, {String? source}) async {
     final text = query.trim();
     if (source != null) _searchSource = source;
     _searchQuery = text;
+    _searchPage = 1;
+    _searchTotal = 0;
+    _searchHasMore = false;
+    _searchPageLoading = false;
     if (text.isEmpty) {
       _searchRequestSeq += 1;
       _searching = false;
@@ -1964,17 +1982,28 @@ class AppController extends ChangeNotifier {
     _searching = true;
     notifyListeners();
     try {
-      final response = await api.searchOnline(text, source: _searchSource);
+      final response = await api.searchOnline(
+        text,
+        source: _searchSource,
+        page: 1,
+        limit: searchPageSize,
+      );
       if (seq != _searchRequestSeq) return;
       _searchQuery = response.query.isEmpty ? text : response.query;
       _searchResults = response.results;
+      _searchPage = response.page > 0 ? response.page : 1;
+      _searchTotal = response.total;
+      _searchHasMore = response.hasMore;
       _log.info(
         ClientLogCategory.search,
         '在线搜索完成',
         fields: <String, Object?>{
           'query': text,
           'source': _searchSource,
+          'page': _searchPage,
           'results': response.results.length,
+          'total': response.total,
+          'has_more': response.hasMore,
           'warnings': response.warnings.length,
         },
       );
@@ -1997,6 +2026,9 @@ class AppController extends ChangeNotifier {
         fields: <String, Object?>{'query': text, 'source': _searchSource},
       );
       _searchResults = const <Track>[];
+      _searchPage = 1;
+      _searchTotal = 0;
+      _searchHasMore = false;
       _emitToast(_errorMessage(e, '在线搜索失败'), error: true);
     } finally {
       if (seq == _searchRequestSeq) {
@@ -2015,11 +2047,71 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> goToSearchPage(int page) async {
+    final targetPage = page < 1 ? 1 : page;
+    if (_searching || _searchPageLoading) return;
+    if (targetPage == _searchPage) return;
+    final text = _searchQuery.trim();
+    if (text.isEmpty) return;
+    final api = _api;
+    if (api == null) return;
+    final seq = ++_searchRequestSeq;
+    _searchPageLoading = true;
+    notifyListeners();
+    try {
+      final response = await api.searchOnline(
+        text,
+        source: _searchSource,
+        page: targetPage,
+        limit: searchPageSize,
+      );
+      if (seq != _searchRequestSeq) return;
+      _searchQuery = response.query.isEmpty ? text : response.query;
+      _searchResults = response.results;
+      _searchPage = response.page > 0 ? response.page : targetPage;
+      _searchTotal = response.total;
+      _searchHasMore = response.hasMore;
+      _log.info(
+        ClientLogCategory.search,
+        '在线搜索翻页完成',
+        fields: <String, Object?>{
+          'query': text,
+          'source': _searchSource,
+          'page': _searchPage,
+          'results': response.results.length,
+          'total': response.total,
+          'has_more': response.hasMore,
+        },
+      );
+    } catch (e) {
+      if (seq != _searchRequestSeq) return;
+      _log.warn(
+        ClientLogCategory.search,
+        '在线搜索翻页失败: ${_errorMessage(e, '加载搜索结果失败')}',
+        fields: <String, Object?>{
+          'query': text,
+          'source': _searchSource,
+          'page': targetPage,
+        },
+      );
+      _emitToast(_errorMessage(e, '加载搜索结果失败'), error: true);
+    } finally {
+      if (seq == _searchRequestSeq) {
+        _searchPageLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
   void clearSearch() {
     _searchRequestSeq += 1;
     _searchQuery = '';
     _searching = false;
     _searchResults = const <Track>[];
+    _searchPage = 1;
+    _searchTotal = 0;
+    _searchHasMore = false;
+    _searchPageLoading = false;
     notifyListeners();
   }
 

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,18 +26,27 @@ type recommendOnlineFake struct {
 }
 
 func (f *recommendOnlineFake) Search(_ context.Context, query string, limit int) ([]model.Track, error) {
+	tracks, _, err := f.SearchPage(context.Background(), query, 0, limit)
+	return tracks, err
+}
+
+func (f *recommendOnlineFake) SearchPage(_ context.Context, query string, offset, limit int) ([]model.Track, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for key, tracks := range f.results {
 		if strings.Contains(query, key) {
-			out := append([]model.Track(nil), tracks...)
-			if limit > 0 && len(out) > limit {
-				out = out[:limit]
+			total := len(tracks)
+			if offset >= total {
+				return []model.Track{}, total, nil
 			}
-			return out, nil
+			end := offset + limit
+			if limit <= 0 || end > total {
+				end = total
+			}
+			return append([]model.Track(nil), tracks[offset:end]...), total, nil
 		}
 	}
-	return nil, nil
+	return nil, 0, nil
 }
 
 func (f *recommendOnlineFake) Resolve(context.Context, string, string) (string, error) {
@@ -564,4 +574,103 @@ func TestAIRecommendThemeTimestamps(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, themes[1].CreatedAt); err != nil || themes[1].LastRefreshedAt != "" {
 		t.Fatalf("new second theme timestamps = %+v, err=%v", themes[1], err)
 	}
+}
+
+func TestRefreshSmartRecommendationsRespectsMaxSongs(t *testing.T) {
+	setup := func(t *testing.T, maxSongs, existing int) (*testEnv, *recommendOnlineFake, *int, *httptest.Server) {
+		t.Helper()
+		llmCalls := 0
+		llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			llmCalls++
+			content := `{"songs":[{"title":"新歌一","artist":"歌手"},{"title":"新歌二","artist":"歌手"}]}`
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": content}}},
+			})
+		}))
+		t.Cleanup(llm.Close)
+		fake := &recommendOnlineFake{t: t, results: map[string][]model.Track{
+			"新歌一": {onlineCandidate("101", "新歌一", "歌手")},
+			"新歌二": {onlineCandidate("102", "新歌二", "歌手")},
+		}}
+		env := newTestEnv(t)
+		env.srv.setOnline(fake)
+		dir := filepath.Join(env.musicDir, "智能推荐")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < existing; i++ {
+			writeWAV(t, filepath.Join(dir, fmt.Sprintf("旧歌%d-歌手.wav", i+1)), 8000, 800)
+		}
+		if err := env.srv.getLibrary().Scan(context.Background()); err != nil {
+			t.Fatalf("scan existing files: %v", err)
+		}
+		if _, err := env.store.Update(func(c *config.Config) error {
+			c.AIAPIURL = llm.URL + "/v1"
+			c.AIModel = "m"
+			c.AIRecommendThemes = []config.AIRecommendTheme{{
+				ID:           "hot",
+				Name:         "热门歌曲",
+				Directory:    "智能推荐",
+				ScheduleTime: "08:00",
+				VoiceCommand: "刷新热门歌曲",
+				Count:        3,
+				MaxSongs:     maxSongs,
+			}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return env, fake, &llmCalls, llm
+	}
+
+	t.Run("reached max skips AI and new songs", func(t *testing.T) {
+		env, fake, llmCalls, _ := setup(t, 2, 2)
+		result, err := env.srv.refreshSmartRecommendationTheme(context.Background(), "hot", "test")
+		if err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+		if result.Total != 0 || result.Added != 0 || result.Skipped != 0 || result.Failed != 0 {
+			t.Fatalf("result = %+v", result)
+		}
+		if !strings.Contains(result.Message, "最大歌曲数量（2 首）") || !strings.Contains(result.Message, "不再推荐新歌") {
+			t.Fatalf("message = %q", result.Message)
+		}
+		if *llmCalls != 0 {
+			t.Fatalf("llm calls = %d, want 0", *llmCalls)
+		}
+		if len(fake.downloadCalls()) != 0 {
+			t.Fatalf("downloads = %+v", fake.downloadCalls())
+		}
+
+		resp := env.request(http.MethodPost, "/api/recommend/refresh", map[string]any{"theme_id": "hot"})
+		env.expectStatus(resp, http.StatusOK)
+		apiResult := decodeBody[SmartRecommendResult](t, resp)
+		if !strings.Contains(apiResult.Message, "不再推荐新歌") {
+			t.Fatalf("api message = %q", apiResult.Message)
+		}
+	})
+
+	t.Run("caps additions to remaining slots", func(t *testing.T) {
+		env, fake, llmCalls, _ := setup(t, 3, 2)
+		result, err := env.srv.refreshSmartRecommendationTheme(context.Background(), "hot", "test")
+		if err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+		if *llmCalls != 1 || result.Total != 2 || result.Added != 1 || result.Skipped != 0 || result.Failed != 0 {
+			t.Fatalf("result = %+v, llm calls = %d", result, *llmCalls)
+		}
+		if !strings.Contains(result.Message, "最大歌曲数量（3 首）") {
+			t.Fatalf("message = %q", result.Message)
+		}
+		if len(fake.downloadCalls()) != 1 {
+			t.Fatalf("downloads = %+v", fake.downloadCalls())
+		}
+		entries, err := os.ReadDir(filepath.Join(env.musicDir, "智能推荐"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 3 {
+			t.Fatalf("playlist has %d files, want 3", len(entries))
+		}
+	})
 }

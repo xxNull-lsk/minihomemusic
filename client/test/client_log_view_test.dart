@@ -82,7 +82,7 @@ void main() {
       );
       await tester.pump();
 
-      await _tapVisible(tester, find.text('本地设置').first);
+      await _tapVisible(tester, find.byTooltip('本地设置'));
       await _pumpUntil(
         tester,
         () => find.text('客户端日志').evaluate().isNotEmpty,

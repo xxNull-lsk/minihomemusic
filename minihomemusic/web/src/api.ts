@@ -138,6 +138,12 @@ export interface PlayPayload {
   device_did?: string
 }
 
+export interface SearchOnlineOptions {
+  limit?: number
+  source?: string
+  page?: number
+}
+
 export interface AuditLogQuery {
   type?: string
   status?: string
@@ -314,10 +320,16 @@ export const api = {
     request<QRStatusResponse>(`/api/xiaomi/qr/status?id=${encodeURIComponent(id)}`),
   tts: (did: string, text: string) =>
     request<{ ok: boolean }>('/api/devices/tts', jsonBody({ did, text })),
-  searchOnline: (query: string, limit = 20, source?: string) =>
-    request<SearchResponse>(
-      `/api/search?q=${encodeURIComponent(query)}&limit=${limit}${source ? `&source=${encodeURIComponent(source)}` : ''}`,
-    ),
+  searchOnline: (query: string, options: SearchOnlineOptions = {}) => {
+    const { limit = 24, source, page = 1 } = options
+    const params = new URLSearchParams({
+      q: query,
+      page: String(page),
+      limit: String(limit),
+    })
+    if (source) params.set('source', source)
+    return request<SearchResponse>(`/api/search?${params.toString()}`)
+  },
   downloadTrack: (track: Track, dir?: string) =>
     request<DownloadResponse>('/api/download', jsonBody({ track, dir: dir || '' })),
   downloadDirs: () => request<DownloadDirsResponse>('/api/download/dirs'),

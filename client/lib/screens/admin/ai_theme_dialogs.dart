@@ -124,6 +124,7 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
   late final TextEditingController _keywordsController;
   late final TextEditingController _directoryController;
   late final TextEditingController _countController;
+  late final TextEditingController _maxSongsController;
   late final TextEditingController _voiceController;
   late final TextEditingController _timeController;
   late final TextEditingController _intervalController;
@@ -144,6 +145,7 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
     _keywordsController = TextEditingController(text: _initial.keywords);
     _directoryController = TextEditingController(text: _initial.directory);
     _countController = TextEditingController(text: '${_initial.count}');
+    _maxSongsController = TextEditingController(text: '${_initial.maxSongs}');
     _voiceController = TextEditingController(text: _initial.voiceCommand);
     _timeController = TextEditingController(
       text: _initial.scheduleTime.isEmpty ? '08:00' : _initial.scheduleTime,
@@ -173,6 +175,7 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
     _keywordsController.dispose();
     _directoryController.dispose();
     _countController.dispose();
+    _maxSongsController.dispose();
     _voiceController.dispose();
     _timeController.dispose();
     _intervalController.dispose();
@@ -222,6 +225,7 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
     final intervalDays = int.tryParse(_intervalController.text.trim());
     final startDate = _startDateController.text.trim();
     final count = int.tryParse(_countController.text.trim());
+    final maxSongs = int.tryParse(_maxSongsController.text.trim());
     final scheduleTime = _timeController.text.trim().isEmpty
         ? '08:00'
         : _timeController.text.trim();
@@ -245,6 +249,10 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
     }
     if (count == null || count < 1 || count > 30) {
       setState(() => _error = '每次推荐数量需为 1-30 的整数');
+      return;
+    }
+    if (maxSongs == null || maxSongs < 1 || maxSongs > 9999) {
+      setState(() => _error = '最大歌曲数量需为 1-9999 的整数');
       return;
     }
     if (!validateThemeClockTimes(scheduleTime)) {
@@ -290,6 +298,7 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
       scheduleStartDate: scheduleMode == 'interval' ? startDate : '',
       voiceCommand: voiceCommand,
       count: count,
+      maxSongs: maxSongs,
       scheduleEnabled: _scheduleEnabled,
       createdAt: _initial.createdAt,
       lastRefreshedAt: _initial.lastRefreshedAt,
@@ -328,7 +337,7 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
     );
     return _ThemeModalFrame(
       title: _editing ? '修改 AI 推荐主题' : '新增 AI 推荐主题',
-      subtitle: '每个主题独立设置下载目录、定时周期、个人喜好与语音唤醒命令，保存设置后生效。',
+      subtitle: '每个主题独立设置下载目录、定时周期、个人喜好、最大歌曲数量与语音唤醒命令，保存设置后生效。',
       actions: <Widget>[
         OutlinedButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -393,6 +402,17 @@ class _AiThemeEditorDialogState extends State<_AiThemeEditorDialog> {
                   keyboardType: TextInputType.number,
                   onChanged: (_) => setState(() => _error = null),
                   decoration: const InputDecoration(hintText: '8'),
+                ),
+              ),
+              AdminField(
+                label: '最大歌曲数量',
+                hint: '默认 50 首；歌单达到该数量后不再推荐新歌。',
+                child: TextField(
+                  controller: _maxSongsController,
+                  enabled: !_saving,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() => _error = null),
+                  decoration: const InputDecoration(hintText: '50'),
                 ),
               ),
               AdminField(

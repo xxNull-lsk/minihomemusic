@@ -106,6 +106,7 @@ void main() {
       scheduleEnabled: true,
       voiceCommand: '刷新本地热门歌曲',
       count: 8,
+      maxSongs: 60,
     );
     final server = FakeServer();
     server.settings = server.settings.copyWith(
@@ -131,6 +132,7 @@ void main() {
     expect(settings.aiApiKeySet, isTrue);
     expect(controller.settings.aiApiKeySet, isTrue);
     expect(controller.settings.aiRecommendThemes.single.id, 'theme-hot');
+    expect(controller.settings.aiRecommendThemes.single.maxSongs, 60);
 
     final result = await controller.refreshSmartRecommendations(
       themeId: 'theme-hot',

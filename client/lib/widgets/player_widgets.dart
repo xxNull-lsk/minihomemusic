@@ -386,69 +386,6 @@ class _VolumeControl extends StatelessWidget {
   }
 }
 
-class _CacheStatusLine extends StatelessWidget {
-  const _CacheStatusLine({required this.controller, this.onDark = false});
-
-  final AppController controller;
-  final bool onDark;
-
-  @override
-  Widget build(BuildContext context) {
-    final track = controller.player.track;
-    if (track == null) return const SizedBox.shrink();
-    final preparing = controller.isPreparingCurrent;
-    final cached = controller.isTrackCached(track);
-    final glass = context.appColors.isLiquidGlass && onDark;
-    final textColor = onDark
-        ? Colors.white.withValues(alpha: 0.90)
-        : context.appColors.muted;
-    final highlight = onDark
-        ? (glass ? _glassIce : context.appColors.amber)
-        : context.appColors.jade;
-    IconData icon;
-    String label;
-    if (preparing) {
-      icon = Icons.downloading_rounded;
-      label = playbackStatusText(controller);
-    } else if (controller.loadedFromCache || cached) {
-      icon = Icons.offline_pin_rounded;
-      label = playbackStatusText(controller);
-    } else {
-      icon = Icons.cloud_download_outlined;
-      label = '播放时自动缓存到本机';
-    }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (preparing)
-          SizedBox(
-            width: 12,
-            height: 12,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.8,
-              color: highlight,
-            ),
-          )
-        else
-          Icon(icon, size: 14, color: highlight),
-        const SizedBox(width: 5),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              color: textColor,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class PlayerDock extends StatelessWidget {
   const PlayerDock({
     super.key,
@@ -676,8 +613,6 @@ class _DockTrackInfo extends StatelessWidget {
                       fontSize: 12,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  _CacheStatusLine(controller: controller, onDark: true),
                 ],
               ),
             ),

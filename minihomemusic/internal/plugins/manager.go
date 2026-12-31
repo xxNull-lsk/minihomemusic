@@ -32,6 +32,10 @@ const (
 	pluginCallTimeout    = 20 * time.Second
 	pluginMediaTTL       = 90 * time.Second
 	pluginItemCacheLimit = 1500
+
+	defaultPluginSearchPageSize = 24
+	maxPluginSearchPageSize     = 50
+	maxPluginSearchFetchPages   = 100
 )
 
 var audioExts = []string{".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac"}
@@ -906,33 +910,115 @@ func (m *Manager) runnerFor(id string) (*Runner, error) {
 	return runner, nil
 }
 
-// Search queries one enabled plugin for music items.
+// Search queries the first page of one enabled plugin for music items.
 func (m *Manager) Search(ctx context.Context, pluginID, query string, limit int) ([]model.Track, error) {
+	tracks, _, err := m.SearchPage(ctx, pluginID, query, 1, limit)
+	return tracks, err
+}
+
+// SearchPage queries one page of a plugin's search results. The MusicFree
+// search API is page based, so several plugin pages are collected when needed
+// to preserve an exact offset/limit window for mixed page sizes.
+func (m *Manager) SearchPage(ctx context.Context, pluginID, query string, page, limit int) ([]model.Track, bool, error) {
 	rec, ok := m.recordByID(pluginID)
 	if !ok {
-		return nil, errors.New("插件不存在")
+		return nil, false, errors.New("插件不存在")
 	}
 	if !rec.Enabled {
-		return nil, fmt.Errorf("插件「%s」已停用", rec.Name)
+		return nil, false, fmt.Errorf("插件「%s」已停用", rec.Name)
+	}
+	if page <= 0 {
+		page = 1
+	}
+	if page > 1000 {
+		page = 1000
 	}
 	if limit <= 0 {
-		limit = 20
+		limit = defaultPluginSearchPageSize
 	}
-	runner, err := m.runnerFor(pluginID)
+	if limit > maxPluginSearchPageSize {
+		limit = maxPluginSearchPageSize
+	}
+	offset := (page - 1) * limit
+	return m.collectPluginWindow(ctx, rec, query, offset, limit)
+}
+
+func (m *Manager) searchPluginPage(ctx context.Context, rec pluginRecord, query string, page, limit int) ([]model.Track, bool, error) {
+	runner, err := m.runnerFor(rec.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, pluginCallTimeout)
 	defer cancel()
-	raw, err := runner.Call(callCtx, "search", query, 1, "music")
+	raw, err := runner.Call(callCtx, "search", query, page, "music", limit)
 	if err != nil {
-		return nil, fmt.Errorf("插件「%s」搜索失败: %w", rec.Name, err)
+		return nil, false, fmt.Errorf("插件「%s」搜索失败: %w", rec.Name, err)
 	}
 	tracks := m.tracksFromSearch(rec, raw)
-	if len(tracks) > limit {
-		tracks = tracks[:limit]
+	return tracks, pluginSearchIsEnd(raw, len(tracks), limit), nil
+}
+
+func pluginSearchIsEnd(raw any, returned, limit int) bool {
+	if payload, ok := raw.(map[string]any); ok {
+		switch value := payload["isEnd"].(type) {
+		case bool:
+			return value
+		case float64:
+			return value != 0
+		case int:
+			return value != 0
+		}
 	}
-	return tracks, nil
+	if limit <= 0 {
+		limit = defaultPluginSearchPageSize
+	}
+	return returned < limit
+}
+
+func (m *Manager) collectPluginWindow(ctx context.Context, rec pluginRecord, query string, offset, limit int) ([]model.Track, bool, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = defaultPluginSearchPageSize
+	}
+	pageSize := limit
+	if pageSize > maxPluginSearchPageSize {
+		pageSize = maxPluginSearchPageSize
+	}
+	windowEnd := offset + limit
+	accumulated := make([]model.Track, 0, windowEnd)
+	seen := make(map[string]struct{}, windowEnd)
+	isEnd := false
+	for page := 1; page <= maxPluginSearchFetchPages && len(accumulated) < windowEnd; page++ {
+		tracks, pageIsEnd, err := m.searchPluginPage(ctx, rec, query, page, pageSize)
+		if err != nil {
+			return nil, false, err
+		}
+		added := 0
+		for _, track := range tracks {
+			if _, ok := seen[track.ID]; ok {
+				continue
+			}
+			seen[track.ID] = struct{}{}
+			accumulated = append(accumulated, track)
+			added++
+		}
+		if pageIsEnd || len(tracks) == 0 || added == 0 {
+			isEnd = true
+			break
+		}
+	}
+	if offset >= len(accumulated) {
+		return []model.Track{}, false, nil
+	}
+	end := offset + limit
+	if end > len(accumulated) {
+		end = len(accumulated)
+	}
+	tracks := append([]model.Track(nil), accumulated[offset:end]...)
+	hasMore := end < len(accumulated) || !isEnd
+	return tracks, hasMore, nil
 }
 
 func extractPluginLyricText(raw any) string {
@@ -1003,6 +1089,17 @@ func (m *Manager) SearchEnabled(ctx context.Context, query string, limit int) ([
 	if limit <= 0 {
 		limit = 20
 	}
+	tracks, errs, _ := m.SearchEnabledCumulative(ctx, query, limit)
+	return tracks, errs
+}
+
+// SearchEnabledCumulative collects up to maxResults results from every enabled
+// plugin and interleaves them in plugin priority order. It also reports whether
+// any plugin may have more results beyond the collected window.
+func (m *Manager) SearchEnabledCumulative(ctx context.Context, query string, maxResults int) ([]model.Track, []PluginSearchError, bool) {
+	if maxResults <= 0 {
+		maxResults = defaultPluginSearchPageSize
+	}
 	m.mu.RLock()
 	recs := make([]pluginRecord, 0, len(m.records))
 	for _, rec := range m.records {
@@ -1012,19 +1109,20 @@ func (m *Manager) SearchEnabled(ctx context.Context, query string, limit int) ([
 	}
 	m.mu.RUnlock()
 	if len(recs) == 0 {
-		return nil, nil
+		return nil, nil, false
 	}
 	type result struct {
-		index  int
-		tracks []model.Track
-		err    error
-		rec    pluginRecord
+		index   int
+		tracks  []model.Track
+		hasMore bool
+		err     error
+		rec     pluginRecord
 	}
 	ch := make(chan result, len(recs))
 	for i, rec := range recs {
 		go func(index int, record pluginRecord) {
-			tracks, err := m.Search(ctx, record.ID, query, limit)
-			ch <- result{index: index, tracks: tracks, err: err, rec: record}
+			tracks, hasMore, err := m.collectPluginWindow(ctx, record, query, 0, maxResults)
+			ch <- result{index: index, tracks: tracks, hasMore: hasMore, err: err, rec: record}
 		}(i, rec)
 	}
 	results := make([]result, 0, len(recs))
@@ -1034,23 +1132,32 @@ func (m *Manager) SearchEnabled(ctx context.Context, query string, limit int) ([
 	sort.SliceStable(results, func(i, j int) bool { return results[i].index < results[j].index })
 	lists := make([][]model.Track, 0, len(results))
 	var errs []PluginSearchError
+	anyMore := false
+	totalListLen := 0
 	for _, res := range results {
 		if res.err != nil {
 			errs = append(errs, PluginSearchError{PluginID: res.rec.ID, PluginName: res.rec.Name, Error: res.err.Error()})
 			continue
 		}
+		if res.hasMore {
+			anyMore = true
+		}
 		if len(res.tracks) > 0 {
 			lists = append(lists, res.tracks)
+			totalListLen += len(res.tracks)
 		}
 	}
-	out := make([]model.Track, 0, limit)
-	for pos := 0; len(out) < limit; pos++ {
+	if totalListLen > maxResults {
+		anyMore = true
+	}
+	out := make([]model.Track, 0, maxResults)
+	for pos := 0; len(out) < maxResults; pos++ {
 		added := false
 		for _, list := range lists {
 			if pos < len(list) {
 				out = append(out, list[pos])
 				added = true
-				if len(out) >= limit {
+				if len(out) >= maxResults {
 					break
 				}
 			}
@@ -1059,7 +1166,7 @@ func (m *Manager) SearchEnabled(ctx context.Context, query string, limit int) ([
 			break
 		}
 	}
-	return out, errs
+	return out, errs, anyMore
 }
 
 func pluginStreamURL(pluginID, itemID string) string {

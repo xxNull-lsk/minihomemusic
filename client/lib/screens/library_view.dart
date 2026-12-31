@@ -686,112 +686,6 @@ class _LibraryHero extends StatelessWidget {
       icon: const Icon(Icons.shuffle_rounded, size: 18),
       label: const Text('随机播放'),
     );
-    final refreshLibraryButton = OutlinedButton.icon(
-      onPressed: scanning ? null : controller.refreshLibrary,
-      icon: scanning
-          ? const SizedBox(
-              width: 15,
-              height: 15,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.refresh_rounded, size: 18),
-      label: Text(scanning ? '扫描中…' : '刷新曲库'),
-    );
-
-    Widget iconAction({
-      required String tooltip,
-      required IconData icon,
-      required VoidCallback? onPressed,
-      bool danger = false,
-    }) {
-      final foreground = danger ? colors.clay : colors.inkSoft;
-      return IconButton(
-        onPressed: onPressed,
-        tooltip: tooltip,
-        icon: Icon(icon, size: 18),
-        style: IconButton.styleFrom(
-          foregroundColor: foreground,
-          disabledForegroundColor: foreground.withValues(alpha: 0.4),
-          backgroundColor: glass ? Colors.white.withValues(alpha: 0.30) : null,
-          side: BorderSide(
-            color: glass
-                ? Colors.white.withValues(alpha: 0.72)
-                : (danger ? colors.clay.withValues(alpha: 0.4) : colors.line),
-            width: glass ? 1.2 : 1,
-          ),
-          shape: const CircleBorder(),
-        ),
-      );
-    }
-
-    final actions = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        playAllButton,
-        shuffleButton,
-        iconAction(
-          tooltip: '上传歌曲',
-          icon: Icons.upload_file_rounded,
-          onPressed: onUploadTracks,
-        ),
-        if (isAI) ...<Widget>[
-          OutlinedButton.icon(
-            onPressed: recommendRefreshing ? null : onRefreshAi,
-            icon: recommendRefreshing
-                ? const SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.auto_awesome_rounded, size: 18),
-            label: Text(recommendRefreshing ? '刷新中…' : '刷新歌单'),
-          ),
-          iconAction(
-            tooltip: '新增主题',
-            icon: Icons.add_rounded,
-            onPressed: recommendRefreshing ? null : onAddAiTheme,
-          ),
-          iconAction(
-            tooltip: '删除主题',
-            icon: Icons.delete_outline_rounded,
-            onPressed: recommendRefreshing ? null : onDeleteAiTheme,
-            danger: true,
-          ),
-          iconAction(
-            tooltip: '管理主题',
-            icon: Icons.settings_outlined,
-            onPressed: onManageAi,
-          ),
-        ] else ...<Widget>[
-          iconAction(
-            tooltip: '新建歌单',
-            icon: Icons.create_new_folder_outlined,
-            onPressed: onCreateFolder,
-          ),
-          if (canManageFolder) ...<Widget>[
-            iconAction(
-              tooltip: '重命名',
-              icon: Icons.drive_file_rename_outline_rounded,
-              onPressed: onRenameFolder,
-            ),
-            iconAction(
-              tooltip: '删除歌单',
-              icon: Icons.delete_outline_rounded,
-              onPressed: onDeleteFolder,
-              danger: true,
-            ),
-          ],
-          iconAction(
-            tooltip: '管理歌单',
-            icon: Icons.settings_outlined,
-            onPressed: onManageLibrary,
-          ),
-        ],
-        refreshLibraryButton,
-      ],
-    );
 
     final secondaryItems =
         <({String value, String label, IconData icon, bool danger})>[
@@ -891,6 +785,66 @@ class _LibraryHero extends StatelessWidget {
       callback?.call();
     }
 
+    bool secondaryEnabled(String value) {
+      if (value == 'refresh-ai' ||
+          value == 'add-theme' ||
+          value == 'delete-theme') {
+        return !recommendRefreshing;
+      }
+      if (value == 'refresh-library') return !scanning;
+      return true;
+    }
+
+    final moreMenu = PopupMenuButton<String>(
+      tooltip: '更多操作',
+      icon: const Icon(Icons.more_horiz_rounded),
+      style: IconButton.styleFrom(
+        backgroundColor: glass ? Colors.white.withValues(alpha: 0.30) : null,
+        side: BorderSide(
+          color: glass ? Colors.white.withValues(alpha: 0.72) : colors.line,
+          width: glass ? 1.2 : 1,
+        ),
+        shape: const CircleBorder(),
+      ),
+      onSelected: handleSecondary,
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
+        for (final item in secondaryItems)
+          PopupMenuItem<String>(
+            value: item.value,
+            enabled: secondaryEnabled(item.value),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  item.icon,
+                  size: 18,
+                  color: item.danger
+                      ? context.appColors.clay
+                      : context.appColors.muted,
+                ),
+                const SizedBox(width: 9),
+                Text(
+                  item.label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: item.danger
+                        ? context.appColors.clay
+                        : context.appColors.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    final wideActions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[playAllButton, shuffleButton, moreMenu],
+    );
+
     final compactButtonStyle = FilledButton.styleFrom(
       visualDensity: VisualDensity.compact,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -918,51 +872,52 @@ class _LibraryHero extends StatelessWidget {
           icon: const Icon(Icons.shuffle_rounded, size: 17),
           label: const Text('随机播放'),
         ),
-        PopupMenuButton<String>(
-          tooltip: '更多操作',
-          icon: const Icon(Icons.more_horiz_rounded),
-          style: IconButton.styleFrom(
-            backgroundColor: glass
-                ? Colors.white.withValues(alpha: 0.30)
-                : null,
-            side: BorderSide(
-              color: glass ? Colors.white.withValues(alpha: 0.72) : colors.line,
-              width: glass ? 1.2 : 1,
-            ),
-            shape: const CircleBorder(),
-          ),
-          onSelected: handleSecondary,
-          itemBuilder: (context) => <PopupMenuEntry<String>>[
-            for (final item in secondaryItems)
-              PopupMenuItem<String>(
-                value: item.value,
-                enabled: !(item.value == 'refresh-ai' && recommendRefreshing),
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      item.icon,
-                      size: 18,
-                      color: item.danger
-                          ? context.appColors.clay
-                          : context.appColors.muted,
-                    ),
-                    const SizedBox(width: 9),
-                    Text(
-                      item.label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: item.danger
-                            ? context.appColors.clay
-                            : context.appColors.ink,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
+        moreMenu,
       ],
+    );
+
+    final compactHero =
+        !wide &&
+        MediaQuery.orientationOf(context) == Orientation.portrait;
+
+    final compactPlayButton = IconButton(
+      onPressed: totalTracks == 0
+          ? null
+          : () => controller.playAll(controller.tracks),
+      tooltip: '播放全部',
+      style: IconButton.styleFrom(
+        backgroundColor: colors.pine700,
+        foregroundColor: colors.onDeep,
+        disabledBackgroundColor: colors.line,
+        disabledForegroundColor: colors.mutedLight,
+        fixedSize: const Size(36, 36),
+        minimumSize: const Size(36, 36),
+        padding: EdgeInsets.zero,
+        shape: const CircleBorder(),
+      ),
+      icon: const Icon(Icons.play_arrow_rounded, size: 21),
+    );
+    final compactShuffleButton = IconButton(
+      onPressed: totalTracks == 0
+          ? null
+          : () => controller.playAll(controller.tracks, shuffle: true),
+      tooltip: '随机播放',
+      style: IconButton.styleFrom(
+        backgroundColor: glass
+            ? Colors.white.withValues(alpha: 0.30)
+            : colors.paper,
+        foregroundColor: colors.inkSoft,
+        disabledForegroundColor: colors.mutedLight,
+        side: BorderSide(
+          color: glass ? Colors.white.withValues(alpha: 0.72) : colors.line,
+          width: glass ? 1.2 : 1,
+        ),
+        fixedSize: const Size(36, 36),
+        minimumSize: const Size(36, 36),
+        padding: EdgeInsets.zero,
+        shape: const CircleBorder(),
+      ),
+      icon: const Icon(Icons.shuffle_rounded, size: 18),
     );
 
     final kickerLabel = isAI
@@ -974,6 +929,86 @@ class _LibraryHero extends StatelessWidget {
               ? Icons.folder_rounded
               : Icons.library_music_rounded);
 
+    final statusPills = <Widget>[
+      PillBadge(
+        label: kickerLabel,
+        icon: kickerIcon,
+        compact: true,
+        foreground: glass ? colors.pine700 : null,
+        background: glass ? Colors.white.withValues(alpha: 0.42) : null,
+      ),
+      if (isAI && scheduled)
+        Tooltip(
+          message: scheduleThemes.isEmpty
+              ? '已开启定时刷新'
+              : scheduleThemes
+                    .map(
+                      (theme) =>
+                          '${theme.name}：${formatThemeSchedule(theme)}',
+                    )
+                    .join('\n'),
+          child: PillBadge(
+            label: '定时刷新',
+            icon: Icons.schedule_rounded,
+            foreground: context.appColors.amberDeep,
+            background: context.appColors.amberSoft,
+            compact: true,
+          ),
+        ),
+      if (scanning)
+        PillBadge(
+          label: '正在扫描',
+          foreground: context.appColors.amberDeep,
+          background: context.appColors.amberSoft,
+          compact: true,
+        ),
+    ];
+
+    Widget subtitleText({required double fontSize}) => Text(
+      subtitleParts.isEmpty ? '0 首歌曲' : subtitleParts.join(' · '),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: fontSize, color: context.appColors.muted),
+    );
+
+    if (compactHero) {
+      return GlassContainer(
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+        borderRadius: BorderRadius.circular(glass ? 24 : 18),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 3,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: statusPills,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    selected?.name ?? '音乐库',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: pinDisplayStyle(context, size: 19),
+                  ),
+                  const SizedBox(height: 1),
+                  subtitleText(fontSize: 11.5),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            compactPlayButton,
+            const SizedBox(width: 2),
+            compactShuffleButton,
+            moreMenu,
+          ],
+        ),
+      );
+    }
+
     return GlassContainer(
       padding: EdgeInsets.all(wide ? 22 : 16),
       borderRadius: BorderRadius.circular(glass ? 24 : 18),
@@ -984,40 +1019,7 @@ class _LibraryHero extends StatelessWidget {
             spacing: 8,
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              PillBadge(
-                label: kickerLabel,
-                icon: kickerIcon,
-                compact: true,
-                foreground: glass ? colors.pine700 : null,
-                background: glass ? Colors.white.withValues(alpha: 0.42) : null,
-              ),
-              if (isAI && scheduled)
-                Tooltip(
-                  message: scheduleThemes.isEmpty
-                      ? '已开启定时刷新'
-                      : scheduleThemes
-                            .map(
-                              (theme) =>
-                                  '${theme.name}：${formatThemeSchedule(theme)}',
-                            )
-                            .join('\n'),
-                  child: PillBadge(
-                    label: '定时刷新',
-                    icon: Icons.schedule_rounded,
-                    foreground: context.appColors.amberDeep,
-                    background: context.appColors.amberSoft,
-                    compact: true,
-                  ),
-                ),
-              if (scanning)
-                PillBadge(
-                  label: '正在扫描',
-                  foreground: context.appColors.amberDeep,
-                  background: context.appColors.amberSoft,
-                  compact: true,
-                ),
-            ],
+            children: statusPills,
           ),
           const SizedBox(height: 8),
           Text(
@@ -1027,14 +1029,9 @@ class _LibraryHero extends StatelessWidget {
             style: pinDisplayStyle(context, size: wide ? 26 : 21),
           ),
           const SizedBox(height: 4),
-          Text(
-            subtitleParts.isEmpty ? '0 首歌曲' : subtitleParts.join(' · '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, color: context.appColors.muted),
-          ),
+          subtitleText(fontSize: 12.5),
           SizedBox(height: wide ? 14 : 12),
-          wide ? actions : compactActions,
+          wide ? wideActions : compactActions,
         ],
       ),
     );

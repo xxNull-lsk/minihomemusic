@@ -710,7 +710,7 @@ module.exports = {
 | `GET` | `/api/library/cover`、`/api/library/lyrics` | 封面与歌词（本地歌曲） |
 | `POST` | `/api/library/cover`、`/api/library/lyrics`、`/api/library/lyrics/preview` | 更换本地歌曲封面 / 下载并保存歌词 / 仅预览歌词（读取在线或插件歌词，不写入本地） |
 | `GET` / `POST` | `/api/favorites` | 收藏列表 / 添加或取消收藏 |
-| `GET` | `/api/search?q=...` | 在线搜索（支持 `source=all`、`netease`、`plugin:<id>`） |
+| `GET` | `/api/search?q=...` | 在线搜索（支持 `source=all`、`netease`、`plugin:<id>`；`page` 默认 1，`limit` 默认 24、最大 50，返回 `page`、`limit`、`total`、`has_more`、`results`） |
 | `GET` | `/api/download/dirs` | 列出音乐目录下可选的下载子目录（默认 `在线搜歌`） |
 | `POST` | `/api/download` | 下载在线/插件歌曲到音乐目录下的指定子目录（默认 `在线搜歌`） |
 | `GET` | `/api/stream/local?id=...`、`/api/stream/online?source=netease&id=...` | 本地 / 在线音频流（支持 Range） |
