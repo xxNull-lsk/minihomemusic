@@ -687,7 +687,7 @@ class _BrandPanel extends StatelessWidget {
               SizedBox(height: wide ? 64 : 26),
               if (wide)
                 PillBadge(
-                  label: 'Android · Desktop 客户端',
+                  label: 'Android · iOS · 桌面客户端',
                   icon: Icons.devices_rounded,
                   foreground: colors.isLiquidGlass ? Colors.white : colors.amber,
                   background: colors.isLiquidGlass

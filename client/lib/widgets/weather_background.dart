@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -5,7 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier;
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
+import 'package:flutter/scheduler.dart' show timeDilation;
 
 import '../services/weather_background.dart';
 import '../theme.dart';
@@ -26,6 +27,7 @@ class WeatherScene extends StatefulWidget {
     required this.palette,
     this.topInset = 0,
     this.dark = false,
+    this.heightFraction = 0.34,
   });
 
   final WeatherState weather;
@@ -39,21 +41,31 @@ class WeatherScene extends StatefulWidget {
   /// brighter water/frost so white text keeps its contrast.
   final bool dark;
 
+  /// Weather occupies only the top slice of the window (about the upper third)
+  /// and fades out below it, keeping the rest of the interface calm.
+  final double heightFraction;
+
   @override
   State<WeatherScene> createState() => _WeatherSceneState();
 }
 
-class _WeatherSceneState extends State<WeatherScene>
-    with SingleTickerProviderStateMixin {
+class _WeatherSceneState extends State<WeatherScene> {
   static const Duration _loop = Duration(seconds: 24);
-  static const Duration _slowFrame = Duration(milliseconds: 66);
-  static const Duration _rainFrame = Duration(milliseconds: 40);
+  static const Duration _slowFrame = Duration(milliseconds: 125);
+  static const Duration _snowFrame = Duration(milliseconds: 80);
+  static const Duration _rainFrame = Duration(milliseconds: 50);
 
-  Ticker? _ticker;
+  Timer? _timer;
   final ValueNotifier<double> _progress = ValueNotifier<double>(0);
-  Duration _lastPaint = Duration.zero;
+  final Stopwatch _clock = Stopwatch();
 
   static bool get _isTest => Platform.environment.containsKey('FLUTTER_TEST');
+
+  static Duration _intervalFor(WeatherKind kind) => switch (kind) {
+    WeatherKind.rain || WeatherKind.thunder => _rainFrame,
+    WeatherKind.snow => _snowFrame,
+    _ => _slowFrame,
+  };
 
   @override
   void initState() {
@@ -62,44 +74,84 @@ class _WeatherSceneState extends State<WeatherScene>
       WeatherArt.load().then((_) {
         if (mounted) setState(() {});
       });
-      _ticker = createTicker(_onTick)..start();
+      _clock.start();
+      _startTimer(_intervalFor(widget.weather.kind));
     }
   }
 
-  void _onTick(Duration elapsed) {
-    // Clouds and sunlight only need ~15fps; rain and lightning run a little
-    // faster. Keeping the overlay light matters on software-rendered devices.
-    final kind = widget.weather.kind;
-    final interval = kind == WeatherKind.rain || kind == WeatherKind.thunder
-        ? _rainFrame
-        : _slowFrame;
-    if (elapsed - _lastPaint < interval) return;
-    _lastPaint = elapsed;
-    _progress.value = (elapsed.inMicroseconds / _loop.inMicroseconds) % 1.0;
+  void _startTimer(Duration interval) {
+    _timer?.cancel();
+    _timer = Timer.periodic(interval, (_) {
+      // Keep the clock monotonic so drifting clouds never jump back when the
+      // 24-second reference period rolls over; all periodic effects use sin()
+      // or modulo against this value instead.
+      _progress.value =
+          _clock.elapsedMicroseconds / _loop.inMicroseconds / timeDilation;
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant WeatherScene oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_isTest) return;
+    final oldInterval = _intervalFor(oldWidget.weather.kind);
+    final newInterval = _intervalFor(widget.weather.kind);
+    if (oldInterval != newInterval) {
+      _startTimer(newInterval);
+    }
   }
 
   @override
   void dispose() {
-    _ticker?.dispose();
+    _timer?.cancel();
     _progress.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: CustomPaint(
-          painter: _WeatherScenePainter(
-            weather: widget.weather,
-            palette: widget.palette,
-            progressListenable: _progress,
-            topInset: widget.topInset,
-            dark: widget.dark,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxHeight;
+        final bandHeight = (available * widget.heightFraction).clamp(
+          1.0,
+          available,
+        );
+        return IgnorePointer(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              height: bandHeight,
+              width: double.infinity,
+              child: ShaderMask(
+                shaderCallback: (rect) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    Colors.white,
+                    Colors.white,
+                    Color(0x00FFFFFF),
+                  ],
+                  stops: <double>[0.0, 0.72, 1.0],
+                ).createShader(rect),
+                blendMode: BlendMode.dstIn,
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _WeatherScenePainter(
+                      weather: widget.weather,
+                      palette: widget.palette,
+                      progressListenable: _progress,
+                      topInset: widget.topInset,
+                      dark: widget.dark,
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
           ),
-          child: const SizedBox.expand(),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -298,8 +350,8 @@ class _WeatherScenePainter extends CustomPainter {
 
   void _paintSun(Canvas canvas, double w, double h, double top) {
     final shortest = math.min(w, h);
-    final center = Offset(w * 0.78, top + h * 0.12);
-    final size = shortest * 0.36;
+    final center = Offset(w * 0.78, top + h * 0.16);
+    final size = shortest * 0.66;
 
     canvas.drawCircle(
       center,
@@ -427,8 +479,8 @@ class _WeatherScenePainter extends CustomPainter {
 
   void _paintMoon(Canvas canvas, double w, double h) {
     final shortest = math.min(w, h);
-    final center = Offset(w * 0.78, h * 0.14);
-    final radius = shortest * 0.055;
+    final center = Offset(w * 0.78, h * 0.16);
+    final radius = shortest * 0.085;
     canvas.drawCircle(
       center,
       radius * 5.0,
@@ -529,10 +581,12 @@ class _WeatherScenePainter extends CustomPainter {
     for (final cloud in clouds) {
       final image = images[cloud.sheet % images.length];
       final ratio = image.height / image.width;
-      final width = w * cloud.scale;
+      final width = h * 1.9 * cloud.scale;
       final height = width * ratio;
-      final span = 1.55;
-      final cx = ((cloud.x + progress * cloud.speed) % span - 0.28) * w;
+      // Travel from just off the left edge to just off the right edge, then
+      // wrap completely outside the window so a cloud never pops mid-screen.
+      final travel = (cloud.x + progress * cloud.speed) % 1.0;
+      final cx = -width * 0.5 + travel * (w + width);
       final cy = cloud.y * h;
 
       // Soft shadow under the cloud gives it volume on a light glass page.
@@ -584,10 +638,11 @@ class _WeatherScenePainter extends CustomPainter {
   ) {
     final base = day ? Colors.white : const Color(0xFFC3D2E8);
     for (final cloud in clouds) {
-      final span = 1.55;
-      final cx = ((cloud.x + progress * cloud.speed) % span - 0.28) * w;
+      final width = h * 1.9 * cloud.scale;
+      final travel = (cloud.x + progress * cloud.speed) % 1.0;
+      final cx = -width * 0.5 + travel * (w + width);
       final cy = cloud.y * h;
-      final scale = cloud.scale * w * 0.42;
+      final scale = width * 0.42;
       final alpha =
           (day ? cloud.alpha : cloud.alpha * 0.55) * 0.65 * (dark ? 0.7 : 1.0);
       for (var k = 0; k < 5; k++) {
@@ -615,40 +670,40 @@ class _WeatherScenePainter extends CustomPainter {
     switch (kind) {
       case WeatherKind.clear:
         return const <_Cloud>[
-          _Cloud(x: 0.06, y: 0.52, scale: 0.30, speed: 0.090, alpha: 0.40, sheet: 0),
-          _Cloud(x: 0.62, y: 0.70, scale: 0.22, speed: 0.070, alpha: 0.28, sheet: 3),
+          _Cloud(x: 0.06, y: 0.52, scale: 0.30, speed: 0.180, alpha: 0.40, sheet: 0),
+          _Cloud(x: 0.62, y: 0.70, scale: 0.22, speed: 0.150, alpha: 0.28, sheet: 3),
         ];
       case WeatherKind.partlyCloudy:
         return const <_Cloud>[
-          _Cloud(x: 0.02, y: 0.16, scale: 0.36, speed: 0.115, alpha: 0.76, sheet: 0),
-          _Cloud(x: 0.46, y: 0.34, scale: 0.28, speed: 0.095, alpha: 0.60, sheet: 2, flip: true),
-          _Cloud(x: 0.76, y: 0.55, scale: 0.23, speed: 0.080, alpha: 0.44, sheet: 4),
+          _Cloud(x: 0.02, y: 0.16, scale: 0.36, speed: 0.220, alpha: 0.76, sheet: 0),
+          _Cloud(x: 0.46, y: 0.34, scale: 0.28, speed: 0.190, alpha: 0.60, sheet: 2, flip: true),
+          _Cloud(x: 0.76, y: 0.55, scale: 0.23, speed: 0.160, alpha: 0.44, sheet: 4),
         ];
       case WeatherKind.cloudy:
         return const <_Cloud>[
-          _Cloud(x: 0.00, y: 0.07, scale: 0.46, speed: 0.130, alpha: 0.80, sheet: 0),
-          _Cloud(x: 0.34, y: 0.24, scale: 0.40, speed: 0.110, alpha: 0.70, sheet: 1, flip: true),
-          _Cloud(x: 0.68, y: 0.42, scale: 0.34, speed: 0.095, alpha: 0.58, sheet: 3),
-          _Cloud(x: 0.16, y: 0.58, scale: 0.28, speed: 0.080, alpha: 0.42, sheet: 5, flip: true),
+          _Cloud(x: 0.00, y: 0.07, scale: 0.46, speed: 0.240, alpha: 0.80, sheet: 0),
+          _Cloud(x: 0.34, y: 0.24, scale: 0.40, speed: 0.205, alpha: 0.70, sheet: 1, flip: true),
+          _Cloud(x: 0.68, y: 0.42, scale: 0.34, speed: 0.175, alpha: 0.58, sheet: 3),
+          _Cloud(x: 0.16, y: 0.58, scale: 0.28, speed: 0.145, alpha: 0.42, sheet: 5, flip: true),
         ];
       case WeatherKind.rain:
       case WeatherKind.thunder:
         return const <_Cloud>[
-          _Cloud(x: 0.00, y: 0.03, scale: 0.50, speed: 0.135, alpha: 0.86, sheet: 0),
-          _Cloud(x: 0.30, y: 0.17, scale: 0.42, speed: 0.115, alpha: 0.76, sheet: 2, flip: true),
-          _Cloud(x: 0.62, y: 0.31, scale: 0.36, speed: 0.100, alpha: 0.66, sheet: 4),
-          _Cloud(x: 0.10, y: 0.45, scale: 0.30, speed: 0.085, alpha: 0.48, sheet: 1, flip: true),
+          _Cloud(x: 0.00, y: 0.03, scale: 0.50, speed: 0.260, alpha: 0.86, sheet: 0),
+          _Cloud(x: 0.30, y: 0.17, scale: 0.42, speed: 0.220, alpha: 0.76, sheet: 2, flip: true),
+          _Cloud(x: 0.62, y: 0.31, scale: 0.36, speed: 0.190, alpha: 0.66, sheet: 4),
+          _Cloud(x: 0.10, y: 0.45, scale: 0.30, speed: 0.160, alpha: 0.48, sheet: 1, flip: true),
         ];
       case WeatherKind.snow:
         return const <_Cloud>[
-          _Cloud(x: 0.02, y: 0.11, scale: 0.38, speed: 0.100, alpha: 0.66, sheet: 0),
-          _Cloud(x: 0.48, y: 0.31, scale: 0.32, speed: 0.085, alpha: 0.54, sheet: 2, flip: true),
-          _Cloud(x: 0.78, y: 0.52, scale: 0.26, speed: 0.070, alpha: 0.40, sheet: 5),
+          _Cloud(x: 0.02, y: 0.11, scale: 0.38, speed: 0.200, alpha: 0.66, sheet: 0),
+          _Cloud(x: 0.48, y: 0.31, scale: 0.32, speed: 0.170, alpha: 0.54, sheet: 2, flip: true),
+          _Cloud(x: 0.78, y: 0.52, scale: 0.26, speed: 0.140, alpha: 0.40, sheet: 5),
         ];
       case WeatherKind.fog:
         return const <_Cloud>[
-          _Cloud(x: 0.08, y: 0.19, scale: 0.34, speed: 0.080, alpha: 0.42, sheet: 0),
-          _Cloud(x: 0.56, y: 0.40, scale: 0.28, speed: 0.065, alpha: 0.34, sheet: 4, flip: true),
+          _Cloud(x: 0.08, y: 0.19, scale: 0.34, speed: 0.160, alpha: 0.42, sheet: 0),
+          _Cloud(x: 0.56, y: 0.40, scale: 0.28, speed: 0.130, alpha: 0.34, sheet: 4, flip: true),
         ];
     }
   }
@@ -1069,12 +1124,10 @@ class _WeatherScenePainter extends CustomPainter {
         ? Colors.white
         : (dark ? const Color(0xFF93B4D8) : const Color(0xFF3B5C84));
     for (var i = 0; i < 3; i++) {
-      final span = 1.45;
-      final cx = ((_rand(i * 31 + 1) + progress * (0.08 + i * 0.03)) % span -
-              0.22) *
-          w;
-      final cy = top + h * (0.20 + i * 0.22);
       final rx = w * (0.30 + _rand(i * 31 + 2) * 0.22);
+      final travel = (_rand(i * 31 + 1) + progress * (0.08 + i * 0.03)) % 1.0;
+      final cx = -rx + travel * (w + rx * 2);
+      final cy = top + h * (0.20 + i * 0.22);
       final rect = Rect.fromCenter(
         center: Offset(cx, cy),
         width: rx * 2,

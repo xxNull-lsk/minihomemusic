@@ -56,6 +56,13 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                         ),
                 ),
               ),
+              if (weatherOn)
+                WeatherScene(
+                  weather: weather,
+                  palette: colors,
+                  dark: true,
+                  heightFraction: 0.36,
+                ),
               SafeArea(
                 child: Column(
                   children: <Widget>[
@@ -98,12 +105,6 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                   ],
                 ),
               ),
-              if (weatherOn)
-                WeatherScene(
-                  weather: weather,
-                  palette: colors,
-                  dark: true,
-                ),
             ],
           ),
         );

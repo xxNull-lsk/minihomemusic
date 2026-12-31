@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/weather_background.dart';
 import '../state/app_controller.dart';
 import '../theme.dart';
 import '../utils/ai_themes.dart';
@@ -10,6 +11,7 @@ import '../widgets/brand_mark.dart';
 import '../widgets/common.dart';
 import '../widgets/hero_backdrop.dart';
 import '../widgets/player_widgets.dart';
+import '../widgets/weather_background.dart';
 import 'library_view.dart';
 import 'now_playing_page.dart';
 import 'playlist_drawer.dart';
@@ -91,8 +93,25 @@ class _HomeShellState extends State<HomeShell> {
             ];
             final body = IndexedStack(index: _section.index, children: pages);
 
+            Widget withWeather(Widget shell) {
+              final showWeather =
+                  controller.weatherBackgroundEnabled &&
+                  (_section == AppSection.library ||
+                      _section == AppSection.queue);
+              if (!showWeather) return shell;
+              final weather = controller.weather ?? WeatherState.fallback();
+              return Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  shell,
+                  WeatherScene(weather: weather, palette: context.appColors),
+                ],
+              );
+            }
+
             if (desktop) {
-              return Scaffold(
+              return withWeather(
+                Scaffold(
                 body: Column(
                   children: <Widget>[
                     Expanded(
@@ -135,6 +154,7 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                   ],
                 ),
+              ),
               );
             }
 
@@ -155,8 +175,9 @@ class _HomeShellState extends State<HomeShell> {
             final selectedTabIndex = tabSections.indexOf(_section);
             final showPlaylistDrawer = _section == AppSection.library;
             final showQueueDrawer = _section == AppSection.queue && !wideLayout;
-            return Scaffold(
-              key: _scaffoldKey,
+            return withWeather(
+              Scaffold(
+                key: _scaffoldKey,
               drawerEnableOpenDragGesture:
                   showPlaylistDrawer || showQueueDrawer,
               drawer: showPlaylistDrawer
@@ -259,6 +280,7 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                 ],
+              ),
               ),
             );
           },

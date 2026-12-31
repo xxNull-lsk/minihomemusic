@@ -223,6 +223,7 @@ class FakeServer {
   bool offline = false;
   Completer<void>? bootstrapGate;
   int coverFetches = 0;
+  final Map<String, Uint8List> coverOverrides = <String, Uint8List>{};
   final Map<String, int> streamErrors = <String, int>{};
   static final Uint8List defaultCoverBytes = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -1218,12 +1219,15 @@ class FakeServer {
     }
     if (path == '/api/library/cover' && method == 'GET') {
       coverFetches += 1;
+      final bytes =
+          coverOverrides[request.url.queryParameters['id'] ?? ''] ??
+          defaultCoverBytes;
       return http.Response.bytes(
-        defaultCoverBytes,
+        bytes,
         200,
         headers: <String, String>{
           'content-type': 'image/png',
-          'content-length': '${defaultCoverBytes.length}',
+          'content-length': '${bytes.length}',
         },
       );
     }
