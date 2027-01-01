@@ -2189,6 +2189,8 @@ class _QueueLyricsViewState extends State<QueueLyricsView> {
 
 enum _PlayEffect { record, bars, waves }
 
+const _trailInterval = 0.05;
+
 class QueueEffectsView extends StatefulWidget {
   const QueueEffectsView({
     super.key,
@@ -2218,12 +2220,13 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
   final Float32List _rawWave = Float32List(256);
   final Float32List _smoothedFft = Float32List(256);
   final Float32List _smoothedWave = Float32List(256);
-  final List<Float32List> _waveHistory = List<List<double>>.generate(
-    9,
+  final Float32List _peaks = Float32List(256);
+  final List<Float32List> _waveHistory = List<Float32List>.generate(
+    7,
     (_) => Float32List(256),
-  ).cast<Float32List>();
+  );
   int _waveHistoryHead = 0;
-  int _waveHistoryTick = 0;
+  double _waveHistoryTime = 0;
   bool _waveHistoryPrimed = false;
   bool _hasIncoming = false;
 
@@ -2299,13 +2302,18 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
 
   void _smoothSpectrum(double dt) {
     if (!_hasIncoming) return;
-    final fftAttack = 1 - math.exp(-dt / 0.09);
-    final fftDecay = 1 - math.exp(-dt / 0.28);
+    final bars = _effect == _PlayEffect.bars;
+    final fftAttack = 1 - math.exp(-dt / (bars ? 0.035 : 0.09));
+    final fftDecay = 1 - math.exp(-dt / (bars ? 0.19 : 0.28));
+    final peakDecay = math.exp(-dt / 0.54);
     for (var i = 0; i < _smoothedFft.length; i++) {
       final target = _rawFft[i];
       final previous = _smoothedFft[i];
       final coefficient = target > previous ? fftAttack : fftDecay;
       _smoothedFft[i] = previous + (target - previous) * coefficient;
+      if (bars) {
+        _peaks[i] = math.max(_smoothedFft[i], _peaks[i] * peakDecay);
+      }
     }
     final waveCoefficient = 1 - math.exp(-dt / 0.12);
     for (var i = 0; i < _smoothedWave.length; i++) {
@@ -2327,9 +2335,9 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
       }
       _waveHistoryPrimed = true;
     } else {
-      _waveHistoryTick += 1;
-      if (_waveHistoryTick >= 3) {
-        _waveHistoryTick = 0;
+      _waveHistoryTime += dt;
+      while (_waveHistoryTime >= _trailInterval) {
+        _waveHistoryTime -= _trailInterval;
         _waveHistoryHead = (_waveHistoryHead + 1) % _waveHistory.length;
         _waveHistory[_waveHistoryHead].setAll(0, _smoothedWave);
       }
@@ -2349,12 +2357,13 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
       _rawFft.fillRange(0, _rawFft.length, 0);
       _rawWave.fillRange(0, _rawWave.length, 0);
       _smoothedFft.fillRange(0, _smoothedFft.length, 0);
+      _peaks.fillRange(0, _peaks.length, 0);
       _smoothedWave.fillRange(0, _smoothedWave.length, 0);
       for (final frame in _waveHistory) {
         frame.fillRange(0, frame.length, 0);
       }
       _waveHistoryHead = 0;
-      _waveHistoryTick = 0;
+      _waveHistoryTime = 0;
       _waveHistoryPrimed = false;
       _displaySpectrum.value = const AudioSpectrum.empty();
       return;
@@ -2378,7 +2387,6 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final track = controller.player.track;
-    final playing = controller.player.playing;
     return Padding(
       padding:
           widget.padding ??
@@ -2421,9 +2429,11 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
                             effect: _effect,
                             spectrum: spectrum,
                             hasTrack: track != null,
-                            playing: playing,
+                            peaks: _peaks,
+                            phase: _phase.value,
                             waveHistory: _waveHistory,
                             waveHistoryHead: _waveHistoryHead,
+                            trailBlend: _waveHistoryTime / _trailInterval,
                           ),
                         );
                       },
@@ -2513,9 +2523,10 @@ class _QueueEffectsViewState extends State<QueueEffectsView>
                               icon: Icons.equalizer_rounded,
                               tooltip: '柱状音谱',
                               selected: _effect == _PlayEffect.bars,
-                              onTap: () => setState(
-                                () => _effect = _PlayEffect.bars,
-                              ),
+                              onTap: () => setState(() {
+                                _peaks.setAll(0, _smoothedFft);
+                                _effect = _PlayEffect.bars;
+                              }),
                             ),
                             _EffectChoice(
                               icon: Icons.waves_rounded,
@@ -2708,87 +2719,17 @@ double _fftEnergy(List<double>? fft) {
   return (sum / math.max(1, end - 1)).clamp(0.0, 1.0);
 }
 
-List<double> _spectrumBands(List<double>? fft, int count) {
-  final bands = List<double>.filled(count, 0.0);
-  if (fft == null || fft.isEmpty || count <= 0) return bands;
-  final maxBin = math.min(fft.length - 1, 200);
-  if (maxBin < 1) return bands;
-  final logMax = math.log(maxBin.toDouble());
-  for (var i = 0; i < count; i++) {
-    final t0 = i / count;
-    final t1 = (i + 1) / count;
-    var lo = math.exp(logMax * t0).floor();
-    var hi = math.exp(logMax * t1).ceil();
-    lo = lo.clamp(1, maxBin);
-    hi = hi.clamp(lo, maxBin);
-    var sum = 0.0;
-    for (var bin = lo; bin <= hi; bin++) {
-      sum += fft[bin];
-    }
-    final average = sum / (hi - lo + 1);
-    bands[i] = average.clamp(0.0, 1.0);
+// Fractional bin edges keep adjacent bass columns distinct. RMS preserves
+// narrow transients in the wider treble bands without following every spike.
+double _bandLevel(Float32List bins, double start, double end) {
+  var power = 0.0;
+  for (var i = start.floor(); i < end; i++) {
+    final weight = math.min(end, i + 1.0) - math.max(start, i.toDouble());
+    power += bins[i] * bins[i] * weight;
   }
-  return bands;
+  final rms = math.sqrt(power / (end - start));
+  return math.log(1 + 12 * rms) / math.log(13);
 }
-
-class _WaveGradientCache {
-  Size? _size;
-  AppPalette? _palette;
-  List<Shader>? _shaders;
-
-  List<Shader> shadersFor(Size size, AppPalette palette) {
-    if (_size == size && identical(_palette, palette) && _shaders != null) {
-      return _shaders!;
-    }
-    final seeds = palette.isLiquidGlass
-        ? <Color>[
-            palette.pine600,
-            palette.glowA,
-            palette.glowB,
-            palette.favorite,
-            palette.pine700,
-            palette.pine600,
-          ]
-        : <Color>[
-            palette.amber,
-            palette.pine600,
-            palette.jade,
-            palette.favorite,
-            palette.amberDeep,
-            palette.pine700,
-          ];
-    final waves = <List<Color>>[
-      for (var i = 0; i < 9; i++)
-        <Color>[
-          seeds[i % seeds.length],
-          Color.lerp(seeds[i % seeds.length], Colors.white, 0.78)!,
-          seeds[(i + 2) % seeds.length],
-        ],
-    ];
-    final rect = Rect.fromLTWH(0, 0, size.width, size.height);
-    _size = size;
-    _palette = palette;
-    _shaders = waves
-        .map(
-          (wave) => LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: <Color>[
-              wave[0].withValues(alpha: 0.22),
-              wave[0].withValues(alpha: 0.82),
-              wave[1],
-              wave[2].withValues(alpha: 0.82),
-              wave[2].withValues(alpha: 0.22),
-            ],
-            stops: const <double>[0.0, 0.28, 0.5, 0.72, 1.0],
-          ).createShader(rect),
-        )
-        .toList(growable: false);
-    return _shaders!;
-  }
-}
-
-final _WaveGradientCache _waveGradients = _WaveGradientCache();
 
 class _TonearmPainter extends CustomPainter {
   const _TonearmPainter({
@@ -2934,18 +2875,22 @@ class _EffectPainter extends CustomPainter {
     required this.effect,
     required this.spectrum,
     required this.hasTrack,
-    required this.playing,
+    required this.peaks,
+    required this.phase,
     required this.waveHistory,
     required this.waveHistoryHead,
+    required this.trailBlend,
   });
 
   final AppPalette palette;
   final _PlayEffect effect;
   final AudioSpectrum spectrum;
   final bool hasTrack;
-  final bool playing;
+  final Float32List peaks;
+  final double phase;
   final List<Float32List> waveHistory;
   final int waveHistoryHead;
+  final double trailBlend;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2953,8 +2898,28 @@ class _EffectPainter extends CustomPainter {
     final shortest = math.min(size.width, size.height);
     final energy = hasTrack ? _fftEnergy(spectrum.fft) : 0.0;
 
-    if (effect == _PlayEffect.waves) {
-      _paintWaves(canvas, size, center, palette.onDarkAccent);
+    if (effect != _PlayEffect.record) {
+      // Keep the entire visual above the selector, including on short screens.
+      final area = Rect.fromLTWH(0, 0, size.width, size.height - 54);
+      if (area.isEmpty) return;
+      final tint = palette.onDarkAccent;
+      final companion = Color.lerp(palette.glowB, Colors.white, 0.26)!;
+      final light = Color.lerp(tint, Colors.white, 0.68)!;
+      final wash = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            tint.withValues(alpha: 0.07 + energy * 0.2),
+            Colors.transparent,
+          ],
+        ).createShader(
+          Rect.fromCircle(center: area.center, radius: area.width * 0.58),
+        );
+      canvas.drawRect(Offset.zero & size, wash);
+      if (effect == _PlayEffect.bars) {
+        _paintBars(canvas, area, tint, companion, light);
+      } else {
+        _paintWaves(canvas, area, tint, companion, light, energy);
+      }
       return;
     }
 
@@ -2970,7 +2935,6 @@ class _EffectPainter extends CustomPainter {
     canvas.drawCircle(center, shortest * 1.05, backdrop);
 
     final accent = palette.onDarkAccent;
-    final accentSoft = palette.onDarkAccentSoft;
     final glow = Paint()
       ..shader = RadialGradient(
         colors: <Color>[
@@ -2979,17 +2943,6 @@ class _EffectPainter extends CustomPainter {
         ],
       ).createShader(Rect.fromCircle(center: center, radius: shortest * 0.6));
     canvas.drawCircle(center, shortest * 0.6, glow);
-
-    switch (effect) {
-      case _PlayEffect.record:
-        break;
-      case _PlayEffect.bars:
-        _paintBars(canvas, size, center, accent, accentSoft);
-        break;
-      case _PlayEffect.waves:
-        _paintWaves(canvas, size, center, accent);
-        break;
-    }
 
     final vignette = Paint()
       ..shader = RadialGradient(
@@ -3004,68 +2957,63 @@ class _EffectPainter extends CustomPainter {
 
   void _paintBars(
     Canvas canvas,
-    Size size,
-    Offset center,
-    Color accent,
-    Color accentSoft,
+    Rect area,
+    Color tint,
+    Color companion,
+    Color light,
   ) {
-    final count = (size.width / 14).clamp(24, 52).round();
-    final bands = _spectrumBands(spectrum.fft, count);
-    final baseline = size.height - 54;
-    final available = math.max(20.0, baseline - 26);
-    final maxBar = math.min(available, 220.0);
-    final barWidth = math.min(6.5, size.width / count * 0.42);
-    final shaderPaint = Paint()
+    final fft = spectrum.fft;
+    final count = (area.width / 10).round().clamp(20, 72);
+    final step = area.width * 0.9 / count;
+    final width = math.min(step * 0.64, area.height * 0.08);
+    final baseline = area.height * 0.77;
+    final maxHeight = area.height * 0.66;
+    final body = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = width
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: <Color>[
-          Color.lerp(accent, Colors.white, 0.42)!,
-          accent,
-          accentSoft,
-        ],
-        stops: <double>[0.0, 0.55, 1.0],
-      ).createShader(Rect.fromLTWH(0, baseline - maxBar, size.width, maxBar));
-    canvas.drawLine(
-      Offset(14, baseline),
-      Offset(size.width - 14, baseline),
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.07)
-        ..strokeWidth = 1,
-    );
-    for (var i = 0; i < count; i++) {
-      final band = bands[i];
-      final smooth = math.pow(band, 0.88).toDouble();
-      final height = (3 + smooth * maxBar).clamp(3.0, maxBar);
-      final x = size.width * (i + 0.5) / count;
-      final rect = Rect.fromLTRB(
-        x - barWidth / 2,
-        baseline - height,
-        x + barWidth / 2,
-        baseline,
+        colors: [light, tint, companion.withValues(alpha: 0.68)],
+        stops: const [0, 0.48, 1],
+      ).createShader(
+        Rect.fromLTWH(0, baseline - maxHeight, area.width, maxHeight),
       );
-      final rrect = RRect.fromRectAndRadius(rect, Radius.circular(barWidth));
-      if (smooth > 0.08) {
-        final glowRect = Rect.fromLTRB(
-          x - barWidth / 2 - 1,
-          baseline - height - 1,
-          x + barWidth / 2 + 1,
-          baseline,
-        );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(glowRect, Radius.circular(barWidth + 1)),
-          Paint()
-            ..color = accent.withValues(alpha: 0.04 + smooth * 0.1),
-        );
+    final reflection = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = width
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          companion.withValues(alpha: 0.32),
+          companion.withValues(alpha: 0),
+        ],
+      ).createShader(Rect.fromLTWH(0, baseline, area.width, area.height * 0.21));
+    final cap = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = (width * 0.28).clamp(1.0, 2.5)
+      ..color = light;
+    var start = 1.0;
+    for (var i = 0; i < count; i++) {
+      final t = (i + 1) / count;
+      final end = 1 + 32 * t + 190 * t * t;
+      final level = fft == null ? 0.0 : _bandLevel(fft, start, end);
+      final peak = fft == null ? 0.0 : _bandLevel(peaks, start, end);
+      start = end;
+      final x = area.width * 0.05 + (i + 0.5) * step;
+      final height = maxHeight * level;
+      canvas.drawLine(Offset(x, baseline), Offset(x, baseline - height), body);
+      if (height > width) {
+        final y = baseline + width + 3;
+        canvas.drawLine(Offset(x, y), Offset(x, y + height * 0.27), reflection);
       }
-      canvas.drawRRect(rrect, shaderPaint);
-      if (smooth > 0.22) {
-        canvas.drawCircle(
-          Offset(x, baseline - height),
-          barWidth * 0.22,
-          Paint()
-            ..color = Color.lerp(accent, Colors.white, 0.62)!
-                .withValues(alpha: 0.3 + smooth * 0.5),
+      if (peak > 0.04) {
+        final y = baseline - maxHeight * peak - width * 0.5 - 4;
+        canvas.drawLine(
+          Offset(x - width * 0.32, y),
+          Offset(x + width * 0.32, y),
+          cap,
         );
       }
     }
@@ -3073,129 +3021,89 @@ class _EffectPainter extends CustomPainter {
 
   void _paintWaves(
     Canvas canvas,
-    Size size,
-    Offset center,
-    Color accent,
+    Rect area,
+    Color tint,
+    Color companion,
+    Color light,
+    double energy,
   ) {
     final current = spectrum.wave;
-    final shaders = _waveGradients.shadersFor(size, palette);
-    const lineCount = 7;
-    final usableHeight = math.max(80.0, size.height - 60.0);
-    final baseline = 18.0 + usableHeight / 2;
-    const spacing = 5.0;
-    final maxAmp = math.min(usableHeight * 0.16, 86.0);
-
-    canvas.drawLine(
-      Offset(14, baseline),
-      Offset(size.width - 14, baseline),
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.06)
-        ..strokeWidth = 1,
-    );
-
-    if (!playing || current == null || current.isEmpty) {
-      for (var line = 0; line < lineCount; line++) {
-        final lineIndex = line - (lineCount - 1) ~/ 2;
-        final y = baseline + lineIndex * spacing;
-        canvas.drawLine(
-          Offset(18, y),
-          Offset(size.width - 18, y),
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeCap = StrokeCap.butt
-            ..strokeWidth = lineIndex == 0 ? 2.0 : 1.3
-            ..shader = shaders[line],
-        );
-      }
+    final middle = area.center.dy;
+    final steps = (area.width / 5).round().clamp(48, 128);
+    final main = LinearGradient(
+      colors: [
+        companion.withValues(alpha: 0),
+        companion,
+        light,
+        tint,
+        tint.withValues(alpha: 0),
+      ],
+      stops: const [0, 0.19, 0.49, 0.8, 1],
+    ).createShader(area);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..shader = main;
+    if (current == null || current.isEmpty) {
+      canvas.drawLine(
+        area.centerLeft,
+        area.centerRight,
+        line..strokeWidth = 1.5,
+      );
       return;
     }
 
-    var peak = 0.0;
+    var power = 0.0;
     for (final sample in current) {
-      final magnitude = sample.abs();
-      if (magnitude > peak) peak = magnitude;
+      power += sample * sample;
     }
-    final sharedGain = peak > 0.001
-        ? (0.85 / peak).clamp(1.0, 30.0)
-        : 0.0;
-    const historyOffsets = <int>[6, 4, 2, 0, 1, 3, 5];
-    const steps = 96;
-    final linePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.butt
-      ..strokeJoin = StrokeJoin.bevel;
-    final glowPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.butt
-      ..strokeJoin = StrokeJoin.bevel
-      ..strokeWidth = 5.5
-      ..color = accent.withValues(alpha: 0.08);
-
-    for (var line = 0; line < lineCount; line++) {
-      final lineIndex = line - (lineCount - 1) ~/ 2;
-      final distance = lineIndex.abs() / 3.0;
-      final frameOffset = historyOffsets[line];
-      Float32List? older;
-      if (waveHistory.isNotEmpty) {
-        final index =
-            (waveHistoryHead - frameOffset) % waveHistory.length;
-        older = waveHistory[index];
+    final rms = math.sqrt(power / current.length);
+    final gain = 1 / (0.08 + 1.8 * rms);
+    final drive = math.sqrt((energy + rms * 2).clamp(0.0, 1.0));
+    final amplitude = area.height * 0.43;
+    final fill = Paint()..shader = main;
+    final path = Path();
+    // Older traces spread out behind the live waveform. The edge envelope
+    // joins all the strands at the same two points without hard clipping.
+    for (var layer = waveHistory.length - 1; layer >= 0; layer--) {
+      final depth = layer / (waveHistory.length - 1);
+      final index = (waveHistoryHead - layer) % waveHistory.length;
+      final past = waveHistory[index];
+      final next = waveHistory[(index + 1) % waveHistory.length];
+      path.reset();
+      path.moveTo(0, middle);
+      var px = 0.0;
+      var py = middle;
+      for (var i = 1; i < steps; i++) {
+        final t = i / steps;
+        final x = t * area.width;
+        final bin = (t * (current.length - 1)).round();
+        final delayed = past[bin] + (next[bin] - past[bin]) * trailBlend;
+        final sample = current[bin] + (delayed - current[bin]) * depth * 0.7;
+        final signal = (sample * gain).clamp(-1.0, 1.0);
+        final sweep = math.sin(2 * math.pi * t - phase * 1.65 + depth * 3.8);
+        final displacement = signal * (0.68 - depth * 0.21) +
+            sweep * drive * (0.32 + depth * 0.2);
+        final y = middle + amplitude * math.sin(math.pi * t) * displacement;
+        path.quadraticBezierTo(px, py, (px + x) / 2, (py + y) / 2);
+        px = x;
+        py = y;
       }
-      final oldSamples = older;
-      final length = current.length;
-      final scale = 1.0 - distance * 0.05;
-      final verticalOffset = lineIndex * spacing;
-      final amplitudeFactor = 1.0 - distance * 0.12;
-      final blendOld = 0.25 + distance * 0.25;
-
-      double waveY(int step) {
-        final ratio = step / steps;
-        final position = ratio * (length - 1) * scale;
-        final index = position.floor().clamp(0, length - 1);
-        final next = math.min(index + 1, length - 1);
-        final fraction = position - index.floor();
-        final nowSample =
-            current[index] * (1 - fraction) + current[next] * fraction;
-        var sample = nowSample;
-        if (oldSamples != null && oldSamples.isNotEmpty) {
-          final oldIndex = position.floor().clamp(0, oldSamples.length - 1);
-          final oldNext = math.min(oldIndex + 1, oldSamples.length - 1);
-          final oldSample =
-              oldSamples[oldIndex] * (1 - fraction) +
-              oldSamples[oldNext] * fraction;
-          sample = nowSample * (1 - blendOld) + oldSample * blendOld;
-        }
-        return baseline +
-            verticalOffset +
-            (sample * sharedGain).clamp(-1.0, 1.0) *
-                maxAmp *
-                amplitudeFactor;
+      path.quadraticBezierTo(px, py, area.width, middle);
+      fill.color = Colors.white.withValues(alpha: 0.025 + (1 - depth) * 0.05);
+      canvas.drawPath(path, fill);
+      if (layer == 0) {
+        line
+          ..strokeWidth = 8
+          ..color = Colors.white.withValues(alpha: 0.1);
+        canvas.drawPath(path, line);
       }
-
-      final path = Path();
-      var previousX = 0.0;
-      var previousY = waveY(0);
-      path.moveTo(previousX, previousY);
-      for (var step = 1; step < steps; step++) {
-        final x = size.width * step / steps;
-        final y = waveY(step);
-        final midX = (previousX + x) * 0.5;
-        final midY = (previousY + y) * 0.5;
-        path.quadraticBezierTo(previousX, previousY, midX, midY);
-        previousX = x;
-        previousY = y;
-      }
-      final lastX = size.width;
-      final lastY = waveY(steps);
-      path.quadraticBezierTo(previousX, previousY, lastX, lastY);
-
-      if (lineIndex == 0) {
-        canvas.drawPath(path, glowPaint);
-      }
-      linePaint
-        ..strokeWidth = lineIndex == 0 ? 2.2 : (distance > 0.5 ? 1.25 : 1.65)
-        ..shader = shaders[line];
-      canvas.drawPath(path, linePaint);
+      line
+        ..strokeWidth = layer == 0 ? 2.4 : 1.2
+        ..color = Colors.white.withValues(
+          alpha: layer == 0 ? 1.0 : 0.66 - depth * 0.5,
+        );
+      canvas.drawPath(path, line);
     }
   }
 
@@ -3204,7 +3112,7 @@ class _EffectPainter extends CustomPainter {
     return oldDelegate.effect != effect ||
         oldDelegate.spectrum != spectrum ||
         oldDelegate.hasTrack != hasTrack ||
-        oldDelegate.playing != playing ||
+        oldDelegate.palette != palette ||
         oldDelegate.waveHistoryHead != waveHistoryHead;
   }
 }

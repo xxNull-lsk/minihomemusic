@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minihomemusic_client/services/linux_window_controller.dart';
 import 'package:minihomemusic_client/theme.dart';
@@ -73,6 +74,32 @@ Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
 
 void main() {
   group('LinuxWindowFrame', () {
+    testWidgets(
+      'intercepts GTK close before the window can be destroyed',
+      (tester) async {
+        const channel = MethodChannel('window_manager');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final calls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'setPreventClose') {
+            calls.add('prevent:${call.arguments['isPreventClose']}');
+          } else if (call.method == 'close' || call.method == 'destroy') {
+            calls.add(call.method);
+          }
+          return false;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final controller = LinuxWindowController(listenToWindowEvents: true);
+        addTearDown(controller.dispose);
+        await controller.initialize();
+        await controller.close();
+        // The test binding cancels Flutter exit requests. Do not retry via GTK.
+        await controller.onWindowClose();
+        expect(calls, ['prevent:true', 'close']);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
     testWidgets(
       'floating top-right controls drive minimize, maximize, restore and close',
       (WidgetTester tester) async {

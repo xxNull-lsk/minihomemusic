@@ -4772,12 +4772,16 @@ class AppController extends ChangeNotifier {
     return text.isEmpty ? fallback : text;
   }
 
-  void prepareForExit() {
+  Future<void>? _exitCleanup;
+
+  Future<void> prepareForExit() => _exitCleanup ??= _prepareForExit();
+
+  Future<void> _prepareForExit() async {
     if (_disposed) return;
     _log.info(ClientLogCategory.lifecycle, '应用准备退出');
     _backgroundPlayback.setActionHandler(null);
-    unawaited(_backgroundPlayback.stop());
-    _reconnectTimer?.cancel();
+    _cancelEvents();
+    _invalidatePreparation();
     _progressTicker?.cancel();
     _progressTicker = null;
     _libraryReloadTimer?.cancel();
@@ -4786,20 +4790,22 @@ class AppController extends ChangeNotifier {
     _weatherRefreshTimer = null;
     _cacheStatsNotifyTimer?.cancel();
     _cacheStatsNotifyTimer = null;
-    _eventsSub?.cancel();
-    _enginePositionSub?.cancel();
-    _engineDurationSub?.cancel();
-    _engineCompleteSub?.cancel();
-    _engineSpectrumSub?.cancel();
-    unawaited(_localCore?.stop());
     final engine = _engine;
     _engine = null;
-    if (engine == null) return;
     if (engine is SoLoudAudioEngine) {
       engine.shutdownForExitSync();
-    } else {
-      unawaited(engine.dispose());
     }
+    await Future.wait<void>([
+      _backgroundPlayback.stop(),
+      ?_enginePositionSub?.cancel(),
+      ?_engineDurationSub?.cancel(),
+      ?_engineCompleteSub?.cancel(),
+      ?_engineSpectrumSub?.cancel(),
+      if (engine != null && engine is! SoLoudAudioEngine) engine.dispose(),
+      ?_cache?.close(),
+      ?_metaCache?.flush(),
+      ?_localCore?.stop(),
+    ]);
   }
 
   @override

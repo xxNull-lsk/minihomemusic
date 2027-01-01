@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:ui' show Size;
+import 'dart:ui' show AppExitType, Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// Edges of a frameless Linux window that can start a native resize drag.
@@ -93,6 +94,7 @@ class LinuxWindowController extends ChangeNotifier with WindowListener {
   bool _available = false;
   bool _isMaximized = false;
   bool _isFullScreen = false;
+  bool _exitRequested = false;
 
   /// Whether the frameless Linux window controls should replace system chrome.
   bool get available => _available;
@@ -123,6 +125,9 @@ class LinuxWindowController extends ChangeNotifier with WindowListener {
 
     if (_listenToWindowEvents) {
       windowManager.addListener(this);
+      // window_manager replaces Flutter's GTK delete-event handler. Keep the
+      // GL surface alive until Flutter has handled the application exit.
+      await windowManager.setPreventClose(true);
       await _refreshWindowState();
     }
     _available = true;
@@ -190,6 +195,17 @@ class LinuxWindowController extends ChangeNotifier with WindowListener {
     if (_isFullScreen == value) return;
     _isFullScreen = value;
     notifyListeners();
+  }
+
+  @override
+  Future<void> onWindowClose() async {
+    if (_exitRequested) return;
+    _exitRequested = true;
+    try {
+      await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
+    } finally {
+      _exitRequested = false;
+    }
   }
 
   @override

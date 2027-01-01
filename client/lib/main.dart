@@ -107,7 +107,7 @@ class _MiniHomeMusicAppState extends State<MiniHomeMusicApp>
       onExitRequested: () async {
         _log.info(ClientLogCategory.lifecycle, '应用退出请求');
         try {
-          _controller.prepareForExit();
+          await _controller.prepareForExit().timeout(const Duration(seconds: 5));
         } catch (e) {
           _log.warn(ClientLogCategory.lifecycle, '退出前清理失败: $e');
         }

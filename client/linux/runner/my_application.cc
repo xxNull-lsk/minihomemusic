@@ -210,6 +210,12 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  // Flutter quits GApplication without destroying the implicit view. Stop the
+  // raster thread while the view still owns its GL surface, before process
+  // teardown starts releasing Mesa and Skia resources.
+  g_signal_connect_object(application, "shutdown", G_CALLBACK(g_object_run_dispose),
+                          fl_view_get_engine(view), G_CONNECT_SWAPPED);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
