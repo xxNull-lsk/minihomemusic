@@ -64,6 +64,7 @@ type Server struct {
 	plugins       *plugins.Manager
 	voicePlugins  *voiceplugins.Manager
 	updateMgr     *updater.Manager
+	localMode     bool
 	audit         *auditlog.Store
 	auditArchives *auditlog.ArchiveManager
 	logArchiveMu  sync.Mutex
@@ -104,8 +105,19 @@ func (s *Server) SetLogSource(source func() string) {
 	s.mu.Unlock()
 }
 
+// Options tweaks server behaviour for embedded / local standalone mode.
+type Options struct {
+	LocalMode      bool
+	DisableUpdater bool
+}
+
 // New constructs the server and its dependencies.
 func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error) {
+	return NewWithOptions(cfg, version, logger, Options{})
+}
+
+// NewWithOptions constructs the server with optional embedded-mode behaviour.
+func NewWithOptions(cfg *config.Store, version string, logger *slog.Logger, opts Options) (*Server, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -133,16 +145,19 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 			logger.Info("启动时已自动升级内置语音插件", "id", info.ID, "name", info.Name, "version", info.Version)
 		}
 	}
-	updateHTTP, err := updater.NewHTTPClient(c.Proxy)
-	if err != nil {
-		return nil, err
+	var updateMgr *updater.Manager
+	if !opts.DisableUpdater {
+		updateHTTP, err := updater.NewHTTPClient(c.Proxy)
+		if err != nil {
+			return nil, err
+		}
+		updateMgr = updater.NewManager(updater.Options{
+			Client:         updater.NewClient(updateHTTP, "MiniHomeMusic/"+version),
+			CurrentVersion: version,
+			Logger:         logger,
+			ConfigPath:     cfg.Path(),
+		})
 	}
-	updateMgr := updater.NewManager(updater.Options{
-		Client:         updater.NewClient(updateHTTP, "MiniHomeMusic/"+version),
-		CurrentVersion: version,
-		Logger:         logger,
-		ConfigPath:     cfg.Path(),
-	})
 
 	deviceAdapter := xiaomiadapter.NewClient(filepath.Join(cfg.Dir(), ".mi.token"), logger)
 	deviceAdapter.SetCredentials(c.Account, c.Password, c.Cookie)
@@ -185,6 +200,7 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		plugins:       pluginMgr,
 		voicePlugins:  voicePluginMgr,
 		updateMgr:     updateMgr,
+		localMode:     opts.LocalMode,
 		audit:         auditStore,
 		auditArchives: auditArchives,
 		staticFS:      web.DistFS(),
@@ -194,9 +210,11 @@ func New(cfg *config.Store, version string, logger *slog.Logger) (*Server, error
 		streamSecret: streamSecret,
 	}
 	lib.SetOnChange(s.publishLibrary)
-	updateMgr.SetEventHook(func(event string, status updater.Status) {
-		s.recordUpdateEvent(event, status)
-	})
+	if updateMgr != nil {
+		updateMgr.SetEventHook(func(event string, status updater.Status) {
+			s.recordUpdateEvent(event, status)
+		})
+	}
 	p.SetOnUpdate(func(state player.State) {
 		s.broker.Publish("player", state)
 		s.auditPlaybackState(state)

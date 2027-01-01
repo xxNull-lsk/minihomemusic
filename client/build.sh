@@ -152,6 +152,39 @@ export PATH="$(dirname "$FLUTTER_BIN"):$PATH"
 export PUB_HOSTED_URL="${PUB_HOSTED_URL:-https://pub.flutter-io.cn}"
 export FLUTTER_STORAGE_BASE_URL="${FLUTTER_STORAGE_BASE_URL:-https://storage.flutter-io.cn}"
 
+find_npm() {
+  if command -v "${NPM:-npm}" >/dev/null 2>&1; then
+    command -v "${NPM:-npm}"
+    return 0
+  fi
+  local candidate
+  for candidate in "$HOME"/apps/nvm/versions/node/*/bin/npm "$HOME"/.nvm/versions/node/*/bin/npm /opt/homebrew/bin/npm /usr/local/bin/npm; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_web_dist() {
+  if [ -f "$ROOT_DIR/minihomemusic/web/dist/index.html" ]; then
+    return 0
+  fi
+  local npm_bin
+  npm_bin="$(find_npm || true)"
+  if [ -z "$npm_bin" ]; then
+    echo "缺少 minihomemusic/web/dist 且未找到 npm；请先运行 make -C minihomemusic web" >&2
+    exit 1
+  fi
+  echo "==> 构建内嵌网页资源（npm ci + build）"
+  (
+    cd "$ROOT_DIR/minihomemusic/web"
+    PATH="$(dirname "$npm_bin"):$PATH" "$npm_bin" ci --no-audit --no-fund
+    PATH="$(dirname "$npm_bin"):$PATH" "$npm_bin" run build
+  )
+}
+
 needs_linux_tools() {
   if ! command -v cmake >/dev/null 2>&1; then
     local candidate
@@ -236,6 +269,8 @@ for target in "${EXPANDED[@]}"; do
   esac
   built_targets+=("$target")
 done
+
+ensure_web_dist
 
 if [ "$SKIP_PUB" -eq 0 ]; then
   echo "==> flutter pub get"

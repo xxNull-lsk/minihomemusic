@@ -153,6 +153,20 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  Future<void> _connectLocal() async {
+    if (_busy) return;
+    _clearError();
+    setState(() => _busy = true);
+    try {
+      await widget.controller.connectLocal();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = _message(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _changeServer() async {
     if (_busy) return;
     setState(() {
@@ -205,10 +219,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   children: <Widget>[
                     Expanded(
                       flex: 46,
-                      child: _BrandPanel(
-                        controller: controller,
-                        wide: true,
-                      ),
+                      child: _BrandPanel(controller: controller, wide: true),
                     ),
                     Expanded(
                       flex: 54,
@@ -251,13 +262,70 @@ class _ConnectScreenState extends State<ConnectScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const PillBadge(
-                label: '连接音乐台',
-                icon: Icons.wifi_tethering_rounded,
+              PillBadge(
+                label: controller.isLocalMode ? '本机独立模式' : '连接音乐台',
+                icon: controller.isLocalMode
+                    ? Icons.offline_bolt_rounded
+                    : Icons.wifi_tethering_rounded,
               ),
               const SizedBox(height: 14),
-              Text('连接你的 MiniHomeMusic', style: pinDisplayStyle(context, size: 24)),
+              Text(
+                controller.isLocalMode ? '启动本机独立服务' : '连接你的 MiniHomeMusic',
+                style: pinDisplayStyle(context, size: 24),
+              ),
               const SizedBox(height: 8),
+              Text(
+                '无需单独部署服务器：完整曲库、在线搜歌、插件、语音和 AI 功能都在本机内嵌运行；也可以连接远程服务器。',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: context.appColors.muted,
+                  height: 1.55,
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _busy || controller.localStarting
+                    ? null
+                    : _connectLocal,
+                icon: controller.localStarting
+                    ? SizedBox(
+                        width: 17,
+                        height: 17,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: context.appColors.ink,
+                        ),
+                      )
+                    : const Icon(Icons.offline_bolt_rounded, size: 19),
+                label: Text(
+                  controller.localStarting
+                      ? '正在启动本机服务…'
+                      : (controller.isLocalMode ? '重试启动本机模式' : '使用本机独立模式'),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: <Widget>[
+                  Expanded(child: Divider(color: context.appColors.line)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(
+                      '或连接远程服务器',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: context.appColors.mutedLight,
+                      ),
+                    ),
+                  ),
+                  Expanded(child: Divider(color: context.appColors.line)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '连接你的远程 MiniHomeMusic',
+                style: pinDisplayStyle(context, size: 21),
+              ),
+              const SizedBox(height: 6),
               Text(
                 '输入运行 MiniHomeMusic 服务的地址。局域网内可直接填 IP 与端口；公网访问请使用 HTTPS 反向代理地址。',
                 style: TextStyle(
@@ -377,7 +445,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       avatar: Icon(
                         lan ? Icons.lan_rounded : Icons.public_rounded,
                         size: 15,
-                        color: lan ? context.appColors.jade : context.appColors.amberDeep,
+                        color: lan
+                            ? context.appColors.jade
+                            : context.appColors.amberDeep,
                       ),
                       label: Text(lan ? '局域网' : '公网'),
                       visualDensity: VisualDensity.compact,
@@ -592,9 +662,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                configured
-                    ? '管理员账号保存在服务端，请妥善保管；连续输错密码可能会被暂时限制登录。'
-                    : '首次初始化仅允许局域网访问；完成后即可在多端登录使用。',
+                widget.controller.isLocalMode
+                    ? '本机独立模式使用内嵌服务账号；可在「后台管理 → 访问与维护」查看本机管理员账号密码或修改密码。'
+                    : (configured
+                          ? '管理员账号保存在服务端，请妥善保管；连续输错密码可能会被暂时限制登录。'
+                          : '首次初始化仅允许局域网访问；完成后即可在多端登录使用。'),
                 style: TextStyle(
                   fontSize: 11.5,
                   color: context.appColors.mutedLight,
@@ -689,7 +761,9 @@ class _BrandPanel extends StatelessWidget {
                 PillBadge(
                   label: 'Android · iOS · 桌面客户端',
                   icon: Icons.devices_rounded,
-                  foreground: colors.isLiquidGlass ? Colors.white : colors.amber,
+                  foreground: colors.isLiquidGlass
+                      ? Colors.white
+                      : colors.amber,
                   background: colors.isLiquidGlass
                       ? Colors.white.withValues(alpha: 0.18)
                       : colors.amber.withValues(alpha: 0.16),

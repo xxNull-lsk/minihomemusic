@@ -5,6 +5,30 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val mhmCoreJniDir = layout.buildDirectory.dir("generated/mhmcoreJniLibs")
+val mhmRepoRoot = rootProject.projectDir.parentFile.parentFile
+val buildMhmCore by tasks.registering(Exec::class) {
+    workingDir = mhmRepoRoot
+    commandLine(
+        "bash",
+        File(rootProject.projectDir.parentFile, "scripts/build_go_core.sh").absolutePath,
+        "android",
+        mhmCoreJniDir.get().asFile.absolutePath,
+    )
+    inputs.dir(File(mhmRepoRoot, "minihomemusic/internal"))
+    inputs.dir(File(mhmRepoRoot, "minihomemusic/cmd"))
+    inputs.dir(File(mhmRepoRoot, "minihomemusic/web/dist"))
+    inputs.files(
+        File(mhmRepoRoot, "minihomemusic/main.go"),
+        File(mhmRepoRoot, "minihomemusic/go.mod"),
+        File(mhmRepoRoot, "minihomemusic/go.sum"),
+    )
+    outputs.dir(mhmCoreJniDir)
+}
+tasks.named("preBuild") {
+    dependsOn(buildMhmCore)
+}
+
 android {
     namespace = "com.minihomemusic.client"
     compileSdk = flutter.compileSdkVersion
@@ -28,6 +52,12 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(mhmCoreJniDir)
+        }
     }
 
     buildTypes {

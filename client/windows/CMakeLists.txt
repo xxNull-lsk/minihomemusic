@@ -52,6 +52,25 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+# Embedded Go core (DLL) used by local standalone mode. Building it requires
+# bash (Git Bash / MSYS2) and a mingw-w64 gcc toolchain for cgo.
+find_program(MHM_BASH bash)
+if(NOT MHM_BASH)
+  find_program(MHM_BASH bash PATHS
+    "C:/Program Files/Git/bin" "C:/Program Files/Git/usr/bin"
+    "C:/msys64/usr/bin" "C:/msys64/mingw64/bin")
+endif()
+if(NOT MHM_BASH)
+  message(FATAL_ERROR "未找到 bash（Git Bash 或 MSYS2），构建 Windows 内嵌 Go 核心需要 bash + mingw-w64 gcc")
+endif()
+set(MHM_CORE_LIB "${CMAKE_BINARY_DIR}/libmhmcore.dll")
+add_custom_target(mhm_core ALL
+  COMMAND "${MHM_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/build_go_core.sh" desktop "${MHM_CORE_LIB}"
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+  COMMENT "Building embedded MiniHomeMusic Go core"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} mhm_core)
+
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
@@ -79,6 +98,9 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
   COMPONENT Runtime)
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+
+install(FILES "${MHM_CORE_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 if(PLUGIN_BUNDLED_LIBRARIES)

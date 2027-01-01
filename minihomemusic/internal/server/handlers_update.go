@@ -16,10 +16,18 @@ import (
 
 const updateCheckTimeout = 35 * time.Second
 
+func (s *Server) writeUpdateUnavailable(w http.ResponseWriter) {
+	if s.localMode {
+		writeError(w, http.StatusConflict, "本机独立模式不支持服务器升级，请更新客户端应用")
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "升级服务不可用")
+}
+
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	if s.updateMgr == nil {
 		s.logger.Warn("检查更新失败：升级服务不可用")
-		writeError(w, http.StatusServiceUnavailable, "升级服务不可用")
+		s.writeUpdateUnavailable(w)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), updateCheckTimeout)
@@ -99,7 +107,7 @@ func (s *Server) recordUpdateEvent(event string, status updater.Status) {
 func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	if s.updateMgr == nil {
 		s.logger.Warn("开始升级失败：升级服务不可用")
-		writeError(w, http.StatusServiceUnavailable, "升级服务不可用")
+		s.writeUpdateUnavailable(w)
 		return
 	}
 	if err := s.updateMgr.Start(s.cfg.Get().UpgradeURL); err != nil {
@@ -131,7 +139,7 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	if s.updateMgr == nil {
-		writeError(w, http.StatusServiceUnavailable, "升级服务不可用")
+		s.writeUpdateUnavailable(w)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.updateMgr.Status())
@@ -140,7 +148,7 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateUpload(w http.ResponseWriter, r *http.Request) {
 	if s.updateMgr == nil {
 		s.logger.Warn("上传升级失败：升级服务不可用")
-		writeError(w, http.StatusServiceUnavailable, "升级服务不可用")
+		s.writeUpdateUnavailable(w)
 		return
 	}
 	if s.updateMgr.Busy() {

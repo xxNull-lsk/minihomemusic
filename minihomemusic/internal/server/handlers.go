@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,14 +53,16 @@ type settingsDTO struct {
 }
 
 type systemInfoDTO struct {
-	Version       string    `json:"version"`
-	Port          int       `json:"port"`
-	Bind          string    `json:"bind"`
-	ConfigPath    string    `json:"config_path"`
-	MusicPath     string    `json:"music_path"`
-	LANURLs       []string  `json:"lan_urls"`
-	StartedAt     time.Time `json:"started_at"`
-	UptimeSeconds int64     `json:"uptime_seconds"`
+	Version         string    `json:"version"`
+	Port            int       `json:"port"`
+	Bind            string    `json:"bind"`
+	ConfigPath      string    `json:"config_path"`
+	MusicPath       string    `json:"music_path"`
+	LANURLs         []string  `json:"lan_urls"`
+	StartedAt       time.Time `json:"started_at"`
+	UptimeSeconds   int64     `json:"uptime_seconds"`
+	LocalMode       bool      `json:"local_mode"`
+	UpdateSupported bool      `json:"update_supported"`
 }
 
 type libraryEvent struct {
@@ -115,16 +118,33 @@ func settingsFromConfig(c config.Config) settingsDTO {
 
 func (s *Server) systemInfo() systemInfoDTO {
 	c := s.cfg.Get()
-	return systemInfoDTO{
-		Version:       s.version,
-		Port:          c.Port,
-		Bind:          c.Bind,
-		ConfigPath:    s.cfg.Path(),
-		MusicPath:     s.cfg.MusicDir(),
-		LANURLs:       lanURLs(c.Port),
-		StartedAt:     s.started,
-		UptimeSeconds: int64(time.Since(s.started).Seconds()),
+	urls := []string{}
+	if !isLoopbackBind(c.Bind) {
+		urls = lanURLs(c.Port)
 	}
+	return systemInfoDTO{
+		Version:         s.version,
+		Port:            c.Port,
+		Bind:            c.Bind,
+		ConfigPath:      s.cfg.Path(),
+		MusicPath:       s.cfg.MusicDir(),
+		LANURLs:         urls,
+		StartedAt:       s.started,
+		UptimeSeconds:   int64(time.Since(s.started).Seconds()),
+		LocalMode:       s.localMode,
+		UpdateSupported: s.updateMgr != nil,
+	}
+}
+
+func isLoopbackBind(bind string) bool {
+	host := strings.TrimSpace(bind)
+	if host == "" {
+		return false
+	}
+	if parsed := net.ParseIP(strings.Trim(host, "[]")); parsed != nil {
+		return parsed.IsLoopback()
+	}
+	return strings.EqualFold(host, "localhost")
 }
 
 func (s *Server) setDeviceError(message string) {
@@ -250,7 +270,13 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"library":             libraryEvent{Status: lib.Status(), Playlists: lib.Playlists()},
 		"favorites":           favorites,
 		"player":              playerState,
-		"capabilities":        map[string]any{"online_sources": []string{online.SourceNetease}, "musicfree_plugins": true},
+		"local_mode":          s.localMode,
+		"capabilities": map[string]any{
+			"online_sources":    []string{online.SourceNetease},
+			"musicfree_plugins": true,
+			"server_update":     s.updateMgr != nil,
+			"local_mode":        s.localMode,
+		},
 	})
 }
 

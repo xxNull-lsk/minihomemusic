@@ -17,6 +17,7 @@ import '../services/audio_diagnostics.dart';
 import '../services/audio_engine.dart';
 import '../services/background_playback.dart';
 import '../services/client_log.dart';
+import '../services/local_core.dart';
 import '../services/offline_cache.dart';
 import '../services/weather_background.dart';
 import '../theme.dart';
@@ -48,6 +49,8 @@ class AppController extends ChangeNotifier {
     BackgroundPlaybackService? backgroundPlayback,
     ClientLogService? logger,
     WeatherBackgroundService? weatherService,
+    LocalCoreLauncher? localCore,
+    LocalCorePathProvider? localCorePathsProvider,
     bool autoLoadWeather = true,
   }) : _log = logger ?? ClientLogService.instance,
        _preferencesLoader = preferencesLoader ?? SharedPreferences.getInstance,
@@ -64,11 +67,18 @@ class AppController extends ChangeNotifier {
            createBackgroundPlaybackService(logger: logger),
        _weatherService =
            weatherService ?? WeatherBackgroundService(logger: logger),
+       _localCore = localCore,
+       _localCorePathsProvider =
+           localCorePathsProvider ?? LocalCoreService.defaultPaths,
        _autoLoadWeather = autoLoadWeather {
     _backgroundPlayback.setActionHandler(_handleBackgroundPlaybackAction);
   }
 
   static const _kServerUrl = 'mhm_server_url';
+  static const _kRunMode = 'mhm_run_mode';
+  static const _kLocalUsername = 'mhm_local_username';
+  static const _kLocalPassword = 'mhm_local_password';
+  static const int _kLocalPreferredPort = 18090;
   static const _kCookie = 'mhm_session_cookie';
   static const _kCsrf = 'mhm_csrf_token';
   static const _kUsername = 'mhm_last_username';
@@ -98,6 +108,8 @@ class AppController extends ChangeNotifier {
   final CacheDirectoryProvider _cacheDirectoryProvider;
   final BackgroundPlaybackService _backgroundPlayback;
   final WeatherBackgroundService _weatherService;
+  final LocalCorePathProvider _localCorePathsProvider;
+  LocalCoreLauncher? _localCore;
   final bool _autoLoadWeather;
 
   ClientLogService get clientLogs => _log;
@@ -106,7 +118,8 @@ class AppController extends ChangeNotifier {
   ApiClient? _api;
   AudioCache? _cache;
   OfflineMetadataCache? _metaCache;
-  final Map<String, Future<String?>> _coverFetches = <String, Future<String?>>{};
+  final Map<String, Future<String?>> _coverFetches =
+      <String, Future<String?>>{};
   final Set<String> _autoMetadataFetches = <String>{};
   Timer? _cacheStatsNotifyTimer;
   AudioEngine? _engine;
@@ -130,6 +143,7 @@ class AppController extends ChangeNotifier {
   AppStage _stage = AppStage.booting;
   String? _bootError;
   String _savedServerUrl = '';
+  String _localBaseUrl = '';
   String _savedCookie = '';
   String _savedCsrf = '';
   String _lastUsername = '';
@@ -184,6 +198,19 @@ class AppController extends ChangeNotifier {
   bool _offlineMode = false;
   bool _offlineResyncPending = false;
 
+  // Embedded local-core state.
+  bool _localMode = false;
+  bool _localCoreRunning = false;
+  bool _localStarting = false;
+  bool _localAutoLoginFailed = false;
+  int? _localPort;
+  String? _localCoreError;
+  String _localListenHost = '127.0.0.1';
+  LocalCorePaths? _localPaths;
+  String _localUsernameValue = '';
+  String _localPasswordValue = '';
+  bool _cacheNamespaceLocal = false;
+
   // Local playback / cache state.
   String? _loadedKey;
   String? _loadedPath;
@@ -210,6 +237,7 @@ class AppController extends ChangeNotifier {
   int _volumeSeq = 0;
   int _lastNonZeroVolume = 70;
   bool _handlingUnauthorized = false;
+  bool _localReauthInProgress = false;
   bool _cacheClearing = false;
   bool _disposed = false;
   bool _backgroundPlaybackActive = false;
@@ -221,8 +249,21 @@ class AppController extends ChangeNotifier {
 
   AppStage get stage => _stage;
   String? get bootError => _bootError;
-  String get savedServerUrl => _savedServerUrl;
+  String get savedServerUrl => _localMode ? _localBaseUrl : _savedServerUrl;
   String get lastUsername => _lastUsername;
+  bool get isLocalMode => _localMode;
+  bool get localCoreRunning => _localCoreRunning;
+  bool get localStarting => _localStarting;
+  bool get localAutoLoginFailed => _localAutoLoginFailed;
+  String? get localCoreError => _localCoreError;
+  String get localListenHost => _localListenHost;
+  LocalCorePaths? get localPaths => _localPaths;
+  String get localAccountUsername =>
+      _localUsernameValue.isEmpty ? 'admin' : _localUsernameValue;
+  String get localAccountPassword => _localPasswordValue;
+  bool get serverUpdateSupported =>
+      !_localMode &&
+      (_bootstrap?.serverUpdateSupported ?? _system.updateSupported);
   AppThemeId get themeId => _themeId;
   AppHueId get hueId => _hueId;
   bool get weatherBackgroundEnabled => _weatherBackgroundEnabled;
@@ -232,7 +273,8 @@ class AppController extends ChangeNotifier {
   bool get isLan => _authStatus?.lan ?? _bootstrapLan;
   Bootstrap? get bootstrap => _bootstrap;
   bool get bound => _bound && _bootstrapLan;
-  bool get canUseSpeaker => isLan && bound;
+  bool get localLanEnabled => !_localMode || _localListenHost == '0.0.0.0';
+  bool get canUseSpeaker => isLan && bound && localLanEnabled;
   bool get realtimeConnected => _realtimeConnected;
   bool get realtimeEverConnected => _realtimeEverConnected;
   String get version => _version;
@@ -651,8 +693,7 @@ class AppController extends ChangeNotifier {
       }
       final storedTheme = AppThemeId.fromStorage(_prefs?.getString(_kTheme));
       final storedHue = AppHueId.fromStorage(_prefs?.getString(_kHue));
-      _weatherBackgroundEnabled =
-          _prefs?.getBool(_kWeatherBackground) ?? true;
+      _weatherBackgroundEnabled = _prefs?.getBool(_kWeatherBackground) ?? true;
       _weather = _weatherService.cached(_prefs);
       if (storedTheme != _themeId || storedHue != _hueId) {
         _themeId = storedTheme;
@@ -661,20 +702,20 @@ class AppController extends ChangeNotifier {
       }
       if (_weatherBackgroundEnabled && _autoLoadWeather) {
         unawaited(refreshWeather());
-        _weatherRefreshTimer ??= Timer.periodic(
-          const Duration(minutes: 30),
-          (_) {
-            if (!_disposed && _weatherBackgroundEnabled) {
-              unawaited(refreshWeather(force: true));
-            }
-          },
-        );
+        _weatherRefreshTimer ??= Timer.periodic(const Duration(minutes: 30), (
+          _,
+        ) {
+          if (!_disposed && _weatherBackgroundEnabled) {
+            unawaited(refreshWeather(force: true));
+          }
+        });
       }
       _log.debug(
         ClientLogCategory.app,
         '已读取本地配置',
         fields: <String, Object?>{
           'server': _savedServerUrl.isEmpty ? '' : _savedServerUrl,
+          'run_mode': _prefs?.getString(_kRunMode) ?? '',
           'has_session': _savedCookie.isNotEmpty,
           'cache_limit_bytes': _cacheLimitBytes,
           'theme': _themeId.storageValue,
@@ -682,8 +723,34 @@ class AppController extends ChangeNotifier {
         },
       );
 
+      final storedMode = _prefs?.getString(_kRunMode) ?? '';
+      if (storedMode == 'local') {
+        _localMode = true;
+      }
+
       await _initializeAudioServices();
+      _cacheNamespaceLocal = _localMode;
       _applyLocalSnapshot();
+
+      if (storedMode == 'local') {
+        _log.info(ClientLogCategory.lifecycle, '启动本机独立模式');
+        try {
+          await _startLocalCore();
+          await _openLocalConnection(autoLogin: true);
+        } catch (e, stackTrace) {
+          _log.error(
+            ClientLogCategory.app,
+            '本机独立模式启动失败: $e',
+            fields: <String, Object?>{'stack': stackTrace.toString()},
+          );
+          _logLocalCoreLogs();
+          _localCoreError = _errorMessage(e, '启动本机服务失败');
+          _bootError = _localCoreError;
+          _stage = AppStage.needServer;
+          notifyListeners();
+        }
+        return;
+      }
 
       if (_savedServerUrl.isEmpty) {
         _log.info(ClientLogCategory.lifecycle, '尚未配置服务器地址，等待用户连接');
@@ -736,10 +803,30 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<Directory> _resolveCacheDirectory() async {
+    final base = await _cacheDirectoryProvider();
+    if (!_localMode) return base;
+    return Directory(p.join(base.path, 'local'));
+  }
+
+  Future<void> _reinitializeCacheForMode() async {
+    if (_cache == null && _metaCache == null) {
+      _cacheNamespaceLocal = _localMode;
+      return;
+    }
+    try {
+      await _metaCache?.flush();
+    } catch (_) {}
+    _cache = null;
+    _metaCache = null;
+    await _initializeAudioServices();
+    _cacheNamespaceLocal = _localMode;
+  }
+
   Future<void> _initializeAudioServices() async {
     if (_cache == null) {
       try {
-        final dir = await _cacheDirectoryProvider();
+        final dir = await _resolveCacheDirectory();
         _cacheClient ??= http.Client();
         _cache = await AudioCache.open(
           directoryPath: dir.path,
@@ -771,7 +858,7 @@ class AppController extends ChangeNotifier {
     }
     if (_metaCache == null) {
       try {
-        final dir = await _cacheDirectoryProvider();
+        final dir = await _resolveCacheDirectory();
         _metaCache = await OfflineMetadataCache.open(
           directoryPath: p.join(dir.path, 'metadata'),
           logger: _log,
@@ -808,6 +895,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _handleSessionChanged(String cookie, String csrf) {
+    if (_localMode) return;
     _savedCookie = cookie;
     _savedCsrf = csrf;
     final prefs = _prefs;
@@ -816,8 +904,278 @@ class AppController extends ChangeNotifier {
     unawaited(prefs.setString(_kCsrf, csrf));
   }
 
+  static String _generateLocalPassword() {
+    const chars =
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    final random = Random.secure();
+    return List<String>.generate(
+      32,
+      (_) => chars[random.nextInt(chars.length)],
+    ).join();
+  }
+
+  Future<(String, String)> _ensureLocalCredentials() async {
+    if (_localPasswordValue.isNotEmpty) {
+      return (
+        _localUsernameValue.isEmpty ? 'admin' : _localUsernameValue,
+        _localPasswordValue,
+      );
+    }
+    final prefs = _prefs;
+    var username = (prefs?.getString(_kLocalUsername) ?? '').trim();
+    if (username.isEmpty) username = 'admin';
+    var password = prefs?.getString(_kLocalPassword) ?? '';
+    if (password.isEmpty) {
+      password = _generateLocalPassword();
+      await prefs?.setString(_kLocalUsername, username);
+      await prefs?.setString(_kLocalPassword, password);
+    }
+    _localUsernameValue = username;
+    _localPasswordValue = password;
+    return (username, password);
+  }
+
+  /// Updates the remembered local web/admin credentials after a successful
+  /// password or username change so the next launch can auto-login.
+  Future<void> updateLocalCredentials({
+    String? username,
+    String? password,
+  }) async {
+    if (!_localMode) return;
+    if (username != null && username.trim().isNotEmpty) {
+      _localUsernameValue = username.trim();
+      await _prefs?.setString(_kLocalUsername, _localUsernameValue);
+    }
+    if (password != null && password.isNotEmpty) {
+      _localPasswordValue = password;
+      await _prefs?.setString(_kLocalPassword, _localPasswordValue);
+    }
+  }
+
+  void _logLocalCoreLogs() {
+    try {
+      final text = _localCore?.logs() ?? '';
+      if (text.trim().isEmpty) return;
+      final tail = text.length > 4000
+          ? text.substring(text.length - 4000)
+          : text;
+      _log.error(ClientLogCategory.app, '内嵌服务日志末尾: $tail');
+    } catch (_) {}
+  }
+
+  Future<void> _startLocalCore() async {
+    if (_localCoreRunning && _localPort != null) return;
+    _localStarting = true;
+    _localCoreError = null;
+    if (!_disposed) notifyListeners();
+    try {
+      final paths = await _localCorePathsProvider();
+      _localPaths = paths;
+      final creds = await _ensureLocalCredentials();
+      final core = _localCore ??= LocalCoreService(logger: _log);
+      LocalCoreOptions optionsFor(int port) => LocalCoreOptions(
+        configPath: paths.configPath,
+        dataDir: paths.dataDir,
+        version: kClientVersion,
+        localUsername: creds.$1,
+        localPassword: creds.$2,
+        listenHost: _localListenHost,
+        listenPort: port,
+      );
+      int port;
+      try {
+        port = await core.start(optionsFor(_kLocalPreferredPort));
+      } catch (e) {
+        _log.warn(
+          ClientLogCategory.app,
+          '内嵌服务首选端口 $_kLocalPreferredPort 不可用，改用随机端口: $e',
+        );
+        port = await core.start(optionsFor(0));
+      }
+      _localPort = port;
+      _localCoreRunning = true;
+      _localCoreError = null;
+    } catch (e) {
+      _localCoreRunning = false;
+      _localPort = null;
+      _localCoreError = _errorMessage(e, '内嵌服务启动失败');
+      rethrow;
+    } finally {
+      _localStarting = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _openLocalConnection({required bool autoLogin}) async {
+    final port = _localPort;
+    if (port == null) {
+      throw LocalCoreException('内嵌服务尚未启动');
+    }
+    final base = 'http://127.0.0.1:$port';
+    _localBaseUrl = base;
+    _api?.close();
+    final api = ApiClient(
+      baseUrl: base,
+      client: _apiClientFactory(),
+      sseClientFactory: _sseClientFactory,
+      logger: _log,
+      onUnauthorized: _handleUnauthorized,
+      onSessionChanged: _handleSessionChanged,
+    );
+    _api = api;
+    var status = await api.authStatus();
+    _authStatus = status;
+    _localAutoLoginFailed = false;
+    if (!status.authenticated && autoLogin) {
+      final creds = await _ensureLocalCredentials();
+      try {
+        status = await api.login(creds.$1, creds.$2);
+        _authStatus = status;
+        _lastUsername = creds.$1;
+      } on ApiError catch (e) {
+        if (e.status == 401 || e.status == 429) {
+          _localAutoLoginFailed = true;
+        } else {
+          rethrow;
+        }
+      }
+    }
+    _log.info(
+      ClientLogCategory.auth,
+      '本机内嵌服务连接完成',
+      fields: <String, Object?>{
+        'port': port,
+        'authenticated': _authStatus?.authenticated ?? false,
+        'auto_login_failed': _localAutoLoginFailed,
+      },
+    );
+    if (_authStatus?.authenticated == true) {
+      await _enterApp();
+    } else {
+      _stage = AppStage.needAuth;
+      _bootError = _localAutoLoginFailed
+          ? '本机账号密码可能已在后台修改，请重新输入本机管理员密码登录'
+          : null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> connectLocal() async {
+    if (_localStarting) return;
+    _log.info(ClientLogCategory.auth, '选择本机独立模式');
+    _bootError = null;
+    _localCoreError = null;
+    final wasLocalNamespace = _cacheNamespaceLocal;
+    _localMode = true;
+    await _prefs?.setString(_kRunMode, 'local');
+    _cancelEvents();
+    _stopLocalPlayback(resetState: true);
+    _api?.close();
+    _api = null;
+    if (!wasLocalNamespace) {
+      _resetBootData();
+      await _reinitializeCacheForMode();
+      _applyLocalSnapshot();
+    }
+    notifyListeners();
+    try {
+      await _startLocalCore();
+      await _openLocalConnection(autoLogin: true);
+    } catch (e, stackTrace) {
+      _log.error(
+        ClientLogCategory.app,
+        '启动本机独立模式失败: ${_errorMessage(e, '启动本机服务失败')}',
+        fields: <String, Object?>{'stack': stackTrace.toString()},
+      );
+      _logLocalCoreLogs();
+      _localCoreError = _errorMessage(e, '启动本机服务失败');
+      _bootError = _localCoreError;
+      _stage = AppStage.needServer;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> _stopLocalCoreAndClear() async {
+    _cancelEvents();
+    final api = _api;
+    if (api != null) {
+      try {
+        await api.logout();
+      } catch (e) {
+        _log.debug(ClientLogCategory.auth, '本机退出登录失败，继续停止内嵌服务: $e');
+      }
+      api.close();
+    }
+    _api = null;
+    final core = _localCore;
+    if (core != null) {
+      try {
+        await core.stop();
+      } catch (e) {
+        _log.warn(ClientLogCategory.app, '停止内嵌服务异常: $e');
+      }
+    }
+    _localCoreRunning = false;
+    _localPort = null;
+    _localBaseUrl = '';
+    _localAutoLoginFailed = false;
+  }
+
+  /// Switches the embedded core listen host (127.0.0.1 for local playback,
+  /// 0.0.0.0 when LAN web access or Xiaomi speakers are needed).
+  Future<void> setLocalListenHost(String host) async {
+    final normalized = host.trim().isEmpty ? '127.0.0.1' : host.trim();
+    if (_localListenHost == normalized) return;
+    final previous = _localListenHost;
+    _localListenHost = normalized;
+    if (!_localMode) return;
+    try {
+      await _restartLocalCore();
+      if (normalized == '0.0.0.0' &&
+          _settings.hostname.trim().isEmpty &&
+          _system.lanUrls.isNotEmpty) {
+        try {
+          await patchSettings(<String, dynamic>{
+            'hostname': _system.lanUrls.first,
+          });
+        } catch (e) {
+          _log.warn(ClientLogCategory.app, '自动设置音箱推流主机地址失败: $e');
+        }
+      }
+    } catch (e) {
+      _localListenHost = previous;
+      try {
+        await _restartLocalCore();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<void> _restartLocalCore() async {
+    _stopLocalPlayback(resetState: true);
+    await _stopLocalCoreAndClear();
+    _stage = AppStage.booting;
+    notifyListeners();
+    await _startLocalCore();
+    await _openLocalConnection(autoLogin: true);
+  }
+
   Future<AuthStatus> connectToServer(String rawUrl) async {
     final normalized = ApiClient.normalizeBaseUrl(rawUrl);
+    final needsRemoteCache = _localMode || _cacheNamespaceLocal;
+    if (_localMode) {
+      _log.info(ClientLogCategory.auth, '退出本机独立模式，切换到远程服务器');
+      _stopLocalPlayback(resetState: true);
+      await _stopLocalCoreAndClear();
+      _localMode = false;
+      _localAutoLoginFailed = false;
+      await _prefs?.setString(_kRunMode, 'remote');
+    }
+    if (needsRemoteCache) {
+      _resetBootData();
+      await _reinitializeCacheForMode();
+    }
     _log.info(
       ClientLogCategory.auth,
       '开始连接服务器',
@@ -914,6 +1272,13 @@ class AppController extends ChangeNotifier {
       _authStatus = status;
       _lastUsername = username.trim();
       await _prefs?.setString(_kUsername, _lastUsername);
+      if (_localMode) {
+        _localUsernameValue = username.trim();
+        _localPasswordValue = password;
+        _localAutoLoginFailed = false;
+        await _prefs?.setString(_kLocalUsername, _localUsernameValue);
+        await _prefs?.setString(_kLocalPassword, _localPasswordValue);
+      }
       _log.info(
         ClientLogCategory.auth,
         '登录成功',
@@ -943,6 +1308,12 @@ class AppController extends ChangeNotifier {
       _authStatus = status;
       _lastUsername = username.trim();
       await _prefs?.setString(_kUsername, _lastUsername);
+      if (_localMode) {
+        _localUsernameValue = username.trim();
+        _localPasswordValue = password;
+        await _prefs?.setString(_kLocalUsername, _localUsernameValue);
+        await _prefs?.setString(_kLocalPassword, _localPasswordValue);
+      }
       _log.info(
         ClientLogCategory.auth,
         '管理员账号创建成功',
@@ -1090,7 +1461,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _persistPlaylistTracks(String playlistId, List<Track> tracks) async {
+  Future<void> _persistPlaylistTracks(
+    String playlistId,
+    List<Track> tracks,
+  ) async {
     final meta = _metaCache;
     if (meta == null) return;
     try {
@@ -1204,6 +1578,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (_localMode) {
+      await disconnectServer();
+      _emitToast('已退出本机独立模式');
+      return;
+    }
     final api = _api;
     if (api != null) {
       try {
@@ -1237,6 +1616,18 @@ class AppController extends ChangeNotifier {
         api.clearSession();
       }
     }
+    if (_localMode) {
+      _cancelEvents();
+      _stopLocalPlayback(resetState: true);
+      _resetBootData();
+      _authStatus = null;
+      _stage = AppStage.needAuth;
+      _bootError = null;
+      _log.info(ClientLogCategory.auth, '已退出全部本机会话');
+      notifyListeners();
+      await _reattemptLocalAutoLogin();
+      return;
+    }
     _cancelEvents();
     _stopLocalPlayback(resetState: true);
     _resetBootData();
@@ -1252,6 +1643,19 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> disconnectServer() async {
+    if (_localMode) {
+      _stopLocalPlayback(resetState: true);
+      await _stopLocalCoreAndClear();
+      _localMode = false;
+      _resetBootData();
+      _authStatus = null;
+      _stage = AppStage.needServer;
+      _bootError = null;
+      await _prefs?.setString(_kRunMode, '');
+      _log.info(ClientLogCategory.auth, '已退出本机独立模式');
+      notifyListeners();
+      return;
+    }
     final api = _api;
     if (api != null) {
       try {
@@ -1275,6 +1679,7 @@ class AppController extends ChangeNotifier {
     await _prefs?.setString(_kServerUrl, '');
     await _prefs?.setString(_kCookie, '');
     await _prefs?.setString(_kCsrf, '');
+    await _prefs?.setString(_kRunMode, '');
     _log.info(ClientLogCategory.auth, '已断开服务器连接');
     notifyListeners();
   }
@@ -1316,6 +1721,7 @@ class AppController extends ChangeNotifier {
 
   void _handleUnauthorized() {
     if (_handlingUnauthorized || _disposed) return;
+    if (_localMode && _localReauthInProgress) return;
     _handlingUnauthorized = true;
     try {
       _cancelEvents();
@@ -1325,13 +1731,45 @@ class AppController extends ChangeNotifier {
           (_authStatus ??
                   const AuthStatus(configured: true, authenticated: false))
               .copyWith(authenticated: false, clearSession: true);
+      if (_localMode && !_localAutoLoginFailed) {
+        _log.warn(ClientLogCategory.auth, '本机登录状态已失效，尝试自动重新登录');
+        unawaited(_reattemptLocalAutoLogin());
+        return;
+      }
       _stage = AppStage.needAuth;
-      _bootError = null;
+      _bootError = _localMode ? '本机账号密码可能已在后台修改，请重新输入本机管理员密码登录' : null;
       _log.warn(ClientLogCategory.auth, '登录状态已失效，已清除本地会话');
       _emitToast('登录状态已失效，请重新登录', error: true);
       notifyListeners();
     } finally {
       _handlingUnauthorized = false;
+    }
+  }
+
+  Future<void> _reattemptLocalAutoLogin() async {
+    if (!_localMode || _localReauthInProgress) return;
+    final api = _api;
+    if (api == null) return;
+    _localReauthInProgress = true;
+    try {
+      final creds = await _ensureLocalCredentials();
+      final status = await api.login(creds.$1, creds.$2);
+      if (_disposed || _api != api) return;
+      _authStatus = status;
+      _lastUsername = creds.$1;
+      _localAutoLoginFailed = false;
+      _bootError = null;
+      await _enterApp();
+      _log.info(ClientLogCategory.auth, '本机会话已自动重新登录');
+    } catch (e) {
+      if (_disposed) return;
+      _localAutoLoginFailed = true;
+      _stage = AppStage.needAuth;
+      _bootError = '本机账号密码可能已在后台修改，请重新输入本机管理员密码登录';
+      _log.warn(ClientLogCategory.auth, '本机自动重新登录失败: $e');
+      notifyListeners();
+    } finally {
+      _localReauthInProgress = false;
     }
   }
 
@@ -1422,10 +1860,7 @@ class AppController extends ChangeNotifier {
     }
     if (!_offlineMode && !_disposed) {
       _offlineMode = true;
-      _log.warn(
-        ClientLogCategory.network,
-        '实时连接已断开，切换到离线播放模式（仅可播放已完整缓存的歌曲）',
-      );
+      _log.warn(ClientLogCategory.network, '实时连接已断开，切换到离线播放模式（仅可播放已完整缓存的歌曲）');
       notifyListeners();
     }
     if (_reconnectTimer != null) return;
@@ -2013,10 +2448,7 @@ class AppController extends ChangeNotifier {
           '在线搜索部分来源失败: ${response.warnings.join('；')}',
           fields: <String, Object?>{'query': text, 'source': _searchSource},
         );
-        _emitToast(
-          '部分来源搜索失败：${response.warnings.join('；')}',
-          error: true,
-        );
+        _emitToast('部分来源搜索失败：${response.warnings.join('；')}', error: true);
       }
     } catch (e) {
       if (seq != _searchRequestSeq) return;
@@ -2168,7 +2600,9 @@ class AppController extends ChangeNotifier {
     if (!next.queueProvided) {
       next = next.copyWith(queue: previous.queue, queueProvided: true);
     }
-    final previousQueueKey = previous.queue.map((track) => track.id).join('\u0000');
+    final previousQueueKey = previous.queue
+        .map((track) => track.id)
+        .join('\u0000');
     final nextQueueKey = next.queue.map((track) => track.id).join('\u0000');
     _player = next;
     if (previousQueueKey != nextQueueKey) {
@@ -2224,7 +2658,9 @@ class AppController extends ChangeNotifier {
           _localDuration = 0;
           unawaited(_stopEngine());
         }
-      } else if (key != _loadedKey && key != _preparingKey && key != _failedKey) {
+      } else if (key != _loadedKey &&
+          key != _preparingKey &&
+          key != _failedKey) {
         _startPreparation(next, key);
       } else if (key == _loadedKey) {
         if (next.playing) {
@@ -2357,17 +2793,11 @@ class AppController extends ChangeNotifier {
         throw CacheDownloadException('当前设备不支持音频播放');
       }
       if (_offlineMode && !cache.isCached(track)) {
-        throw CacheDownloadException(
-          '当前网络不可用，只能播放已完整缓存的歌曲',
-          network: true,
-        );
+        throw CacheDownloadException('当前网络不可用，只能播放已完整缓存的歌曲', network: true);
       }
       var streamStarted = false;
 
-      Future<bool> startStream(
-        List<int> firstChunk,
-        String contentType,
-      ) async {
+      Future<bool> startStream(List<int> firstChunk, String contentType) async {
         if (engine is! StreamingAudioEngine) return false;
         final normalized = contentType.toLowerCase();
         final streamable =
@@ -2727,9 +3157,7 @@ class AppController extends ChangeNotifier {
     if (queueIds.isEmpty && track != null) {
       queueIds.add(track.id);
     }
-    final hasOtherTracks = queueIds.any(
-      (id) => !_failedTrackIds.contains(id),
-    );
+    final hasOtherTracks = queueIds.any((id) => !_failedTrackIds.contains(id));
     final canSkip = _player.target == OutputTarget.local || api != null;
     if (canSkip && track != null && hasOtherTracks) {
       _log.info(
@@ -2795,10 +3223,7 @@ class AppController extends ChangeNotifier {
       }
     } catch (e) {
       if (_disposed) return;
-      _log.error(
-        ClientLogCategory.playback,
-        '播放失败后自动切换下一首失败: $e',
-      );
+      _log.error(ClientLogCategory.playback, '播放失败后自动切换下一首失败: $e');
       _emitToast(_errorMessage(e, '自动切换下一首失败'), error: true);
       await _pauseServerAfterFailure();
     } finally {
@@ -2813,10 +3238,7 @@ class AppController extends ChangeNotifier {
   ) async {
     if (_failedTrackIds.isEmpty) return _FailureSkipOutcome.invalidated;
     if (_offlineMode || _player.target == OutputTarget.local) {
-      return _advanceLocalAfterFailure(
-        intent,
-        requireCached: _offlineMode,
-      );
+      return _advanceLocalAfterFailure(intent, requireCached: _offlineMode);
     }
     if (api == null) return _FailureSkipOutcome.invalidated;
     final uniqueQueueIds = _player.queue.map((entry) => entry.id).toSet();
@@ -2846,10 +3268,7 @@ class AppController extends ChangeNotifier {
       }
       final nextTrack = state.track;
       if (nextTrack == null || !state.playing) {
-        _log.info(
-          ClientLogCategory.playback,
-          '播放队列已到末尾，停止自动跳过',
-        );
+        _log.info(ClientLogCategory.playback, '播放队列已到末尾，停止自动跳过');
         _applyPlayerState(state);
         return _FailureSkipOutcome.stopped;
       }
@@ -2877,10 +3296,7 @@ class AppController extends ChangeNotifier {
       );
       return _FailureSkipOutcome.applied;
     }
-    _log.warn(
-      ClientLogCategory.playback,
-      '跳过失败歌曲后仍未找到可播放的下一首',
-    );
+    _log.warn(ClientLogCategory.playback, '跳过失败歌曲后仍未找到可播放的下一首');
     await _pauseServerAfterFailure();
     return _FailureSkipOutcome.stopped;
   }
@@ -2916,9 +3332,7 @@ class AppController extends ChangeNotifier {
       _lastAppliedSkipTrackId = candidate.id;
       _log.info(
         ClientLogCategory.playback,
-        requireCached
-            ? '离线模式下跳过失败歌曲，继续播放已缓存歌曲'
-            : '本机播放跳过失败歌曲，继续播放下一首',
+        requireCached ? '离线模式下跳过失败歌曲，继续播放已缓存歌曲' : '本机播放跳过失败歌曲，继续播放下一首',
         fields: <String, Object?>{
           'track_id': candidate.id,
           'title': candidate.title,
@@ -2928,9 +3342,7 @@ class AppController extends ChangeNotifier {
     }
     _log.info(
       ClientLogCategory.playback,
-      requireCached
-          ? '离线模式下没有其他已完整缓存的歌曲，停止播放'
-          : '本机播放队列没有其他可播放歌曲，停止播放',
+      requireCached ? '离线模式下没有其他已完整缓存的歌曲，停止播放' : '本机播放队列没有其他可播放歌曲，停止播放',
     );
     _applyPlayerState(
       _player.copyWith(playing: false, position: 0, updatedAt: _nowIso()),
@@ -2940,9 +3352,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _pauseServerAfterFailure() async {
     if (_offlineMode || _player.target == OutputTarget.local) {
-      _applyPlayerState(
-        _player.copyWith(playing: false, updatedAt: _nowIso()),
-      );
+      _applyPlayerState(_player.copyWith(playing: false, updatedAt: _nowIso()));
       return;
     }
     try {
@@ -3214,10 +3624,7 @@ class AppController extends ChangeNotifier {
     OutputTarget requestedTarget,
   ) {
     if (requestedTarget == OutputTarget.speaker) {
-      _log.warn(
-        ClientLogCategory.playback,
-        '离线模式下无法控制小爱音箱，已切换为本机播放',
-      );
+      _log.warn(ClientLogCategory.playback, '离线模式下无法控制小爱音箱，已切换为本机播放');
     }
     if (!isTrackCached(track)) {
       _emitToast('当前网络不可用，只能播放已完整缓存的歌曲', error: true);
@@ -3231,9 +3638,7 @@ class AppController extends ChangeNotifier {
     if (index != null) {
       _log.info(
         ClientLogCategory.playback,
-        requireCached
-            ? '离线模式自动切换到下一首已缓存歌曲'
-            : '本机播放自动切换到下一首歌曲',
+        requireCached ? '离线模式自动切换到下一首已缓存歌曲' : '本机播放自动切换到下一首歌曲',
         fields: <String, Object?>{
           'track_id': _player.queue[index].id,
           'title': _player.queue[index].title,
@@ -3248,16 +3653,10 @@ class AppController extends ChangeNotifier {
     }
     _log.info(
       ClientLogCategory.playback,
-      requireCached
-          ? '离线模式下没有可继续播放的已缓存歌曲，停止播放'
-          : '本机播放队列已到末尾，停止播放',
+      requireCached ? '离线模式下没有可继续播放的已缓存歌曲，停止播放' : '本机播放队列已到末尾，停止播放',
     );
     _applyPlayerState(
-      _player.copyWith(
-        playing: false,
-        position: 0,
-        updatedAt: _nowIso(),
-      ),
+      _player.copyWith(playing: false, position: 0, updatedAt: _nowIso()),
     );
     return false;
   }
@@ -3301,18 +3700,12 @@ class AppController extends ChangeNotifier {
       _emitToast('当前网络不可用，只能播放已完整缓存的歌曲', error: true);
       return;
     }
-    _applyPlayerState(
-      _player.copyWith(playing: false, updatedAt: _nowIso()),
-    );
+    _applyPlayerState(_player.copyWith(playing: false, updatedAt: _nowIso()));
   }
 
   void _stopLocalOffline() {
     _applyPlayerState(
-      _player.copyWith(
-        playing: false,
-        position: 0,
-        updatedAt: _nowIso(),
-      ),
+      _player.copyWith(playing: false, position: 0, updatedAt: _nowIso()),
     );
   }
 
@@ -3881,7 +4274,9 @@ class AppController extends ChangeNotifier {
       var state = handoffToSpeaker
           ? await api.play(
               track: localTrack,
-              queue: _player.queue.isEmpty ? <Track>[localTrack] : _player.queue,
+              queue: _player.queue.isEmpty
+                  ? <Track>[localTrack]
+                  : _player.queue,
               index: _player.index.clamp(
                 0,
                 (_player.queue.isEmpty ? 1 : _player.queue.length) - 1,
@@ -3954,7 +4349,11 @@ class AppController extends ChangeNotifier {
     final current = _player;
     if (index < 0 || index >= current.queue.length) {
       _applyPlayerState(
-        current.copyWith(queue: const <Track>[], index: 0, updatedAt: _nowIso()),
+        current.copyWith(
+          queue: const <Track>[],
+          index: 0,
+          updatedAt: _nowIso(),
+        ),
       );
       return;
     }
@@ -4138,10 +4537,7 @@ class AppController extends ChangeNotifier {
     if (status == BackgroundNotificationPermission.denied &&
         !_notificationPermissionWarned) {
       _notificationPermissionWarned = true;
-      _log.warn(
-        ClientLogCategory.background,
-        '未开启通知权限，通知栏和锁屏播放控制可能无法显示',
-      );
+      _log.warn(ClientLogCategory.background, '未开启通知权限，通知栏和锁屏播放控制可能无法显示');
       _emitToast('未开启通知权限，通知栏和锁屏播放控制可能无法显示', error: true);
     }
   }
@@ -4311,14 +4707,13 @@ class AppController extends ChangeNotifier {
     if (enabled) {
       unawaited(refreshWeather(force: true));
       if (_autoLoadWeather) {
-        _weatherRefreshTimer ??= Timer.periodic(
-          const Duration(minutes: 30),
-          (_) {
-            if (!_disposed && _weatherBackgroundEnabled) {
-              unawaited(refreshWeather(force: true));
-            }
-          },
-        );
+        _weatherRefreshTimer ??= Timer.periodic(const Duration(minutes: 30), (
+          _,
+        ) {
+          if (!_disposed && _weatherBackgroundEnabled) {
+            unawaited(refreshWeather(force: true));
+          }
+        });
       }
     }
   }
@@ -4399,6 +4794,7 @@ class AppController extends ChangeNotifier {
     _engineDurationSub?.cancel();
     _engineCompleteSub?.cancel();
     _engineSpectrumSub?.cancel();
+    unawaited(_localCore?.stop());
     final engine = _engine;
     _engine = null;
     if (engine == null) return;
@@ -4431,6 +4827,7 @@ class AppController extends ChangeNotifier {
     _engineCompleteSub?.cancel();
     _engineSpectrumSub?.cancel();
     _api?.close();
+    unawaited(_localCore?.stop());
     _cacheClient?.close();
     unawaited(_metaCache?.flush());
     unawaited(_engine?.dispose());

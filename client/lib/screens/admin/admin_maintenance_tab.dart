@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_info.dart';
 import '../../models/admin_models.dart';
@@ -40,6 +41,7 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
   bool _obscureNew = true;
   String? _accountLocalError;
   bool _showChangelog = false;
+  bool _showLocalPassword = false;
 
   @override
   void initState() {
@@ -244,17 +246,168 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (widget.app.isLocalMode) ...<Widget>[
+                _buildLocalModeCard(),
+                const SizedBox(height: 14),
+              ],
               _buildAccountSecurityCard(),
               const SizedBox(height: 14),
-              _buildUpdateCard(),
-              const SizedBox(height: 14),
-              const AdminInfoNote(
-                message: '服务端升级依赖外网访问升级源地址；升级或上传升级包前建议先确认当前服务运行正常。',
-              ),
+              if (!widget.app.isLocalMode) ...<Widget>[
+                _buildUpdateCard(),
+                const SizedBox(height: 14),
+                const AdminInfoNote(
+                  message: '服务端升级依赖外网访问升级源地址；升级或上传升级包前建议先确认当前服务运行正常。',
+                ),
+              ],
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildLocalModeCard() {
+    final app = widget.app;
+    final system = app.system;
+    final lanEnabled = app.localListenHost == '0.0.0.0';
+    return SectionCard(
+      title: '本机独立模式',
+      subtitle:
+          '内嵌服务随客户端运行；本机播放默认仅监听 127.0.0.1，开启局域网访问后监听 0.0.0.0，可供局域网网页端访问和小爱音箱拉取音频。',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AdminNestedPanel(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            radius: 12,
+            child: Column(
+              children: <Widget>[
+                _UpdateInfoRow(
+                  label: '内嵌服务版本',
+                  value: app.version.isEmpty ? '—' : app.version,
+                ),
+                const Divider(height: 1, indent: 12, endIndent: 12),
+                _UpdateInfoRow(label: '客户端版本', value: kClientVersion),
+                const Divider(height: 1, indent: 12, endIndent: 12),
+                _UpdateInfoRow(
+                  label: '监听地址',
+                  value: system.bind.isEmpty
+                      ? '${app.localListenHost}:${system.port}'
+                      : '${system.bind}:${system.port}',
+                ),
+                const Divider(height: 1, indent: 12, endIndent: 12),
+                _UpdateInfoRow(
+                  label: '数据目录',
+                  value: app.localPaths?.dataDir ?? system.configPath,
+                ),
+                const Divider(height: 1, indent: 12, endIndent: 12),
+                _UpdateInfoRow(
+                  label: '音乐目录',
+                  value: system.musicPath.isEmpty ? '—' : system.musicPath,
+                ),
+                if (system.lanUrls.isNotEmpty) ...<Widget>[
+                  const Divider(height: 1, indent: 12, endIndent: 12),
+                  _UpdateInfoRow(
+                    label: '局域网访问地址',
+                    value: system.lanUrls.join('\n'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('允许局域网访问 / 小爱音箱推流'),
+            subtitle: Text(
+              lanEnabled
+                  ? '当前监听 0.0.0.0；修改后内嵌服务会重启并短暂中断播放。'
+                  : '当前仅监听 127.0.0.1；开启后内嵌服务会重启并监听局域网地址。',
+            ),
+            value: lanEnabled,
+            onChanged: (value) async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  title: Text(value ? '开启局域网访问？' : '关闭局域网访问？'),
+                  content: const Text('修改监听地址会重启内嵌服务，当前播放会停止，需要重新登录本机账号。'),
+                  actions: <Widget>[
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                      child: const Text('取消'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                      child: const Text('确定'),
+                    ),
+                  ],
+                ),
+              );
+              if (ok != true) return;
+              try {
+                await app.setLocalListenHost(value ? '0.0.0.0' : '127.0.0.1');
+                if (!mounted) return;
+                widget.app.showMessage(value ? '已开启局域网访问' : '已关闭局域网访问');
+              } catch (e) {
+                if (!mounted) return;
+                widget.app.showMessage('修改监听地址失败: $e', error: true);
+              }
+            },
+          ),
+          const SizedBox(height: 6),
+          const AdminSubHeader(
+            title: '局域网网页端登录',
+            subtitle: '开启局域网访问后，可在浏览器打开上面的局域网地址，使用以下本机管理员账号登录。',
+          ),
+          const SizedBox(height: 8),
+          AdminNestedPanel(
+            padding: const EdgeInsets.all(12),
+            radius: 12,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: SelectableText(
+                        '用户名：${app.localAccountUsername}\n密码：${_showLocalPassword ? app.localAccountPassword : '••••••••••••'}',
+                        style: const TextStyle(fontSize: 13, height: 1.5),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _showLocalPassword ? '隐藏密码' : '显示密码',
+                      onPressed: () => setState(
+                        () => _showLocalPassword = !_showLocalPassword,
+                      ),
+                      icon: Icon(
+                        _showLocalPassword
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 19,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '复制账号密码',
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(
+                            text:
+                                '用户名：${app.localAccountUsername}\n密码：${app.localAccountPassword}',
+                          ),
+                        );
+                        if (mounted) app.showMessage('已复制本机登录账号密码');
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          const AdminInfoNote(message: '本机独立模式不支持服务端自升级，请通过客户端发布渠道更新应用。'),
+        ],
+      ),
     );
   }
 
@@ -637,7 +790,9 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                             ? Icons.new_releases_rounded
                             : Icons.verified_rounded,
                         size: 20,
-                        color: hasUpdate ? context.appColors.amberDeep : context.appColors.jade,
+                        color: hasUpdate
+                            ? context.appColors.amberDeep
+                            : context.appColors.jade,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -822,7 +977,10 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
               if (isDownloading && percent > 0)
                 Text(
                   '${percent.round()}%',
-                  style: TextStyle(fontSize: 12, color: context.appColors.muted),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.appColors.muted,
+                  ),
                 ),
             ],
           ),
@@ -1037,10 +1195,14 @@ class _SessionCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: session.current ? context.appColors.jadeSoft : context.appColors.paperStrong,
+        color: session.current
+            ? context.appColors.jadeSoft
+            : context.appColors.paperStrong,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: session.current ? context.appColors.pine600 : context.appColors.line,
+          color: session.current
+              ? context.appColors.pine600
+              : context.appColors.line,
         ),
       ),
       child: Row(

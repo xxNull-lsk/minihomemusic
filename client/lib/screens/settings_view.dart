@@ -167,10 +167,7 @@ class SettingsView extends StatelessWidget {
   }
 
   Widget _buildAppearanceCard(BuildContext context) {
-    final current = AppThemes.of(
-      controller.themeId,
-      hue: controller.hueId,
-    );
+    final current = AppThemes.of(controller.themeId, hue: controller.hueId);
     final hue = AppHues.of(controller.hueId);
     final colors = context.appColors;
     final comboLabel = hue.followsTheme
@@ -281,10 +278,7 @@ class SettingsView extends StatelessWidget {
                 IconButton(
                   onPressed: () => controller.refreshWeather(force: true),
                   tooltip: '刷新天气',
-                  icon: Icon(
-                    context.appIcons.refresh(active: true),
-                    size: 18,
-                  ),
+                  icon: Icon(context.appIcons.refresh(active: true), size: 18),
                 ),
               Switch(
                 value: controller.weatherBackgroundEnabled,
@@ -319,8 +313,7 @@ class SettingsView extends StatelessWidget {
     final total = controller.cacheTotalBytes;
     final limit = controller.cacheLimitBytes;
     final unlimited = controller.cacheLimitUnlimited;
-    final ratio =
-        !unlimited && limit > 0
+    final ratio = !unlimited && limit > 0
         ? (total / limit).clamp(0.0, 1.0)
         : 0.0;
     final limits = <int>{
@@ -378,7 +371,10 @@ class SettingsView extends StatelessWidget {
                           const SizedBox(height: 4),
                           Text(
                             '${formatBytes(total)} / ${_cacheLimitLabel(limit)}',
-                            style: pinDisplayStyle(context, size: wide ? 24 : 21),
+                            style: pinDisplayStyle(
+                              context,
+                              size: wide ? 24 : 21,
+                            ),
                           ),
                         ],
                       ),
@@ -563,7 +559,13 @@ class SettingsView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (!controller.isLan)
+          if (controller.isLocalMode && !controller.localLanEnabled)
+            InfoBanner(
+              message:
+                  '本机独立模式当前仅监听 127.0.0.1。需要小爱音箱或局域网网页端时，请到「后台管理 → 访问与维护 → 本机独立模式」开启局域网访问。',
+              icon: context.appIcons.info(active: true),
+            )
+          else if (!controller.isLan)
             const InfoBanner(
               message: '当前为公网访问：仅支持本机播放和本地音频缓存，小爱音箱控制只在家庭局域网内可用。',
             )
@@ -579,7 +581,9 @@ class SettingsView extends StatelessWidget {
               foreground: context.appColors.amberDeep,
               background: context.appColors.amberSoft,
             ),
-          if (!controller.isLan || !controller.bound)
+          if ((controller.isLocalMode && !controller.localLanEnabled) ||
+              !controller.isLan ||
+              !controller.bound)
             const SizedBox(height: 10),
           _TargetOption(
             icon: context.appIcons.headphones(),
@@ -816,9 +820,10 @@ class SettingsView extends StatelessWidget {
         final entries = logs.entries;
         final recent = entries.length <= 3
             ? entries.reversed.toList(growable: false)
-            : entries.sublist(entries.length - 3).reversed.toList(
-                growable: false,
-              );
+            : entries
+                  .sublist(entries.length - 3)
+                  .reversed
+                  .toList(growable: false);
         final hasErrors = logs.errorCount > 0;
         final hasLogs = logs.count > 0;
         return SectionCard(
@@ -961,7 +966,9 @@ class SettingsView extends StatelessWidget {
     return SectionCard(
       icon: Icons.info_outline_rounded,
       title: '关于客户端',
-      subtitle: 'MiniHomeMusic Android / 桌面客户端，直接连接你的个人音乐服务。',
+      subtitle: controller.isLocalMode
+          ? 'MiniHomeMusic Android / 桌面客户端，本机独立模式内嵌完整服务，无需单独部署服务器。'
+          : 'MiniHomeMusic Android / 桌面客户端，直接连接你的个人音乐服务。',
       child: Container(
         decoration: BoxDecoration(
           color: context.appColors.fog,
@@ -974,6 +981,11 @@ class SettingsView extends StatelessWidget {
             _InfoRow(
               label: '服务端版本',
               value: controller.version.isEmpty ? '—' : controller.version,
+            ),
+            const Divider(height: 1, indent: 14, endIndent: 14),
+            _InfoRow(
+              label: '运行模式',
+              value: controller.isLocalMode ? '本机独立模式' : '远程服务器',
             ),
           ],
         ),
@@ -1050,10 +1062,7 @@ class _CacheLimitDialogState extends State<_CacheLimitDialog> {
             const SizedBox(height: 8),
             Text(
               '如需不限制缓存空间，请选择“无限制”。',
-              style: TextStyle(
-                fontSize: 12,
-                color: context.appColors.muted,
-              ),
+              style: TextStyle(fontSize: 12, color: context.appColors.muted),
             ),
           ],
         ),
@@ -1122,10 +1131,7 @@ class _CacheStatRow extends StatelessWidget {
             child: Text(
               size,
               textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 11.5,
-                color: context.appColors.muted,
-              ),
+              style: TextStyle(fontSize: 11.5, color: context.appColors.muted),
             ),
           ),
         ],
@@ -1168,7 +1174,9 @@ class _TargetOption extends StatelessWidget {
                 Icon(
                   icon,
                   size: 20,
-                  color: selected ? context.appColors.pine700 : context.appColors.muted,
+                  color: selected
+                      ? context.appColors.pine700
+                      : context.appColors.muted,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -1207,7 +1215,9 @@ class _TargetOption extends StatelessWidget {
                       ? Icons.radio_button_checked_rounded
                       : Icons.radio_button_off_rounded,
                   size: 20,
-                  color: selected ? context.appColors.pine700 : context.appColors.lineStrong,
+                  color: selected
+                      ? context.appColors.pine700
+                      : context.appColors.lineStrong,
                 ),
               ],
             ),

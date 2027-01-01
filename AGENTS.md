@@ -9,7 +9,7 @@ MiniHomeMusic (小家音乐台) is a single-binary personal music server: a Go s
 - `minihomemusic/main.go` — CLI flags/env, logger/ring buffer, HTTP server lifecycle.
 - `minihomemusic/internal/` — backend packages (`config`, `model`, `library`, `online`, `plugins`, `xiaomi`, `player`, `server`, `applog`).
 - `minihomemusic/web/` — frontend (`src/`, `dist/`, `embed.go`).
-- `client/` — Flutter Android/desktop client (`lib/`, `test/`, platform projects, `build.sh`); local LRU audio cache with Range resume under `lib/services/audio_cache.dart`, plus the standalone system-admin sub-feature under `lib/screens/admin/` and `lib/state/admin_*.dart`.
+- `client/` — Flutter Android/desktop client (`lib/`, `test/`, platform projects, `build.sh`); supports both remote-server mode and **local standalone mode** where the existing Go server is embedded in-process as a c-shared library (`client/scripts/build_go_core.sh`, FFI bridge `lib/services/local_core.dart`, local account/data under `local_core/`); local LRU audio cache with Range resume under `lib/services/audio_cache.dart`, plus the standalone system-admin sub-feature under `lib/screens/admin/` and `lib/state/admin_*.dart`.
 - `archive/xiaomusic-python/` — ignored reference copy of the original Python xiaomusic; not built.
 
 Runtime data lives next to the config file (default `conf/`): `setting.json` (mode 0600), `.mi.token` (Xiaomi token, compatible with xiaomusic), `favorites.json`, and `plugins/` (MusicFree scripts + metadata).
@@ -64,6 +64,7 @@ Build tooling expectations: Go 1.24+ and Node.js 20+. There is no frontend test 
 
 ### Request flow and state ownership
 
+`internal/runtime` owns shared config loading, listener startup, background tasks and graceful shutdown; used by both `main.go` and the embedded core (`internal/localcore` + `cmd/mhmcore`, c-shared C ABI). `server.NewWithOptions` disables the updater in local mode so the embedded core can never replace the Flutter app.
 `internal/server` wires all dependencies in `server.New()` and owns the HTTP routes, SSE broker, background library scan, startup device refresh, and the 2-second voice-command polling loop. The server holds a single mutable set of services (`lib`, `online`); `applyConfigChange()` hot-swaps them when settings change (music path/excludes rebuild the library and rescan; proxy rebuilds the online client and plugin HTTP client; credential changes update Xiaomi; hostname/device/fade update the player and Xiaomi client). Protect/update these through the existing server helpers rather than capturing stale pointers in handlers.
 
 The player (`internal/player`) is the server-side source of truth for queue, index, mode, target (`browser`/`speaker`), volume, position, and `play_token`. Every state change is pushed via `SetOnUpdate` → SSE `player` event. For speaker playback, the player pushes an absolute stream URL to the speaker and uses a duration timer to advance tracks; for browser playback, the frontend `<audio>` element reacts to SSE/browser state using `play_token` to detect new plays. The browser gets relative `stream_url` values; the speaker gets `baseURL + stream_url`, so `hostname` must be a LAN-reachable address (empty hostname falls back to the browser request host).

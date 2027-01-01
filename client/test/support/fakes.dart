@@ -221,6 +221,8 @@ class FakeServer {
   String csrf = csrfValue;
   bool streamUnauthorized = false;
   bool offline = false;
+  bool localMode = false;
+  bool serverUpdateSupported = true;
   Completer<void>? bootstrapGate;
   int coverFetches = 0;
   final Map<String, Uint8List> coverOverrides = <String, Uint8List>{};
@@ -636,6 +638,8 @@ class FakeServer {
     'lan_urls': <String>['http://192.168.1.10:8090'],
     'started_at': DateTime.now().toIso8601String(),
     'uptime_seconds': 12,
+    'local_mode': localMode,
+    'update_supported': serverUpdateSupported,
   };
 
   Map<String, dynamic> settingsEnvelopeJson() => <String, dynamic>{
@@ -657,8 +661,11 @@ class FakeServer {
         .map((track) => track.toJson())
         .toList(growable: false),
     'player': playerJson(),
+    'local_mode': localMode,
     'capabilities': <String, dynamic>{
       'online_sources': <String>['netease'],
+      'local_mode': localMode,
+      'server_update': serverUpdateSupported,
     },
   };
 
@@ -1159,9 +1166,7 @@ class FakeServer {
       if (id.isEmpty) {
         return _json(<String, dynamic>{'error': '歌曲不存在'}, status: 404);
       }
-      return _json(<String, dynamic>{
-        'lyrics': savedLyrics[id] ?? lyricsText,
-      });
+      return _json(<String, dynamic>{'lyrics': savedLyrics[id] ?? lyricsText});
     }
     if (path == '/api/library/lyrics/preview' && method == 'POST') {
       final body = asJsonMap(jsonDecode(bodyText));
@@ -1174,9 +1179,7 @@ class FakeServer {
         'source': source,
       });
       if (remoteId.isEmpty) {
-        return _json(<String, dynamic>{
-          'error': '缺少歌词来源歌曲 ID',
-        }, status: 400);
+        return _json(<String, dynamic>{'error': '缺少歌词来源歌曲 ID'}, status: 400);
       }
       final key = '$source:$remoteId';
       final error = previewLyricsErrors[key];
@@ -1204,9 +1207,7 @@ class FakeServer {
         return _json(<String, dynamic>{'error': '缺少歌曲 ID'}, status: 400);
       }
       if (remoteId.isEmpty) {
-        return _json(<String, dynamic>{
-          'error': '缺少歌词来源歌曲 ID',
-        }, status: 400);
+        return _json(<String, dynamic>{'error': '缺少歌词来源歌曲 ID'}, status: 400);
       }
       final key = '$source:$remoteId';
       final error = previewLyricsErrors[key];
@@ -1251,9 +1252,7 @@ class FakeServer {
         return _json(<String, dynamic>{'error': '歌曲不存在'}, status: 404);
       }
       if (!tracks[index].isLocal) {
-        return _json(<String, dynamic>{
-          'error': '仅支持本地歌曲修改封面',
-        }, status: 400);
+        return _json(<String, dynamic>{'error': '仅支持本地歌曲修改封面'}, status: 400);
       }
       final cover = '/api/library/cover?id=$trackId&v=$coverUpdateCalls';
       final updated = Map<String, dynamic>.from(tracks[index].toJson())

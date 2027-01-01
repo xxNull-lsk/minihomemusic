@@ -78,7 +78,7 @@ class AdminMaintenanceController extends ChangeNotifier {
   Future<void> init() async {
     await Future.wait<void>(<Future<void>>[
       loadSessions(),
-      refreshUpdateStatus(),
+      if (!app.isLocalMode) refreshUpdateStatus(),
     ]);
   }
 
@@ -153,6 +153,12 @@ class AdminMaintenanceController extends ChangeNotifier {
       );
       _accountError = null;
       await app.refreshAuthStatus();
+      if (app.isLocalMode) {
+        await app.updateLocalCredentials(
+          username: hasUsername ? trimmedUsername : null,
+          password: hasNewPassword ? newPassword : null,
+        );
+      }
       app.showMessage('账号安全信息已更新，其他设备需重新登录');
       await loadSessions();
       return true;

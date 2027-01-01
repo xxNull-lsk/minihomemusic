@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -18,7 +15,7 @@ import (
 	"minihomemusic/internal/applog"
 	"minihomemusic/internal/auditlog"
 	"minihomemusic/internal/config"
-	"minihomemusic/internal/server"
+	"minihomemusic/internal/runtime"
 	"minihomemusic/internal/updater"
 )
 
@@ -55,7 +52,7 @@ func run() int {
 	handler := applog.NewRedactingHandler(slog.NewTextHandler(logRing, &slog.HandlerOptions{Level: level}))
 	logger := slog.New(handler)
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := runtime.LoadConfig(*configPath, false, "")
 	if err != nil {
 		logger.Error("加载配置失败", "err", err)
 		if tryRollbackPendingUpgrade(logger, "加载配置失败: "+err.Error()) {
@@ -66,95 +63,76 @@ func run() int {
 	}
 	applyRuntimeOverrides(cfg, *listen, *portFlag, flags)
 
-	srv, err := server.New(cfg, version, logger)
-	if err != nil {
-		logger.Error("初始化服务失败", "err", err)
-		if tryRollbackPendingUpgrade(logger, "初始化服务失败: "+err.Error()) {
-			return 1
-		}
-		return 1
-	}
-	srv.SetLogSource(logRing.String)
-	startedAt := time.Now()
-
-	c := cfg.Get()
-	addr := net.JoinHostPort(c.Bind, strconv.Itoa(c.Port))
-	listener, err := listenWithRestartRetry(addr)
-	if err != nil {
-		logger.Error("监听端口失败", "addr", addr, "err", err)
-		srv.RecordSystemEvent("startup", auditlog.StatusFailure,
-			fmt.Sprintf("程序启动失败：监听端口 %s 失败（%v）", addr, err),
-			map[string]any{
-				"version":     version,
-				"addr":        addr,
-				"bind":        c.Bind,
-				"port":        c.Port,
-				"error":       err.Error(),
-				"config_path": cfg.Path(),
-			})
-		if tryRollbackPendingUpgrade(logger, "监听端口失败: "+err.Error()) {
-			return 1
-		}
-		return 1
-	}
-	httpServer := &http.Server{
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv.StartBackground(ctx)
+
+	startedAt := time.Now()
+	rt, err := runtime.Start(ctx, cfg, runtime.Options{
+		Version:     version,
+		Logger:      logger,
+		LogSource:   logRing.String,
+		RetryListen: true,
+	})
+	if err != nil {
+		c := cfg.Get()
+		addr := fmt.Sprintf("%s:%d", c.Bind, c.Port)
+		logger.Error("启动服务失败", "addr", addr, "err", err)
+		if tryRollbackPendingUpgrade(logger, "启动服务失败: "+err.Error()) {
+			return 1
+		}
+		return 1
+	}
+	srv := rt.Server
+	webURL := fmt.Sprintf("http://localhost:%d", rt.Port)
 	confirmUpgradeStartup(logger)
-
-	shutdownDone := make(chan struct{})
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		_ = httpServer.Shutdown(shutdownCtx)
-		close(shutdownDone)
-	}()
-
-	webURL := fmt.Sprintf("http://localhost:%d", c.Port)
 	logger.Info("MiniHomeMusic 已启动",
 		"version", version,
-		"addr", listener.Addr().String(),
+		"addr", rt.Addr,
 		"web", webURL,
 		"config", cfg.Path(),
 		"music", cfg.MusicDir(),
 	)
 	srv.RecordSystemEvent("startup", auditlog.StatusSuccess,
-		fmt.Sprintf("MiniHomeMusic 已启动（v%s，监听 %s）", version, listener.Addr().String()),
+		fmt.Sprintf("MiniHomeMusic 已启动（v%s，监听 %s）", version, rt.Addr),
 		map[string]any{
 			"version":     version,
-			"addr":        listener.Addr().String(),
+			"addr":        rt.Addr,
 			"web":         webURL,
 			"config_path": cfg.Path(),
 			"music_path":  cfg.MusicDir(),
 			"pid":         os.Getpid(),
 			"started_at":  startedAt.Format(time.RFC3339),
 		})
-	err = httpServer.Serve(listener)
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		_ = rt.Shutdown(shutdownCtx)
+		close(shutdownDone)
+	}()
+
+	err = rt.Wait()
+	if err != nil {
 		logger.Error("HTTP 服务异常退出", "err", err)
 		srv.RecordSystemEvent("shutdown", auditlog.StatusFailure,
 			"HTTP 服务异常退出："+err.Error(),
 			map[string]any{
 				"version": version,
-				"addr":    listener.Addr().String(),
+				"addr":    rt.Addr,
 				"error":   err.Error(),
 			})
 		return 1
 	}
-	<-shutdownDone
+	if ctx.Err() != nil {
+		<-shutdownDone
+	}
 	logger.Info("MiniHomeMusic 已停止")
 	srv.RecordSystemEvent("shutdown", auditlog.StatusInfo, "MiniHomeMusic 已停止",
 		map[string]any{
 			"version":        version,
-			"addr":           listener.Addr().String(),
+			"addr":           rt.Addr,
 			"uptime_seconds": int64(time.Since(startedAt).Seconds()),
 		})
 	return 0
@@ -193,23 +171,6 @@ func confirmUpgradeStartup(logger *slog.Logger) {
 	if err := updater.ConfirmPendingUpgrade(exePath); err != nil {
 		logger.Warn("清理升级回退标记失败", "err", err)
 	}
-}
-
-// listenWithRestartRetry retries briefly when the process was restarted by the
-// web updater, giving the old process time to release the listening address.
-func listenWithRestartRetry(addr string) (net.Listener, error) {
-	listener, err := net.Listen("tcp", addr)
-	if err == nil || os.Getenv("MINIHOMEMUSIC_RESTARTED") != "1" {
-		return listener, err
-	}
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		time.Sleep(200 * time.Millisecond)
-		if listener, err = net.Listen("tcp", addr); err == nil {
-			return listener, nil
-		}
-	}
-	return nil, err
 }
 
 func applyRuntimeOverrides(cfg *config.Store, listenFlag string, portFlag int, flags *flag.FlagSet) {

@@ -57,6 +57,16 @@ pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+# Embedded Go core (c-shared) used by local standalone mode.
+find_program(MHM_BASH bash REQUIRED)
+set(MHM_CORE_LIB "${CMAKE_BINARY_DIR}/libmhmcore.so")
+add_custom_target(mhm_core ALL
+  COMMAND "${MHM_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/build_go_core.sh" desktop "${MHM_CORE_LIB}"
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+  COMMENT "Building embedded MiniHomeMusic Go core"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} mhm_core)
+
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
@@ -103,6 +113,9 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
   COMPONENT Runtime)
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+
+install(FILES "${MHM_CORE_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})

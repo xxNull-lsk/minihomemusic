@@ -783,6 +783,8 @@ class SystemInfo {
     this.lanUrls = const <String>[],
     this.startedAt = '',
     this.uptimeSeconds = 0,
+    this.localMode = false,
+    this.updateSupported = true,
   });
 
   final String version;
@@ -793,6 +795,8 @@ class SystemInfo {
   final List<String> lanUrls;
   final String startedAt;
   final int uptimeSeconds;
+  final bool localMode;
+  final bool updateSupported;
 
   factory SystemInfo.fromJson(Map<String, dynamic> json) {
     return SystemInfo(
@@ -806,6 +810,8 @@ class SystemInfo {
       ).map((item) => item.toString()).toList(growable: false),
       startedAt: asString(json['started_at']),
       uptimeSeconds: asInt(json['uptime_seconds']),
+      localMode: asBool(json['local_mode']),
+      updateSupported: asBool(json['update_supported'], true),
     );
   }
 }
@@ -920,6 +926,8 @@ class Bootstrap {
     this.bindingPromptSeen = false,
     this.lan = true,
     this.onlineSources = const <String>[],
+    this.localMode = false,
+    this.serverUpdateSupported = true,
   });
 
   final String version;
@@ -933,6 +941,8 @@ class Bootstrap {
   final Settings settings;
   final SystemInfo system;
   final List<String> onlineSources;
+  final bool localMode;
+  final bool serverUpdateSupported;
 
   factory Bootstrap.fromJson(Map<String, dynamic> json) {
     final access = asJsonMap(json['access']);
@@ -954,6 +964,13 @@ class Bootstrap {
       onlineSources: asJsonList(
         capabilities['online_sources'],
       ).map((item) => item.toString()).toList(growable: false),
+      localMode:
+          asBool(json['local_mode']) ||
+          asBool(capabilities['local_mode']) ||
+          system.localMode,
+      serverUpdateSupported: capabilities.containsKey('server_update')
+          ? asBool(capabilities['server_update'], true)
+          : system.updateSupported,
     );
   }
 }
@@ -1181,9 +1198,9 @@ class PlayerState {
   factory PlayerState.fromJson(Map<String, dynamic> json) {
     final queueProvided = json.containsKey('queue') && json['queue'] != null;
     final queue = queueProvided
-        ? asJsonList(
-            json['queue'],
-          ).map((item) => Track.fromJson(asJsonMap(item))).toList(growable: false)
+        ? asJsonList(json['queue'])
+              .map((item) => Track.fromJson(asJsonMap(item)))
+              .toList(growable: false)
         : const <Track>[];
     final rawTrack = json['track'];
     return PlayerState(

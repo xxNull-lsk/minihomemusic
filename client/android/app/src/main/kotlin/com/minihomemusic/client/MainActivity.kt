@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         BackgroundPlaybackBridge.attach(flutterEngine, this)
         ClientLogsBridge.attach(flutterEngine, applicationContext)
+        LocalCoreBridge.attach(flutterEngine, applicationContext)
     }
 
     /**
