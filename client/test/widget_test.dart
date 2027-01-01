@@ -7,6 +7,7 @@ import 'package:minihomemusic_client/screens/now_playing_page.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
 import 'package:minihomemusic_client/theme.dart';
 import 'package:minihomemusic_client/widgets/player_widgets.dart';
+import 'package:minihomemusic_client/widgets/theme_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
@@ -354,8 +355,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('外观主题'), findsOneWidget);
-    expect(find.text('极光'), findsWidgets);
-    expect(find.text('液态玻璃'), findsOneWidget);
+    expect(find.text('极光'), findsOneWidget);
+    expect(find.text('液态玻璃'), findsWidgets);
     expect(find.text('暖阳'), findsOneWidget);
     expect(find.text('柔风'), findsOneWidget);
     expect(find.text('暗色'), findsOneWidget);
@@ -364,10 +365,21 @@ void main() {
     expect(find.text('跟随主题'), findsOneWidget);
     expect(find.text('蓝色'), findsOneWidget);
     expect(find.text('粉色'), findsOneWidget);
+    expect(harness.controller.themeId, AppThemeId.liquidGlass);
 
-    await tester.ensureVisible(find.text('液态玻璃'));
+    await tester.ensureVisible(find.text('极光'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('液态玻璃'));
+    await tester.tap(find.text('极光'));
+    await tester.pumpAndSettle();
+    expect(harness.controller.themeId, AppThemeId.aurora);
+
+    final glassCard = find.descendant(
+      of: find.byType(ThemePickerGrid),
+      matching: find.text('液态玻璃'),
+    );
+    await tester.ensureVisible(glassCard);
+    await tester.pumpAndSettle();
+    await tester.tap(glassCard);
     await tester.pumpAndSettle();
 
     expect(harness.controller.themeId, AppThemeId.liquidGlass);

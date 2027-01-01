@@ -188,8 +188,16 @@ class _WeatherScenePainter extends CustomPainter {
     final showSun =
         day &&
         (kind == WeatherKind.clear || kind == WeatherKind.partlyCloudy);
-    if (showSun) {
-      _paintSun(canvas, w, h, top);
+    final now = showSun ? DateTime.now() : null;
+    final sunCenter = now == null ? null : _sunCenter(w, h, top, now);
+    if (sunCenter != null && now != null) {
+      _paintSun(
+        canvas,
+        w,
+        h,
+        sunCenter,
+        math.sin(sunProgressAt(now) * math.pi).clamp(0.0, 1.0),
+      );
     }
     if (!day) {
       _paintStars(canvas, w, h);
@@ -201,11 +209,11 @@ class _WeatherScenePainter extends CustomPainter {
     switch (kind) {
       case WeatherKind.clear:
         _paintClouds(canvas, w, h, day, kind, _cloudsFor(kind));
-        _paintSunGlints(canvas, w, h, top);
+        if (sunCenter != null) _paintSunGlints(canvas, w, h, top, sunCenter);
         break;
       case WeatherKind.partlyCloudy:
         _paintClouds(canvas, w, h, day, kind, _cloudsFor(kind));
-        _paintSunGlints(canvas, w, h, top);
+        if (sunCenter != null) _paintSunGlints(canvas, w, h, top, sunCenter);
         break;
       case WeatherKind.cloudy:
         _paintClouds(canvas, w, h, day, kind, _cloudsFor(kind));
@@ -235,10 +243,30 @@ class _WeatherScenePainter extends CustomPainter {
     }
   }
 
-  void _paintSun(Canvas canvas, double w, double h, double top) {
+  /// Where the sun sits for the given moment: a gentle arc that rises on the
+  /// left at sunrise, peaks at noon and sets on the right at dusk.
+  Offset _sunCenter(double w, double h, double top, DateTime now) {
+    final t = sunProgressAt(now);
+    final elevation = math.sin(t * math.pi).clamp(0.0, 1.0);
+    return Offset(w * (0.12 + 0.76 * t), top + h * (0.36 - 0.24 * elevation));
+  }
+
+  void _paintSun(
+    Canvas canvas,
+    double w,
+    double h,
+    Offset center,
+    double elevation,
+  ) {
     final shortest = math.min(w, h);
-    final center = Offset(w * 0.78, top + h * 0.16);
-    final size = math.min(shortest * 0.66, 240.0);
+    final size = math.min(shortest * 0.66, 240.0) * (0.88 + 0.12 * elevation);
+    // Low sun near sunrise/sunset is warmer and a touch softer than noon.
+    final glow = Color.lerp(
+      const Color(0xFFFFD7A0),
+      const Color(0xFFFFF7DD),
+      elevation,
+    )!;
+    final strength = (0.62 + 0.38 * elevation) * (dark ? 0.85 : 1.0);
 
     canvas.drawCircle(
       center,
@@ -246,8 +274,10 @@ class _WeatherScenePainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: <Color>[
-            const Color(0xFFFFF7DD).withValues(alpha: dark ? 0.34 : 0.58),
-            const Color(0xFFFFF1C8).withValues(alpha: dark ? 0.12 : 0.20),
+            glow.withValues(alpha: (dark ? 0.34 : 0.58) * strength),
+            const Color(0xFFFFF1C8).withValues(
+              alpha: (dark ? 0.12 : 0.20) * strength,
+            ),
             const Color(0xFFFFF1C8).withValues(alpha: 0.0),
           ],
           stops: const <double>[0.0, 0.48, 1.0],
@@ -280,7 +310,7 @@ class _WeatherScenePainter extends CustomPainter {
         canvas,
         sunImage,
         Rect.fromCenter(center: center, width: size, height: size),
-        alpha: dark ? 0.72 : 1.0,
+        alpha: (dark ? 0.72 : 1.0) * (0.80 + 0.20 * elevation),
       );
     } else {
       canvas.drawCircle(
@@ -312,9 +342,10 @@ class _WeatherScenePainter extends CustomPainter {
       );
     }
 
-    // Lens-flare ghosts strung from the sun toward the lower-left.
+    // Lens-flare ghosts strung from the sun across the window centre toward
+    // the opposite lower side, so they stay on screen wherever the sun is.
     final bokeh = WeatherArt.bokeh;
-    final direction = Offset(-w * 0.54, h * 0.58);
+    final direction = Offset((w * 0.5 - center.dx) * 1.9, h * 0.58);
     const spots = <(double, double, int)>[
       (0.10, 0.060, 0),
       (0.21, 0.034, 2),
@@ -936,7 +967,13 @@ class _WeatherScenePainter extends CustomPainter {
     }
   }
 
-  void _paintSunGlints(Canvas canvas, double w, double h, double top) {
+  void _paintSunGlints(
+    Canvas canvas,
+    double w,
+    double h,
+    double top,
+    Offset sunCenter,
+  ) {
     final shortest = math.min(w, h);
     final gx = ((progress * 2.0 + 0.12) % 1.25) - 0.12;
     final glintRect = Rect.fromLTWH((gx - 0.09) * w, top + 1, 0.18 * w, 2.2);
@@ -952,7 +989,9 @@ class _WeatherScenePainter extends CustomPainter {
         ).createShader(glintRect),
     );
 
-    final origin = Offset(w * 0.80, top + h * 0.03);
+    final origin = Offset(sunCenter.dx, top + h * 0.03);
+    // Bokeh trails across the window away from whichever side the sun is on.
+    final side = sunCenter.dx <= w * 0.5 ? 1.0 : -1.0;
     final bokeh = WeatherArt.bokeh;
     const spots = <(double, double, int)>[
       (0.04, 0.030, 1),
@@ -964,7 +1003,7 @@ class _WeatherScenePainter extends CustomPainter {
     for (var i = 0; i < spots.length; i++) {
       final (at, factor, sheet) = spots[i];
       final p = Offset(
-        origin.dx - w * 0.50 * at,
+        origin.dx + side * w * 0.50 * at,
         origin.dy + h * 0.40 * at,
       );
       final size = shortest * factor * 1.6;
@@ -1099,5 +1138,19 @@ bool _weatherUsesFullWindow(WeatherKind kind) {
 }
 
 double _frac(double value) => value - value.floorToDouble();
+
+/// Sunrise and sunset hours used for the sun's daily journey. They match the
+/// offline day/night fallback in [WeatherState.fallback].
+const double _sunriseHour = 6.0;
+const double _sunsetHour = 19.0;
+
+/// Position of the sun along its daily arc: 0 at sunrise (left) through 0.5 at
+/// midday to 1 at sunset (right). Times outside daylight clamp to the horizon.
+@visibleForTesting
+double sunProgressAt(DateTime time) {
+  final hours = time.hour + time.minute / 60.0 + time.second / 3600.0;
+  final span = _sunsetHour - _sunriseHour;
+  return ((hours - _sunriseHour) / span).clamp(0.0, 1.0);
+}
 
 double _rand(int seed) => _frac(math.sin(seed * 12.9898 + 4.1414) * 43758.5453);

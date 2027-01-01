@@ -11,6 +11,7 @@ import 'package:minihomemusic_client/models/models.dart';
 import 'package:minihomemusic_client/services/audio_engine.dart';
 import 'package:minihomemusic_client/services/background_playback.dart';
 import 'package:minihomemusic_client/services/client_log.dart';
+import 'package:minihomemusic_client/services/weather_background.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1745,6 +1746,7 @@ class TestHarness {
     Map<String, Object> extraPreferences = const <String, Object>{},
     ClientLogService? logger,
     Directory? cacheDir,
+    WeatherBackgroundService? weatherService,
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final fake = server ?? FakeServer();
@@ -1770,6 +1772,7 @@ class TestHarness {
       backgroundPlayback: backgroundPlayback,
       logger: log,
       autoLoadWeather: false,
+      weatherService: weatherService,
     );
     await controller.initialize();
     await waitFor(

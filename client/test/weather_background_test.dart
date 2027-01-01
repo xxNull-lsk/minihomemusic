@@ -69,6 +69,18 @@ void main() {
     expect(state.temperatureC, 18.5);
   });
 
+  test('sun moves left to right across the daytime', () {
+    expect(sunProgressAt(DateTime(2026, 1, 1, 6)), 0.0);
+    expect(sunProgressAt(DateTime(2026, 1, 1, 12)), closeTo(6 / 13, 1e-9));
+    expect(sunProgressAt(DateTime(2026, 1, 1, 19)), 1.0);
+    expect(sunProgressAt(DateTime(2026, 1, 1, 4)), 0.0);
+    expect(sunProgressAt(DateTime(2026, 1, 1, 23)), 1.0);
+    expect(
+      sunProgressAt(DateTime(2026, 1, 1, 8)),
+      lessThan(sunProgressAt(DateTime(2026, 1, 1, 15))),
+    );
+  });
+
   testWidgets('weather background paints every scene without errors', (
     tester,
   ) async {

@@ -185,6 +185,51 @@ func nexhomeCallValue(call nexhomeControlCall) string {
 	}
 }
 
+type nexhomeTransport func(*http.Request) (*http.Response, error)
+
+func (fn nexhomeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestNexhomeDeviceListReset(t *testing.T) {
+	m, err := New(t.TempDir(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetVariables(BuiltinNexhomeID, map[string]string{"baseUrl": "gateway.test:8085", "sn": "TEST-SN-123456"}); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	m.client.Transport = nexhomeTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Body != nil {
+			defer req.Body.Close()
+		}
+		body := `{}`
+		switch req.Method + " " + req.URL.Path {
+		case "POST /smarthome/login":
+		case "GET /smarthome/devices":
+			reads++
+			if reads != 2 {
+				return nil, fmt.Errorf("read: connection reset by peer")
+			}
+			body = `{"result":{"elements":[{"address":"light","name":"餐厅灯","type":"1"}]}}`
+		default:
+			return nil, fmt.Errorf("unexpected request: %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	list := func() error {
+		_, err := m.RunConfigAction(context.Background(), BuiltinNexhomeID, "list_devices", nil)
+		return err
+	}
+	if err := list(); err != nil || reads != 2 {
+		t.Fatalf("transient reset: reads=%d err=%v", reads, err)
+	}
+	if err := list(); err == nil || !strings.Contains(err.Error(), "connection reset by peer") || reads != 4 {
+		t.Fatalf("persistent reset: reads=%d err=%v", reads, err)
+	}
+}
+
 func TestNexhomeExamplePlugin(t *testing.T) {
 	scriptBytes, err := os.ReadFile(filepath.Join("embedded", "nexhome.js"))
 	if err != nil {
@@ -223,7 +268,7 @@ func TestNexhomeExamplePlugin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save example plugin: %v", err)
 	}
-	if info.Name != "NEXHOME 语音控制" || info.Version != "1.1.1" || len(info.Commands) != 13 ||
+	if info.Name != "NEXHOME 语音控制" || info.Version != "1.1.2" || len(info.Commands) != 13 ||
 		len(info.Variables) != 8 || len(info.ConfigActions) != 1 || info.ConfigActions[0] != "list_devices" {
 		t.Fatalf("plugin info = %+v", info)
 	}

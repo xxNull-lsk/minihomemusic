@@ -4,6 +4,8 @@ MiniHomeMusic（小家音乐台）的 Android 与桌面客户端。首次启动�
 
 支持平台：**Android 7.0+、Linux、Windows、macOS**（未生成 iOS 工程；可按需运行 `flutter create --platforms=ios .` 添加）。
 
+> 带大量真实界面截图的图文使用指南见 [docs/client-guide.md](../docs/client-guide.md)。
+
 ## 功能
 
 - **双运行模式**：首次启动可选择「本机独立模式」或「连接远程服务器」。本机模式在客户端进程内加载现有 Go 服务器核心（`c-shared` 动态库），数据保存在应用私有目录中的 `local_core/`，自动生成本机管理员账号并自动登录，无需任何外部服务；远程模式保持原有填写地址、创建管理员和登录流程，两者可随时在连接页切换，会话、缓存和离线元数据按模式隔离，互不影响。

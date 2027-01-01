@@ -33,7 +33,7 @@ func TestBuiltinPluginsSeededDisabled(t *testing.T) {
 	if !ok {
 		t.Fatalf("builtin plugin %q was not seeded", BuiltinNexhomeID)
 	}
-	if nexhome.Enabled || nexhome.Name != "NEXHOME 语音控制" || nexhome.Version != "1.1.1" ||
+	if nexhome.Enabled || nexhome.Name != "NEXHOME 语音控制" || nexhome.Version != "1.1.2" ||
 		nexhome.FileName != "nexhome.js" || nexhome.Error != "" ||
 		len(nexhome.Commands) != 13 || len(nexhome.Variables) != 8 ||
 		len(nexhome.ConfigActions) != 1 || nexhome.ConfigActions[0] != "list_devices" {
