@@ -1771,7 +1771,7 @@ class AppThemes {
     light,
   ];
 
-  static const AppThemeSpec defaultTheme = aurora;
+  static const AppThemeSpec defaultTheme = liquidGlass;
 
   static final Map<String, AppThemeSpec> _hueCache = <String, AppThemeSpec>{};
 

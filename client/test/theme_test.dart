@@ -46,10 +46,10 @@ void main() {
     expect(AppThemes.softBreeze.brightness, Brightness.light);
     expect(AppThemes.dark.brightness, Brightness.dark);
     expect(AppThemes.light.brightness, Brightness.light);
-    expect(AppThemes.defaultTheme.id, AppThemeId.aurora);
+    expect(AppThemes.defaultTheme.id, AppThemeId.liquidGlass);
   });
 
-  test('theme storage values parse safely and fall back to aurora', () {
+  test('theme storage values parse safely and fall back to liquid glass', () {
     expect(AppThemeId.fromStorage('aurora'), AppThemeId.aurora);
     expect(AppThemeId.fromStorage('liquid-glass'), AppThemeId.liquidGlass);
     expect(AppThemeId.fromStorage('warm'), AppThemeId.warm);
@@ -57,10 +57,10 @@ void main() {
     expect(AppThemeId.fromStorage('orange'), AppThemeId.warm);
     expect(AppThemeId.fromStorage('dark'), AppThemeId.dark);
     expect(AppThemeId.fromStorage('light'), AppThemeId.light);
-    expect(AppThemeId.fromStorage(null), AppThemeId.aurora);
-    expect(AppThemeId.fromStorage(''), AppThemeId.aurora);
-    expect(AppThemeId.fromStorage('blue'), AppThemeId.aurora);
-    expect(AppThemeId.fromStorage('unknown-theme'), AppThemeId.aurora);
+    expect(AppThemeId.fromStorage(null), AppThemeId.liquidGlass);
+    expect(AppThemeId.fromStorage(''), AppThemeId.liquidGlass);
+    expect(AppThemeId.fromStorage('blue'), AppThemeId.liquidGlass);
+    expect(AppThemeId.fromStorage('unknown-theme'), AppThemeId.liquidGlass);
   });
 
   test('hue options expose the expected labels and parse safely', () {

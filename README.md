@@ -2,11 +2,11 @@
 
 > 把家里的音乐收藏、在线搜歌和小爱音箱，装进一个简单好用的小音乐台。
 
-MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会帮你整理音乐文件，打开浏览器或手机就能点歌、收藏、搜索和播放；绑定小爱音箱后，还可以说一句“播放歌曲 晴天”，让音箱播放你喜欢的歌。
+MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会帮你整理音乐文件，用浏览器、手机或桌面客户端都能点歌、收藏、搜索和播放；绑定小爱音箱后，还可以说一句“播放歌曲 晴天”，让音箱播放你喜欢的歌。Android、Linux、Windows、macOS 原生客户端还支持本机播放缓存、切换小爱音箱输出和后台管理。
 
 下载解压后就能使用，不需要额外安装其他软件。
 
-![MiniHomeMusic 音乐库](screenshots/library.png)
+![MiniHomeMusic 客户端音乐库](screenshots/client/desktop-library.jpg)
 
 ## 一眼看懂它能做什么
 
@@ -15,22 +15,39 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 - **小爱音箱播放**：登录小米账号后发现家里的小爱音箱，把电脑里的歌和在线歌曲都推送过去播放。
 - **说句话就能点歌**：对小爱说“播放歌曲 晴天”“播放周杰伦的歌”“下一首”“暂停”“随机播放”，本地没有的歌会自动在线寻找、下载并播放。
 - **智能家居语音控制**：内置米家、Home Assistant、NEXHOME 语音控制，可以用一句话开关灯、调空调、查温度、开关窗帘。
-- **手机就是遥控器**：手机连上家里 Wi-Fi，打开网页就能点歌、切歌、调音量和搜索。
+- **手机就是遥控器**：手机连上家里 Wi-Fi，打开网页或安装客户端就能点歌、切歌、调音量和搜索。
 - **Android 与桌面客户端（Flutter）**：不想开浏览器时，用手机或电脑客户端直接登录播放；本机播放自动缓存，重复播放不再下载，节省带宽。
 - **多套歌单和收藏**：自动维护“全部歌曲”“我的收藏”“最近添加”，也能按你的想法新建、改名和管理歌单。
 - **AI 歌单**：接通 AI 后，可以按主题和个人喜好自动推荐、下载新歌，生成每天都会更新的歌单。
 - **清楚的操作记录**：谁登录了、播放了什么、语音指令有没有成功，都记录在系统日志里，还能导出查看。
-- **自动升级**：内置语音插件和程序本身都可以在网页里检查和升级，升级失败会自动恢复旧版本。
+- **自动升级**：内置语音插件和程序本身都可以在网页或客户端里检查和升级，升级失败会自动恢复旧版本。
+
+## 宣传视频
+
+76 秒客户端宣传片，横屏与竖屏两套成片，第 0 帧即完整首页封面。
+
+![MiniHomeMusic 客户端宣传片](promo/out/poster-16x9.png)
+
+| 版本 | 画幅与规格 | 成片 | 封面 |
+| --- | --- | --- | --- |
+| 横屏版 | 1920×1080 · 30 fps · 76 秒 | `promo/out/minihomemusic-promo-16x9.mp4` | [横版海报](promo/out/poster-16x9.png) |
+| 竖屏版 | 1080×1920 · 30 fps · 76 秒 | `promo/out/minihomemusic-promo-9x16.mp4` | [竖版海报](promo/out/poster-9x16.png) |
+
+> 两个成片各约 148 MB，超过 GitHub 的单文件上限，因此不纳入 git 仓库（`promo/out/*.mp4` 已写入 `.gitignore`），仓库里只保留海报、校验报告和合成脚本。需要成片时按 [宣传片说明](promo/README.md) 的「重新生成」运行 `promo/tools/render_promo.py --render both` 即可产出到 `promo/out/`。
+
+视频以真实运行的客户端画面为主体，涵盖横屏音乐库与播放队列、在线搜歌、六种天气动画背景快进、黑胶唱片特效、AI 推荐歌单、多输出目标、智能家居语音插件以及多平台支持。逐章节时间线、素材来源、自动校验结果和重新生成方法见 [宣传片说明](promo/README.md) 与 [`promo/out/verify.json`](promo/out/verify.json)。
 
 ## 图片预览
 
-| 音乐库 | 在线搜歌 | 语音帮助 |
+| 桌面端 · 音乐库 | 桌面端 · 在线搜歌 | 桌面端 · 播放队列 |
 | --- | --- | --- |
-| ![音乐库](screenshots/library.png) | ![在线搜歌](screenshots/search.png) | ![语音帮助](screenshots/voice-help.png) |
+| ![桌面端音乐库](screenshots/client/desktop-library.jpg) | ![桌面端在线搜歌](screenshots/client/desktop-search.jpg) | ![桌面端播放队列](screenshots/client/desktop-queue.jpg) |
 
-| 系统设置 | 语音插件 | 手机遥控 |
+| 手机端 · 音乐库 | 手机端 · 正在播放 | 外观主题与天气背景 |
 | --- | --- | --- |
-| ![系统设置](screenshots/settings.png) | ![语音插件](screenshots/home-assistant-plugin.png) | ![手机遥控](screenshots/mobile.png) |
+| ![手机端音乐库](screenshots/client/mobile-library.jpg) | ![手机端正在播放](screenshots/client/mobile-now-playing.jpg) | ![外观设置](screenshots/client/desktop-settings-appearance.jpg) |
+
+更多客户端截图（歌词、黑胶特效、后台管理、本机缓存与连接登录等）请见 **[客户端图文指南](docs/client-guide.md)**。
 
 ## 三步开始使用
 
@@ -42,7 +59,7 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 - [macOS 入门教程](docs/getting-started-macos.md)
 - [Linux / 家用服务器入门教程](docs/getting-started-linux.md)
 
-### 第 2 步：打开网页
+### 第 2 步：打开网页或客户端
 
 程序启动后，在浏览器打开：
 
@@ -52,11 +69,13 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 
 接着会看到绑定引导：推荐用手机米家 App 扫一扫页面二维码登录，也可以先点“暂不绑定，先进入小家音乐台”。
 
+手机或电脑也可以直接安装原生客户端：打开后填入同一个服务器地址（例如 `http://192.168.1.10:8090`），登录后即可浏览曲库、在线搜歌并缓存播放；客户端首次使用同样可以在局域网内创建管理员账号。
+
 ### 第 3 步：放音乐、开始播放
 
-把音乐文件放进音乐文件夹，回到网页点击“刷新曲库”，就能看到自己的歌单。
+把音乐文件放进音乐文件夹，回到网页或客户端点击“刷新曲库”，就能看到自己的歌单。
 
-- 想用电脑或手机听歌：在页面里点播放即可。
+- 想用电脑或手机听歌：在页面或客户端里点播放即可；客户端会把播放过的歌曲缓存到本机。
 - 想用小爱音箱听歌：在“系统设置 → 播放与访问”里把“主机地址”填成这台机器的家庭网络地址，例如 `http://192.168.1.10:8090`，再在右上角“输出”里选择小爱音箱。
 
 ## 选择你的系统教程
@@ -76,19 +95,25 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 
 ### 本地音乐与歌单
 
-把音乐放进音乐文件夹后，在网页点击“刷新曲库”。音乐文件夹里的一级子文件夹会自动变成歌单，例如 `music/轻音乐/` 会成为“轻音乐”歌单。
+把音乐放进音乐文件夹后，在网页或客户端点击“刷新曲库”。音乐文件夹里的一级子文件夹会自动变成歌单，例如 `music/轻音乐/` 会成为“轻音乐”歌单。
 
-支持常见的 mp3、flac、m4a、wav、ogg、opus、aac 音乐文件。你可以在网页里新建、改名、删除歌单，也可以把歌曲移动到其他歌单或复制一份。
+支持常见的 mp3、flac、m4a、wav、ogg、opus、aac 音乐文件。你可以在网页或客户端里新建、改名、删除歌单，也可以把歌曲移动到其他歌单或复制一份；客户端还能直接从手机 / 电脑选择歌曲上传到指定歌单。
 
-![系统设置](screenshots/settings.png)
+![客户端音乐库与歌单](screenshots/client/desktop-library-ai.jpg)
+
+| 新建歌单 | 上传歌曲 |
+| --- | --- |
+| ![新建歌单](screenshots/client/desktop-dialog-new-playlist.jpg) | ![上传歌曲](screenshots/client/desktop-dialog-upload.jpg) |
 
 ### 在线搜歌
 
-在“搜索”页面输入歌名或歌手，点击搜索即可播放或下载。下载时可以选择保存到哪个歌单文件夹，也可以新建文件夹。
+在“在线搜歌”页面输入歌名或歌手，点击搜索即可播放或下载。下载时可以选择保存到哪个歌单文件夹，也可以新建文件夹。
 
-如果某首歌提示暂无可用音源，通常是版权限制，换一个版本或关键词再搜即可。
+如果某首歌提示暂无可用音源，通常是版权限制，换一个版本或关键词再搜即可。客户端同样支持在线搜歌并自动缓存播放过的在线歌曲：
 
-![在线搜歌](screenshots/search.png)
+| 桌面端在线搜歌 | 手机端搜索结果 |
+| --- | --- |
+| ![桌面端在线搜歌](screenshots/client/desktop-search.jpg) | ![手机端搜索结果](screenshots/client/mobile-search-results.jpg) |
 
 ### 对小爱音箱说一句话
 
@@ -104,13 +129,13 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 | `收藏这首歌` / `取消收藏` | 收藏或取消收藏当前歌曲 |
 | `当前播放的是什么` / `现在放的是哪首歌` | 问它正在播放什么 |
 
-完整的语音口令说明可以在网页左侧的“语音帮助”或 [语音控制文档](docs/voice-plugins.md) 中查看。
+完整的语音口令说明可以在网页左侧的“语音帮助”或 [语音控制文档](docs/voice-plugins.md) 中查看；说一句话点播后，歌曲会在网页、客户端和小爱音箱之间同步显示。
 
-![语音帮助](screenshots/voice-help.png)
+![手机端播放界面](screenshots/client/mobile-library-playing.jpg)
 
 ### 智能家居语音控制
 
-程序默认内置三个智能家居语音控制：**米家**、**Home Assistant** 和 **NEXHOME**。第一次启动会自动装好，但默认不启用；进入“系统设置 → 语音插件”，找到对应插件，打开“详情 / 配置”填好连接信息，加载设备并保存别名后启用即可。
+程序默认内置三个智能家居语音控制：**米家**、**Home Assistant** 和 **NEXHOME**。第一次启动会自动装好，但默认不启用；进入网页“系统设置 → 语音插件”或客户端“后台管理 → 语音插件”，找到对应插件，打开“详情 / 配置”填好连接信息，加载设备并保存别名后启用即可。
 
 - **米家**：复用你已经登录的小米账号，可以控制米家灯光、开关、插座、空调、取暖器、窗帘、风扇、扫地机器人等设备。
 - **Home Assistant**：填好地址和访问令牌，控制 Home Assistant 里的灯光、空调、插座、窗帘等设备。
@@ -118,13 +143,11 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 
 你可以说“打开客厅灯”“把主卧空调调到 26 度”“关闭餐厅所有的灯”“查询客厅灯状态”等口令。多个不同平台的设备还可以组合成一个设备组，或者编排成一套“情景模式”，用一句话一起执行。
 
-![Home Assistant 语音插件](screenshots/home-assistant-plugin.png)
+![客户端后台管理：语音插件](screenshots/client/desktop-admin-voice.jpg)
 
-| 插件配置 | 语音指令 |
+| 账号与音箱绑定 | 手机端后台管理 |
 | --- | --- |
-| ![插件配置](screenshots/home-assistant-config.png) | ![语音指令](screenshots/home-assistant-commands.png) |
-
-![设备与别名](screenshots/home-assistant-devices.png)
+| ![后台管理：账号绑定](screenshots/client/desktop-admin-binding.jpg) | ![手机端后台管理](screenshots/client/mobile-admin.jpg) |
 
 > 如果不小心删除了内置插件，可以在语音插件管理页面的“可恢复的内置语音插件”区域点击恢复。
 
@@ -132,23 +155,27 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 
 ### 手机当遥控器
 
-手机连上和电脑相同的 Wi-Fi 后，在手机浏览器打开 `http://电脑的家庭网络地址:8090`，登录后就能在手机上点歌、切歌、调音量和搜索。
+手机连上和电脑相同的 Wi-Fi 后，可以在手机浏览器打开 `http://电脑的家庭网络地址:8090` 点歌、切歌、调音量和搜索；也可以安装 Android 客户端，直接在手机上当遥控器或本机播放器，并把播放过的歌曲缓存到手机里。
 
-![手机遥控](screenshots/mobile.png)
+![手机端音乐库](screenshots/client/mobile-library.jpg)
 
 ### Android 与桌面客户端（Flutter）
 
-除了网页，也可以使用 Flutter 原生客户端在 Android 手机、Linux、Windows 或 macOS 上直接听歌：
+除了网页，也可以使用 Flutter 原生客户端在 Android 手机、Linux、Windows 或 macOS 上直接听歌：不用打开浏览器，连接并登录自己的小家音乐台，就能浏览歌单、在线搜歌、上传歌曲、控制播放队列和切换小爱音箱；播放过的歌曲会自动缓存到本机，断网也能继续听。客户端还内置「后台管理」，可以完成账号绑定、AI 推荐、插件、日志与服务端更新等设置。
 
-- 输入服务器地址并登录，无需打开浏览器；
-- 支持音乐库、文件夹歌单与 AI 推荐主题歌单，可新建 / 改名 / 删除歌单，移动、复制或删除歌曲，并刷新 AI 推荐歌单；
-- 支持从本机选择歌曲文件上传到服务器歌单或未分类根目录，上传后自动入库并可立即播放；
-- 在线搜歌、收藏、播放队列与完整播放控制；
-- 本机播放会把音频缓存到当前设备，重复播放直接读取本地文件，不再重复下载；可在「本地设置」中调整缓存空间上限或清理缓存；
-- 局域网内可切换到小爱音箱，公网访问仅支持本机播放和本地缓存；
-- 自带与「本地设置」并列的「后台管理」一级入口：账号绑定、本地曲库、MusicFree 下载插件、语音插件与跨插件配置、AI 推荐主题与自动选歌、系统日志与归档、访问账号安全、服务端更新与离线升级包，布局对齐网页端设置页，所有配置均通过表单、勾选和结构化列表完成，无需手写 JSON。
+| 连接服务器 | 首次使用：创建管理员账号 | 后台管理：AI 推荐 |
+| --- | --- | --- |
+| ![连接与登录](screenshots/client/connect-login.jpg) | ![创建管理员账号](screenshots/client/connect-setup.jpg) | ![后台管理：AI 推荐](screenshots/client/desktop-admin-ai.jpg) |
 
-构建方式、缓存策略与常见问题见 [Android / 桌面客户端文档](docs/client.md)，源码在 [`client/`](client/README.md)。
+| 桌面端 · 播放队列 | 桌面端 · 歌词与封面 | 手机端 · 正在播放 |
+| --- | --- | --- |
+| ![桌面端播放队列](screenshots/client/desktop-queue.jpg) | ![桌面端歌词](screenshots/client/desktop-now-playing-lyrics.jpg) | ![手机端正在播放](screenshots/client/mobile-now-playing.jpg) |
+
+| 手机端 · 歌单抽屉 | 本机缓存设置 | 外观主题与天气背景 |
+| --- | --- | --- |
+| ![手机端歌单抽屉](screenshots/client/mobile-playlist-drawer.jpg) | ![本机缓存设置](screenshots/client/desktop-local-settings-cache.jpg) | ![外观设置](screenshots/client/desktop-settings-appearance.jpg) |
+
+查看更多界面截图和逐项功能说明，请看 **[客户端图文指南](docs/client-guide.md)**；功能清单、缓存策略与安装构建见 [Android / 桌面客户端详细说明](docs/client.md)，源码在 [`client/`](client/README.md)。
 
 ### 语音扩展插件（进阶）
 
@@ -159,15 +186,20 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 
 ### 自动升级与系统日志
 
-进入“系统设置 → 关于”可以检查新版本并一键升级；如果新版本启动失败，会自动恢复上一个版本和原来的设置，不容易把服务弄坏。内置语音插件有新版本时也会自动升级（可以在设置中关闭），用户自己添加的插件可以在脚本中声明 `updateCheckUrl` 更新检查地址，检测到新版本后一键升级。
+进入网页“系统设置 → 关于”或客户端“后台管理 → 访问与维护”都可以检查新版本并一键升级；如果新版本启动失败，会自动恢复上一个版本和原来的设置，不容易把服务弄坏。内置语音插件有新版本时也会自动升级（可以在设置中关闭），用户自己添加的插件可以在脚本中声明 `updateCheckUrl` 更新检查地址，检测到新版本后一键升级。
 
-“系统日志”页面会记录登录、播放、语音指令、搜索下载、插件操作和设置修改，支持筛选、搜索和导出。
+“系统日志”页面会记录登录、播放、语音指令、搜索下载、插件操作和设置修改，支持筛选、搜索和导出；客户端“后台管理 → 系统日志”同样支持筛选、查看详情、导出 CSV / JSON 和归档。
+
+| 后台管理：系统日志 | 后台管理：访问与维护 |
+| --- | --- |
+| ![后台管理：系统日志](screenshots/client/desktop-admin-logs.jpg) | ![后台管理：访问与维护](screenshots/client/desktop-admin-maintenance.jpg) |
 
 ## 更多文档
 
 | 文档 | 说明 |
 | --- | --- |
 | [文档首页](docs/README.md) | 所有文档的入口和导航 |
+| [宣传片与制作说明](promo/README.md) | 76 秒客户端宣传片：横屏 / 竖屏成片、海报、时间线与自动校验 |
 | [Windows 入门教程](docs/getting-started-windows.md) | Windows 电脑从零开始 |
 | [macOS 入门教程](docs/getting-started-macos.md) | Mac 从零开始 |
 | [Linux / 家用服务器入门教程](docs/getting-started-linux.md) | Linux、家用服务器、树莓派从零开始 |
@@ -177,7 +209,8 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 | [语音控制与智能家居语音插件](docs/voice-plugins.md) | 语音口令、米家 / Home Assistant / NEXHOME、设备组与情景模式 |
 | [语音插件开发教程](docs/voice-plugin-development.md) | 给开发者：语音插件写法、配置、接口与调试 |
 | [常见问题](docs/faq.md) | 常见问题快速排查 |
-| [Android / 桌面客户端](docs/client.md) | Flutter 客户端：安装构建、连接登录、本机播放缓存与小爱音箱输出 |
+| [Android / 桌面客户端图文指南](docs/client-guide.md) | 大量真实客户端截图：界面、播放、搜歌、主题天气、缓存与后台管理 |
+| [Android / 桌面客户端详细说明](docs/client.md) | Flutter 客户端：安装构建、连接登录、本机播放缓存与小爱音箱输出 |
 | [开发与部署参考](docs/development.md) | 给开发者：架构、配置、接口、源码构建与打包 |
 | [更新记录](update.md) | 历史版本更新内容 |
 

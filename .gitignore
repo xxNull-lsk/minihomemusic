@@ -188,3 +188,13 @@ minihomemusic/web/dist
 # Flutter client source directory (do not confuse with Python venv `lib/`)
 !/client/lib/
 !/client/windows/runner/runner.exe.manifest
+
+# promo 仅跟踪文档和脚本，生成目录整体忽略
+/promo/**
+!/promo/**/
+!/promo/**/*.md
+!/promo/**/*.py
+!/promo/**/*.sh
+!/promo/**/*.js
+/promo/build/
+/promo/out/

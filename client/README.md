@@ -4,6 +4,8 @@ MiniHomeMusic（小家音乐台）的 Android 与桌面客户端，不通过浏�
 
 支持平台：**Android 7.0+、Linux、Windows、macOS**（未生成 iOS 工程；可按需运行 `flutter create --platforms=ios .` 添加）。
 
+> 带大量真实界面截图的图文使用指南见 [docs/client-guide.md](../docs/client-guide.md)。
+
 ## 功能
 
 - **连接与登录**：填写服务器地址（局域网 IP:端口或 HTTPS 反代域名），首次可在局域网创建管理员，之后使用管理员账号登录；Cookie 与 CSRF Token 由客户端自动维护，登录状态重启后保留（服务端重启后需要重新登录）。
