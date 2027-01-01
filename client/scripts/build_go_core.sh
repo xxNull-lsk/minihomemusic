@@ -2,6 +2,7 @@
 # Build the embedded Go core (c-shared) for the MiniHomeMusic Flutter client.
 #
 # Usage:
+#   build_go_core.sh web
 #   build_go_core.sh desktop <output-path>
 #   build_go_core.sh android <jniLibs-root>
 #   build_go_core.sh android-abi <abi> <output-so>
@@ -42,8 +43,8 @@ find_go() {
 }
 
 find_npm() {
-  if command -v npm >/dev/null 2>&1; then
-    command -v npm
+  if command -v "${NPM:-npm}" >/dev/null 2>&1; then
+    command -v "${NPM:-npm}"
     return 0
   fi
   local candidate
@@ -56,23 +57,40 @@ find_npm() {
   return 1
 }
 
-ensure_web_dist() {
-  if [ -f "$APP_DIR/web/dist/index.html" ]; then
-    return 0
+web_digest() {
+  local hash=(sha256sum)
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    hash=(shasum -a 256)
+  fi
+  find "$1" \( -path ./node_modules -o -path ./dist \) -prune -o \
+    -type f ! -path ./embed.go -exec "${hash[@]}" {} + | LC_ALL=C sort | "${hash[@]}"
+}
+
+ensure_web_dist() (
+  cd "$APP_DIR/web"
+  # Track names and contents (including deletions). Keep the stamp outside all:dist.
+  local stamp=node_modules/.mhm-web.sha256 inputs outputs
+  inputs="$(web_digest .)"
+  if [ -f dist/index.html ] && [ -f "$stamp" ]; then
+    outputs="$(web_digest dist)"
+    if [ "$(<"$stamp")" = "$inputs $outputs" ]; then
+      return 0
+    fi
   fi
   local npm_bin
   npm_bin="$(find_npm || true)"
   if [ -z "$npm_bin" ]; then
-    echo "缺少 minihomemusic/web/dist 且未找到 npm；请先运行 make -C minihomemusic web" >&2
+    echo "内嵌网页资源缺失或过期，未找到 npm，请安装 Node.js 或设置 NPM" >&2
     return 1
   fi
   echo "==> 构建内嵌网页资源（npm ci + build）" >&2
-  (
-    cd "$APP_DIR/web"
-    PATH="$(dirname "$npm_bin"):$PATH" "$npm_bin" ci --no-audit --no-fund
-    PATH="$(dirname "$npm_bin"):$PATH" "$npm_bin" run build
-  ) >&2
-}
+  export PATH="$(dirname "$npm_bin"):$PATH"
+  "$npm_bin" ci --no-audit --no-fund >&2
+  "$npm_bin" run build >&2
+  test -f dist/index.html
+  outputs="$(web_digest dist)"
+  printf '%s %s\n' "$inputs" "$outputs" > "$stamp"
+)
 
 find_ndk() {
   local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -166,6 +184,40 @@ build_android_abi() {
   rm -f "${out%.*}.h"
 }
 
+build_desktop_slice() (
+  local out="$1" go_bin="$2" goos="$3" goarch="$4"
+  echo "==> 编译内嵌 Go 核心（${goos}/${goarch}）"
+  cd "$APP_DIR"
+  CGO_ENABLED=1 GOOS="$goos" GOARCH="$goarch" \
+    "$go_bin" build -buildvcs=false -buildmode=c-shared -trimpath \
+    -ldflags "-s -w" -o "$out" ./cmd/mhmcore
+)
+
+build_macos() (
+  local out="$1" go_bin="$2" tmp arch goarch
+  local arches slices=()
+  read -r -a arches <<< "${ARCHS:-$3}"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/mhmcore.XXXXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT
+  for arch in "${arches[@]}"; do
+    case "$arch" in
+      arm64) goarch=arm64 ;;
+      x86_64|amd64) goarch=amd64; arch=x86_64 ;;
+      *) echo "不支持的 macOS 架构: $arch" >&2; return 1 ;;
+    esac
+    local slice="$tmp/$arch/libmhmcore.dylib"
+    mkdir -p "$(dirname "$slice")"
+    # Go supplies clang's -arch flag from GOARCH for Darwin cgo and linking.
+    build_desktop_slice "$slice" "$go_bin" darwin "$goarch"
+    slices+=("$slice")
+  done
+  if [ "${#slices[@]}" -eq 1 ]; then
+    mv -f "${slices[0]}" "$out"
+  else
+    xcrun lipo -create "${slices[@]}" -output "$out"
+  fi
+)
+
 build_desktop() {
   local out="$1"
   local go_bin="$2"
@@ -196,18 +248,19 @@ build_desktop() {
     export CC="$cc"
   fi
   mkdir -p "$(dirname "$out")"
-  echo "==> 编译内嵌 Go 核心（${goos}/${goarch}）"
-  (
-    cd "$APP_DIR"
-    CGO_ENABLED=1 GOOS="$goos" GOARCH="$goarch" \
-      "$go_bin" build -buildvcs=false -buildmode=c-shared -trimpath \
-      -ldflags "-s -w" -o "$out" ./cmd/mhmcore
-  )
+  if [ "$goos" = darwin ]; then
+    build_macos "$out" "$go_bin" "$goarch"
+    return
+  fi
+  build_desktop_slice "$out" "$go_bin" "$goos" "$goarch"
   rm -f "${out%.*}.h"
 }
 
 MODE="${1:-}"
 case "$MODE" in
+  web)
+    ensure_web_dist
+    ;;
   desktop)
     OUT="${2:?缺少输出路径}"
     GO_BIN="$(find_go)"
@@ -230,7 +283,7 @@ case "$MODE" in
     build_android_abi "$ABI" "$OUT" "$GO_BIN"
     ;;
   *)
-    echo "用法: $0 desktop <output> | android <jniLibs-dir> | android-abi <abi> <output>" >&2
+    echo "用法: $0 web | desktop <output> | android <jniLibs-dir> | android-abi <abi> <output>" >&2
     exit 2
     ;;
 esac

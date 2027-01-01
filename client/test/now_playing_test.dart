@@ -7,6 +7,7 @@ import 'package:minihomemusic_client/widgets/cover_art.dart';
 import 'package:minihomemusic_client/widgets/player_widgets.dart';
 
 import 'support/fakes.dart';
+import 'support/page_transition.dart';
 
 Future<void> _pumpUntil(
   WidgetTester tester,
@@ -68,12 +69,7 @@ Future<void> _playAndOpenNowPlaying(
   expect(find.byType(MiniPlayer), findsOneWidget);
 
   await tester.tap(find.byType(MiniPlayer));
-  await _pumpUntil(
-    tester,
-    () => find.text('正在播放').evaluate().isNotEmpty,
-    description: 'now playing page opened',
-  );
-  await tester.pump(const Duration(milliseconds: 450));
+  await pumpPageTransition(tester, find.byType(NowPlayingPage));
 }
 
 bool _hasEffectsChooser() {
@@ -93,9 +89,9 @@ void main() {
       await _playAndOpenNowPlaying(tester, harness);
 
       // Full route page, not a bottom sheet.
-      expect(find.text('正在播放'), findsWidgets);
+      expect(find.text('正在播放'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
-      final route = ModalRoute.of(tester.element(find.text('正在播放').first));
+      final route = ModalRoute.of(tester.element(find.byType(NowPlayingPage)));
       expect(route, isNotNull, reason: '正在播放应为独立路由页面');
       expect(route!.opaque, isTrue, reason: '正在播放应为完整的不透明页面路由');
 

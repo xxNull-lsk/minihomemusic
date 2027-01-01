@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
@@ -74,6 +75,37 @@ typedef _StopDart = int Function();
 typedef _LastErrorNative = Pointer<Utf8> Function();
 typedef _LastErrorDart = Pointer<Utf8> Function();
 
+// DynamicLibrary and FFI closures cannot be sent between isolates. Reopen the
+// same process library in the worker and copy any native error before returning.
+Future<(int, String)> _invokeCore(String path, String? payload) =>
+    Isolate.run(() {
+      final lib = DynamicLibrary.open(path);
+      try {
+        final int code;
+        if (payload == null) {
+          code = lib.lookupFunction<_StopNative, _StopDart>('mhm_stop')();
+          if (code == 0) return (code, '');
+        } else {
+          final pointer = payload.toNativeUtf8();
+          try {
+            code = lib.lookupFunction<_StartNative, _StartDart>('mhm_start')(
+              pointer,
+            );
+          } finally {
+            malloc.free(pointer);
+          }
+          if (code > 0) return (code, '');
+        }
+        final error = lib.lookupFunction<_LastErrorNative, _LastErrorDart>(
+          'mhm_last_error',
+        )();
+        return (code, error == nullptr ? '' : error.toDartString().trim());
+      } finally {
+        // The service retains its own handle for the entire core lifetime.
+        lib.close();
+      }
+    });
+
 class LocalCoreService implements LocalCoreLauncher {
   LocalCoreService({ClientLogService? logger, String? libraryPath})
     : _log = logger ?? ClientLogService.instance,
@@ -83,9 +115,8 @@ class LocalCoreService implements LocalCoreLauncher {
   final String? _explicitLibraryPath;
 
   DynamicLibrary? _library;
-  _StartDart? _start;
-  _StopDart? _stop;
-  _LastErrorDart? _lastError;
+  late String _path;
+  Future<void> _pending = Future<void>.value();
   bool _started = false;
 
   static Future<LocalCorePaths> defaultPaths() async {
@@ -129,72 +160,58 @@ class LocalCoreService implements LocalCoreLauncher {
   Future<void> _ensureLoaded() async {
     if (_library != null) return;
     DynamicLibrary? lib;
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (_explicitLibraryPath != null) {
+      _path = _explicitLibraryPath;
+      lib = DynamicLibrary.open(_path);
+    } else if (Platform.isAndroid || Platform.isIOS) {
+      _path = 'libmhmcore.so';
       if (Platform.isAndroid) {
         try {
           const channel = MethodChannel('minihomemusic/local_core');
           final path = await channel.invokeMethod<String>('nativeLibraryPath');
           if (path != null && path.isNotEmpty && File(path).existsSync()) {
             lib = DynamicLibrary.open(path);
+            _path = path;
           }
         } catch (_) {
           // Fall back to the linker search path below.
         }
       }
-      lib ??= DynamicLibrary.open('libmhmcore.so');
+      lib ??= DynamicLibrary.open(_path);
     } else {
       final attempted = libraryCandidates();
       for (final candidate in attempted) {
         if (!File(candidate).existsSync()) continue;
         lib = DynamicLibrary.open(candidate);
+        _path = candidate;
         break;
       }
       if (lib == null) {
-        throw LocalCoreException(
-          '未找到内嵌服务核心动态库（${_explicitLibraryPath ?? attempted.join(' / ')}）',
-        );
+        throw LocalCoreException('未找到内嵌服务核心动态库（${attempted.join(' / ')}）');
       }
     }
-    _start = lib.lookupFunction<_StartNative, _StartDart>('mhm_start');
-    _stop = lib.lookupFunction<_StopNative, _StopDart>('mhm_stop');
-    _lastError = lib.lookupFunction<_LastErrorNative, _LastErrorDart>(
-      'mhm_last_error',
-    );
     _library = lib;
   }
 
-  String _errorText() {
-    try {
-      final ptr = _lastError?.call();
-      if (ptr == null || ptr == nullptr) return '';
-      final text = ptr.toDartString();
-      return text.trim();
-    } catch (_) {
-      return '';
-    }
+  Future<T> _serialize<T>(Future<T> Function() action) {
+    final result = _pending.then((_) => action());
+    _pending = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
   }
 
   @override
-  Future<int> start(LocalCoreOptions options) async {
+  Future<int> start(LocalCoreOptions options) =>
+      _serialize(() => _start(options));
+
+  Future<int> _start(LocalCoreOptions options) async {
     await _ensureLoaded();
     if (_started) {
       throw LocalCoreException('内嵌服务已经启动');
     }
-    final payload = jsonEncode(options.toJson());
-    final pointer = payload.toNativeUtf8();
-    int port;
-    String error = '';
-    try {
-      port = _start!(pointer);
-      if (port <= 0) {
-        error = _errorText();
-      }
-    } catch (e) {
-      error = e.toString();
-      port = -1;
-    } finally {
-      malloc.free(pointer);
-    }
+    final (port, error) = await _invokeCore(
+      _path,
+      jsonEncode(options.toJson()),
+    );
     if (port <= 0) {
       final message = error.isEmpty ? '内嵌服务启动失败' : error;
       _log.error(ClientLogCategory.app, '内嵌服务启动失败: $message');
@@ -215,12 +232,13 @@ class LocalCoreService implements LocalCoreLauncher {
   }
 
   @override
-  Future<void> stop() async {
-    if (!_started || _stop == null) return;
+  Future<void> stop() => _serialize(_stop);
+
+  Future<void> _stop() async {
+    if (!_started) return;
     try {
-      final code = _stop!();
+      final (code, message) = await _invokeCore(_path, null);
       if (code != 0) {
-        final message = _errorText();
         _log.warn(ClientLogCategory.app, '停止内嵌服务异常: $message');
       }
     } finally {

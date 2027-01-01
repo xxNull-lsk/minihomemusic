@@ -78,7 +78,7 @@ class AdminMaintenanceController extends ChangeNotifier {
   Future<void> init() async {
     await Future.wait<void>(<Future<void>>[
       loadSessions(),
-      if (!app.isLocalMode) refreshUpdateStatus(),
+      if (app.serverUpdateSupported) refreshUpdateStatus(),
     ]);
   }
 

@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,8 +78,12 @@ func run() int {
 	})
 	if err != nil {
 		c := cfg.Get()
-		addr := fmt.Sprintf("%s:%d", c.Bind, c.Port)
+		addr := net.JoinHostPort(c.Bind, strconv.Itoa(c.Port))
 		logger.Error("启动服务失败", "addr", addr, "err", err)
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "listen" {
+			recordListenFailure(logger, cfg, addr, err)
+		}
 		if tryRollbackPendingUpgrade(logger, "启动服务失败: "+err.Error()) {
 			return 1
 		}
@@ -136,6 +143,26 @@ func run() int {
 			"uptime_seconds": int64(time.Since(startedAt).Seconds()),
 		})
 	return 0
+}
+
+// The listener is opened before the server and its audit store exist.
+func recordListenFailure(logger *slog.Logger, cfg *config.Store, addr string, listenErr error) {
+	store, err := auditlog.NewStore(filepath.Join(cfg.Dir(), "logs", "audit.jsonl"), 5000)
+	if err != nil {
+		logger.Warn("初始化启动失败审计日志失败", "err", err)
+		return
+	}
+	c := cfg.Get()
+	store.Add(auditlog.Entry{
+		Type:    auditlog.TypeSystem,
+		Action:  "startup",
+		Status:  auditlog.StatusFailure,
+		Message: fmt.Sprintf("程序启动失败：监听端口 %s 失败（%v）", addr, listenErr),
+		Meta: map[string]any{
+			"version": version, "addr": addr, "bind": c.Bind, "port": c.Port,
+			"error": listenErr.Error(), "config_path": cfg.Path(),
+		},
+	})
 }
 
 // tryRollbackPendingUpgrade restores the previous executable and config when a

@@ -5,10 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minihomemusic_client/main.dart';
 import 'package:minihomemusic_client/services/client_log.dart';
 import 'package:minihomemusic_client/services/local_core.dart';
+import 'package:minihomemusic_client/state/admin_maintenance_controller.dart';
 import 'package:minihomemusic_client/state/app_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
+
+class _ClockServer extends FakeServer {
+  DateTime now = DateTime.utc(2027);
+
+  @override
+  Map<String, dynamic> playerJson() => {
+    ...super.playerJson(),
+    'updated_at': now.toIso8601String(),
+    'volume': now.minute + 10,
+  };
+}
 
 class _FakeLocalCore implements LocalCoreLauncher {
   int starts = 0;
@@ -45,7 +57,7 @@ void main() {
         'mhm_session_cookie': 'remote-cookie',
         'mhm_csrf_token': 'remote-csrf',
       });
-      final server = FakeServer()
+      final server = _ClockServer()
         ..authenticated = false
         ..configured = true
         ..webPassword = 'password12345';
@@ -102,12 +114,39 @@ void main() {
       );
       expect(core.lastOptions?.listenHost, '0.0.0.0');
       expect(core.stops, greaterThanOrEqualTo(1));
+      expect(prefs.getBool('mhm_local_lan'), isTrue);
+
+      await controller.logoutAllSessions();
+      final loginCount = server.loginCalls;
+      expect(controller.stage, AppStage.needAuth);
+      expect(controller.authStatus?.authenticated, isFalse);
+      expect(prefs.getBool('mhm_local_require_login'), isTrue);
+      await controller.disconnectServer();
+      await controller.connectLocal();
+      expect(controller.stage, AppStage.needAuth);
+      expect(server.loginCalls, loginCount);
+      await controller.login('admin', 'password12345');
+      expect(controller.stage, AppStage.ready);
+      expect(prefs.containsKey('mhm_local_require_login'), isFalse);
 
       // Switching to a remote server stops the local core and persists remote mode.
+      server.serverUpdateSupported = false;
+      server.localMode = true;
       await controller.connectToServer('http://remote.test:8090');
       expect(controller.isLocalMode, isFalse);
       expect(core.stops, greaterThanOrEqualTo(2));
       expect(prefs.getString('mhm_run_mode'), 'remote');
+      server.now = DateTime.utc(2027, 1, 1, 0, 5);
+      await controller.login('admin', 'password12345');
+      expect(controller.player.volume, 15);
+      expect(controller.serverUpdateSupported, isFalse);
+      final maintenance = AdminMaintenanceController(controller);
+      addTearDown(maintenance.dispose);
+      await maintenance.init();
+      expect(maintenance.updateStatus, isNull);
+      server.now = DateTime.utc(2027);
+      await controller.connectLocal();
+      expect(controller.player.volume, 10);
     },
   );
 
@@ -116,6 +155,7 @@ void main() {
     () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       SharedPreferences.setMockInitialValues(<String, Object>{
+        'mhm_local_lan': true,
         'mhm_local_username': 'admin',
         'mhm_local_password': 'password12345',
       });
@@ -160,6 +200,7 @@ void main() {
       );
       expect(controller.isLocalMode, isTrue);
       expect(core.starts, 1);
+      expect(core.lastOptions?.listenHost, '0.0.0.0');
       expect(controller.savedServerUrl, 'http://127.0.0.1:43210');
     },
   );

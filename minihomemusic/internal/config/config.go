@@ -197,10 +197,11 @@ type Config struct {
 
 // Store owns the configuration file and serialises updates.
 type Store struct {
-	mu    sync.RWMutex
-	path  string
-	cfg   Config
-	extra map[string]json.RawMessage
+	mu        sync.RWMutex
+	path      string
+	musicBase string
+	cfg       Config
+	extra     map[string]json.RawMessage
 }
 
 func Default() Config {
@@ -504,6 +505,34 @@ func (s *Store) Get() Config {
 	return cfg
 }
 
+// SetMusicBase pins relative music paths to an absolute directory for local mode.
+// It applies to the current snapshot and subsequent updates, without saving it.
+func (s *Store) SetMusicBase(base string) error {
+	abs, err := filepath.Abs(base)
+	if err != nil {
+		return fmt.Errorf("解析音乐根目录: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.musicBase = abs
+	s.cfg.MusicPath = s.resolveMusicPathLocked(s.cfg.MusicPath)
+	return nil
+}
+
+// ResolveMusicPath previews the path an update will use. CLI paths stay relative.
+func (s *Store) ResolveMusicPath(path string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.resolveMusicPathLocked(strings.TrimSpace(path))
+}
+
+func (s *Store) resolveMusicPathLocked(path string) string {
+	if s.musicBase != "" && !filepath.IsAbs(path) {
+		return filepath.Join(s.musicBase, path)
+	}
+	return path
+}
+
 // MusicDir returns the absolute music directory.
 func (s *Store) MusicDir() string {
 	dir := s.Get().MusicPath
@@ -520,6 +549,7 @@ func (s *Store) Override(mutate func(*Config)) {
 	defer s.mu.Unlock()
 	mutate(&s.cfg)
 	normalise(&s.cfg)
+	s.cfg.MusicPath = s.resolveMusicPathLocked(s.cfg.MusicPath)
 }
 
 // Update applies mutate to a copy, normalises it, persists it and swaps it in.
@@ -536,6 +566,7 @@ func (s *Store) Update(mutate func(*Config) error) (Config, error) {
 		}
 	}
 	normalise(&next)
+	next.MusicPath = s.resolveMusicPathLocked(next.MusicPath)
 	if err := validate(next); err != nil {
 		return Config{}, err
 	}

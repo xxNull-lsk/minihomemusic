@@ -15,15 +15,15 @@ void main() {
       final tempDir = await Directory.systemTemp.createTemp('mhm-local-core-');
       addTearDown(() => tempDir.delete(recursive: true));
       final service = LocalCoreService(libraryPath: libraryPath);
-      final port = await service.start(
-        LocalCoreOptions(
-          configPath: p.join(tempDir.path, 'conf', 'setting.json'),
-          dataDir: tempDir.path,
-          version: 'test-version',
-          localUsername: 'admin',
-          localPassword: 'password12345',
-        ),
+      addTearDown(service.stop);
+      final options = LocalCoreOptions(
+        configPath: p.join(tempDir.path, 'conf', 'setting.json'),
+        dataDir: tempDir.path,
+        version: 'test-version',
+        localUsername: 'admin',
+        localPassword: 'password12345',
       );
+      final port = await service.start(options);
       expect(port, greaterThan(0));
       final health = await http.get(
         Uri.parse('http://127.0.0.1:$port/api/health'),
@@ -36,6 +36,15 @@ void main() {
         http
             .get(Uri.parse('http://127.0.0.1:$port/api/health'))
             .timeout(const Duration(seconds: 2)),
+        throwsA(isA<SocketException>()),
+      );
+      // An exit request arriving during asynchronous startup must not be lost.
+      final starting = service.start(options);
+      final stopping = service.stop();
+      final secondPort = await starting;
+      await stopping;
+      await expectLater(
+        http.get(Uri.parse('http://127.0.0.1:$secondPort/api/health')),
         throwsA(isA<SocketException>()),
       );
     },

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -143,6 +144,26 @@ func TestVoiceBaseURLFallsBackToLAN(t *testing.T) {
 	srv := &Server{}
 	if got := srv.voiceBaseURL(configWithHost("http://10.0.0.5:8090/", 8090)); got != "http://10.0.0.5:8090" {
 		t.Fatalf("voiceBaseURL hostname = %q", got)
+	}
+}
+
+func TestEmbeddedSpeakerURLUsesCurrentPortUnlessConfigured(t *testing.T) {
+	env := newTestEnv(t)
+	env.srv.localMode = true
+	req := httptest.NewRequest("GET", "http://127.0.0.1:18090/", nil)
+	for _, port := range []int{18090, 42321} {
+		env.store.Override(func(c *config.Config) {
+			c.Bind, c.Port, c.Hostname = "0.0.0.0", port, ""
+		})
+		if urls := lanURLs(port); len(urls) > 0 {
+			if got := env.srv.requestBaseURL(req); got != urls[0] {
+				t.Fatalf("embedded stream URL = %q, want %q", got, urls[0])
+			}
+		}
+	}
+	env.store.Override(func(c *config.Config) { c.Hostname = "http://speaker.local:9010" })
+	if got := env.srv.requestBaseURL(req); got != "http://speaker.local:9010" {
+		t.Fatalf("configured stream URL was replaced: %q", got)
 	}
 }
 

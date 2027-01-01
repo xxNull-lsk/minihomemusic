@@ -252,7 +252,7 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
               ],
               _buildAccountSecurityCard(),
               const SizedBox(height: 14),
-              if (!widget.app.isLocalMode) ...<Widget>[
+              if (widget.app.serverUpdateSupported) ...<Widget>[
                 _buildUpdateCard(),
                 const SizedBox(height: 14),
                 const AdminInfoNote(
@@ -330,7 +330,7 @@ class _AdminMaintenanceTabState extends State<AdminMaintenanceTab> {
                 context: context,
                 builder: (dialogContext) => AlertDialog(
                   title: Text(value ? '开启局域网访问？' : '关闭局域网访问？'),
-                  content: const Text('修改监听地址会重启内嵌服务，当前播放会停止，需要重新登录本机账号。'),
+                  content: const Text('修改监听地址会重启内嵌服务并停止当前播放。下次启动时会沿用此设置。'),
                   actions: <Widget>[
                     TextButton(
                       onPressed: () => Navigator.of(dialogContext).pop(false),

@@ -126,6 +126,8 @@ type Player struct {
 	stopped    bool
 	generation uint64
 	timer      *time.Timer
+	timerCtx   context.Context
+	cancelAuto context.CancelFunc
 	baseURL    string
 
 	speaker           Speaker
@@ -134,8 +136,11 @@ type Player struct {
 }
 
 func New(speaker Speaker) *Player {
+	timerCtx, cancelAuto := context.WithCancel(context.Background())
 	p := &Player{
-		speaker: speaker,
+		speaker:    speaker,
+		timerCtx:   timerCtx,
+		cancelAuto: cancelAuto,
 		state: State{
 			Target:    TargetBrowser,
 			Mode:      ModeSequence,
@@ -276,6 +281,19 @@ func (p *Player) broadcast() {
 	}
 }
 
+// Close permanently disables auto-advance, including callbacks already in flight.
+// Do not wait on opMu: a speaker request may be waiting for cancellation.
+func (p *Player) Close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.timerCtx.Err() != nil {
+		return
+	}
+	p.generation++
+	p.cancelAuto()
+	p.stopTimerLocked()
+}
+
 func (p *Player) stopTimerLocked() {
 	if p.timer != nil {
 		p.timer.Stop()
@@ -285,7 +303,7 @@ func (p *Player) stopTimerLocked() {
 
 func (p *Player) scheduleNextLocked(gen uint64) {
 	p.stopTimerLocked()
-	if p.state.Target != TargetSpeaker || !p.state.Playing || p.state.Duration <= 0 {
+	if p.timerCtx.Err() != nil || p.state.Target != TargetSpeaker || !p.state.Playing || p.state.Duration <= 0 {
 		return
 	}
 	remaining := p.state.Duration - p.currentPositionLocked()
@@ -301,12 +319,12 @@ func (p *Player) handleTimer(gen uint64) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	p.mu.RLock()
-	active := p.generation == gen && p.state.Playing && p.state.Target == TargetSpeaker
+	active := p.timerCtx.Err() == nil && p.generation == gen && p.state.Playing && p.state.Target == TargetSpeaker
 	p.mu.RUnlock()
 	if !active {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+	ctx, cancel := context.WithTimeout(p.timerCtx, 16*time.Second)
 	defer cancel()
 	_, _ = p.advance(ctx, 1, true)
 }
@@ -682,6 +700,10 @@ func (p *Player) restartCurrentLockedOp(ctx context.Context) (State, error) {
 // caller holding opMu.
 func (p *Player) advance(ctx context.Context, direction int, auto bool) (State, error) {
 	p.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		p.mu.Unlock()
+		return p.State(), err
+	}
 	queue := p.state.Queue
 	if len(queue) == 0 {
 		s := p.snapshotLocked()

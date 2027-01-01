@@ -108,6 +108,64 @@ void main() {
     },
   );
 
+  test('Range retry keeps the original session headers', () async {
+    final track = _track('local:retry');
+    final interrupted = await _openCache(dir, _FailFirstClient(_payload(100)));
+    await expectLater(
+      interrupted.ensureCached(track),
+      throwsA(isA<CacheDownloadException>()),
+    );
+    await interrupted.close();
+    var cookie = 'old';
+    final cookies = <String?>[];
+    final cache = await AudioCache.open(
+      directoryPath: dir.path,
+      client: MockClient((request) async {
+        cookies.add(request.headers['cookie']);
+        if (cookies.length == 1) {
+          expect(request.headers['range'], 'bytes=40-');
+          cookie = 'new';
+          return http.Response('', 416);
+        }
+        return http.Response.bytes(_payload(100), 200);
+      }),
+      uriResolver: (raw) => Uri.parse('http://music.test:8090$raw'),
+      headersProvider: () => {'Cookie': cookie},
+      maxBytes: 1024,
+    );
+    await cache.ensureCached(track);
+    expect(cookies, ['old', 'old']);
+  });
+
+  test('closing a cache prevents late writes after switching modes', () async {
+    final pending = Completer<http.Response>();
+    final started = Completer<void>();
+    final client = MockClient((request) async {
+      if (!started.isCompleted) {
+        started.complete();
+        return pending.future;
+      }
+      return http.Response.bytes(_payload(100), 200);
+    });
+    final old = await _openCache(dir, client);
+    final track = _track('local:old');
+    final aborted = throwsA(
+      isA<CacheDownloadException>().having((e) => e.aborted, 'aborted', true),
+    );
+    final download = expectLater(old.ensureCached(track), aborted);
+    await started.future;
+    final closing = old.close();
+    pending.complete(http.Response.bytes(_payload(100), 200));
+    await Future.wait([download, closing]);
+    final current = await _openCache(dir, client);
+    final next = _track('local:new');
+    await current.ensureCached(next);
+    await expectLater(old.ensureCached(track), aborted);
+    final reopened = await _openCache(dir, client);
+    expect(reopened.isCached(track), isFalse);
+    expect(reopened.isCached(next), isTrue);
+  });
+
   test('deduplicates concurrent requests for the same track', () async {
     final bytes = _payload(2048);
     var hits = 0;

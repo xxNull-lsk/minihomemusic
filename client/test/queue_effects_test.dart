@@ -53,9 +53,14 @@ void main() {
       description: 'playback started',
     );
 
-    expect(find.text('队列'), findsOneWidget);
-    await tester.tap(find.text('队列').last);
-    await tester.pump(const Duration(milliseconds: 100));
+    final nowPlaying = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('正在播放'),
+    );
+    expect(nowPlaying, findsOneWidget);
+    await tester.tap(nowPlaying);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('封面'), findsOneWidget);
     await tester.tap(find.text('特效'));
     for (var i = 0; i < 12; i++) {

@@ -357,13 +357,13 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "音乐目录不能为空")
 			return
 		}
-		newAbs, absErr := filepath.Abs(value)
+		newAbs, absErr := filepath.Abs(s.cfg.ResolveMusicPath(value))
 		if absErr != nil {
 			writeError(w, http.StatusBadRequest, "解析音乐目录失败: "+absErr.Error())
 			return
 		}
-		if !sameMusicDirectory(before.MusicPath, value) {
-			if err := validateMusicDirectoryTarget(value); err != nil {
+		if !sameMusicDirectory(before.MusicPath, newAbs) {
+			if err := validateMusicDirectoryTarget(newAbs); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}

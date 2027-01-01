@@ -9,6 +9,7 @@ import 'package:minihomemusic_client/state/app_controller.dart';
 import 'package:minihomemusic_client/theme.dart';
 
 import 'support/fakes.dart';
+import 'support/page_transition.dart';
 
 Future<void> _pumpUntil(
   WidgetTester tester,
@@ -113,12 +114,7 @@ void main() {
 
       // Open the full log viewer from the card.
       await _tapVisible(tester, find.text('查看全部日志'));
-      await _pumpUntil(
-        tester,
-        () => find.byType(ClientLogView).evaluate().isNotEmpty,
-        description: 'client log viewer opened',
-      );
-      await tester.pump(const Duration(milliseconds: 400));
+      await pumpPageTransition(tester, find.byType(ClientLogView));
       expect(find.byType(ClientLogView), findsOneWidget);
 
       // Keyword filter: the matching entry is shown and others are hidden.
@@ -208,8 +204,12 @@ void main() {
 
       // Returning to settings shows the cleared card state.
       await tester.pageBack();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await pumpPageTransition(
+        tester,
+        find.byType(ClientLogView),
+        popping: true,
+      );
+      expect(find.byType(ClientLogView), findsNothing);
       expect(find.text('客户端日志'), findsOneWidget);
       expect(find.textContaining('暂无客户端日志'), findsOneWidget);
     },
@@ -231,17 +231,22 @@ void main() {
     expect(find.text('查看客户端日志'), findsOneWidget);
 
     await _tapVisible(tester, find.text('查看客户端日志'));
-    await _pumpUntil(
-      tester,
-      () => find.byType(ClientLogView).evaluate().isNotEmpty,
-      description: 'client log viewer opened from connect screen',
-    );
-    await tester.pump(const Duration(milliseconds: 400));
+    await pumpPageTransition(tester, find.byType(ClientLogView));
     expect(find.byType(ClientLogView), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), '已断开服务器连接');
+    final search = find.descendant(
+      of: find.byType(ClientLogView),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(search, '已断开服务器连接');
     await tester.pump();
-    expect(find.text('已断开服务器连接'), findsWidgets);
+    expect(
+      find.descendant(
+        of: find.byType(SliverList),
+        matching: find.text('已断开服务器连接'),
+      ),
+      findsOneWidget,
+    );
     expect(
       harness.log.entries.any((entry) => entry.message == '已断开服务器连接'),
       isTrue,

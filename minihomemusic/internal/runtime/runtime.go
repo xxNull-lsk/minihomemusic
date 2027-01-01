@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -56,18 +55,12 @@ func LoadConfig(path string, localMode bool, dataDir string) (*config.Store, err
 		return nil, err
 	}
 	if localMode {
-		music := strings.TrimSpace(cfg.Get().MusicPath)
-		if music != "" && !filepath.IsAbs(music) {
-			base := strings.TrimSpace(dataDir)
-			if base == "" {
-				base = cfg.Dir()
-			}
-			abs, absErr := filepath.Abs(filepath.Join(base, music))
-			if absErr == nil {
-				cfg.Override(func(c *config.Config) {
-					c.MusicPath = abs
-				})
-			}
+		base := strings.TrimSpace(dataDir)
+		if base == "" {
+			base = cfg.Dir()
+		}
+		if err := cfg.SetMusicBase(base); err != nil {
+			return nil, err
 		}
 	}
 	return cfg, nil
@@ -126,6 +119,7 @@ func Start(ctx context.Context, cfg *config.Store, opts Options) (*Runtime, erro
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	httpServer := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return runCtx },
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -168,6 +162,7 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	if r.cancel != nil {
 		r.cancel()
 	}
+	r.Server.Close()
 	return r.httpServer.Shutdown(ctx)
 }
 
@@ -179,6 +174,7 @@ func (r *Runtime) Close() error {
 	if r.cancel != nil {
 		r.cancel()
 	}
+	r.Server.Close()
 	return r.httpServer.Close()
 }
 

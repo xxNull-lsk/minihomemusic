@@ -78,6 +78,8 @@ class AppController extends ChangeNotifier {
   static const _kRunMode = 'mhm_run_mode';
   static const _kLocalUsername = 'mhm_local_username';
   static const _kLocalPassword = 'mhm_local_password';
+  static const _kLocalLan = 'mhm_local_lan';
+  static const _kLocalRequireLogin = 'mhm_local_require_login';
   static const int _kLocalPreferredPort = 18090;
   static const _kCookie = 'mhm_session_cookie';
   static const _kCsrf = 'mhm_csrf_token';
@@ -203,6 +205,7 @@ class AppController extends ChangeNotifier {
   bool _localCoreRunning = false;
   bool _localStarting = false;
   bool _localAutoLoginFailed = false;
+  bool _localRequireLogin = false;
   int? _localPort;
   String? _localCoreError;
   String _localListenHost = '127.0.0.1';
@@ -680,6 +683,10 @@ class AppController extends ChangeNotifier {
     );
     try {
       _prefs = await _preferencesLoader();
+      _localListenHost = (_prefs?.getBool(_kLocalLan) ?? false)
+          ? '0.0.0.0'
+          : '127.0.0.1';
+      _localRequireLogin = _prefs?.getBool(_kLocalRequireLogin) ?? false;
       _savedServerUrl = _prefs?.getString(_kServerUrl) ?? '';
       _savedCookie = _prefs?.getString(_kCookie) ?? '';
       _savedCsrf = _prefs?.getString(_kCsrf) ?? '';
@@ -810,15 +817,17 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _reinitializeCacheForMode() async {
-    if (_cache == null && _metaCache == null) {
-      _cacheNamespaceLocal = _localMode;
-      return;
-    }
-    try {
-      await _metaCache?.flush();
-    } catch (_) {}
+    final oldCache = _cache;
+    final oldMeta = _metaCache;
     _cache = null;
     _metaCache = null;
+    _coverFetches.clear();
+    _autoMetadataFetches.clear();
+    _prefetchingKey = null;
+    await oldCache?.close();
+    try {
+      await oldMeta?.flush();
+    } catch (_) {}
     await _initializeAudioServices();
     _cacheNamespaceLocal = _localMode;
   }
@@ -1026,7 +1035,7 @@ class AppController extends ChangeNotifier {
     var status = await api.authStatus();
     _authStatus = status;
     _localAutoLoginFailed = false;
-    if (!status.authenticated && autoLogin) {
+    if (!status.authenticated && autoLogin && !_localRequireLogin) {
       final creds = await _ensureLocalCredentials();
       try {
         status = await api.login(creds.$1, creds.$2);
@@ -1062,6 +1071,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> connectLocal() async {
     if (_localStarting) return;
+    _lastServerStateAt = null;
     _log.info(ClientLogCategory.auth, '选择本机独立模式');
     _bootError = null;
     _localCoreError = null;
@@ -1132,17 +1142,7 @@ class AppController extends ChangeNotifier {
     if (!_localMode) return;
     try {
       await _restartLocalCore();
-      if (normalized == '0.0.0.0' &&
-          _settings.hostname.trim().isEmpty &&
-          _system.lanUrls.isNotEmpty) {
-        try {
-          await patchSettings(<String, dynamic>{
-            'hostname': _system.lanUrls.first,
-          });
-        } catch (e) {
-          _log.warn(ClientLogCategory.app, '自动设置音箱推流主机地址失败: $e');
-        }
-      }
+      await _prefs?.setBool(_kLocalLan, normalized == '0.0.0.0');
     } catch (e) {
       _localListenHost = previous;
       try {
@@ -1155,6 +1155,7 @@ class AppController extends ChangeNotifier {
   Future<void> _restartLocalCore() async {
     _stopLocalPlayback(resetState: true);
     await _stopLocalCoreAndClear();
+    _lastServerStateAt = null;
     _stage = AppStage.booting;
     notifyListeners();
     await _startLocalCore();
@@ -1276,6 +1277,8 @@ class AppController extends ChangeNotifier {
         _localUsernameValue = username.trim();
         _localPasswordValue = password;
         _localAutoLoginFailed = false;
+        _localRequireLogin = false;
+        await _prefs?.remove(_kLocalRequireLogin);
         await _prefs?.setString(_kLocalUsername, _localUsernameValue);
         await _prefs?.setString(_kLocalPassword, _localPasswordValue);
       }
@@ -1607,6 +1610,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> logoutAllSessions() async {
+    if (_localMode) {
+      _localRequireLogin = true;
+      _cancelEvents();
+      await _prefs?.setBool(_kLocalRequireLogin, true);
+    }
     final api = _api;
     if (api != null) {
       try {
@@ -1615,18 +1623,6 @@ class AppController extends ChangeNotifier {
         _log.debug(ClientLogCategory.auth, '服务端退出全部设备失败，继续清理本地会话: $e');
         api.clearSession();
       }
-    }
-    if (_localMode) {
-      _cancelEvents();
-      _stopLocalPlayback(resetState: true);
-      _resetBootData();
-      _authStatus = null;
-      _stage = AppStage.needAuth;
-      _bootError = null;
-      _log.info(ClientLogCategory.auth, '已退出全部本机会话');
-      notifyListeners();
-      await _reattemptLocalAutoLogin();
-      return;
     }
     _cancelEvents();
     _stopLocalPlayback(resetState: true);
@@ -1685,6 +1681,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _resetBootData() {
+    _lastServerStateAt = null;
     _bootstrap = null;
     _version = '';
     _system = const SystemInfo();
@@ -1731,7 +1728,7 @@ class AppController extends ChangeNotifier {
           (_authStatus ??
                   const AuthStatus(configured: true, authenticated: false))
               .copyWith(authenticated: false, clearSession: true);
-      if (_localMode && !_localAutoLoginFailed) {
+      if (_localMode && !_localAutoLoginFailed && !_localRequireLogin) {
         _log.warn(ClientLogCategory.auth, '本机登录状态已失效，尝试自动重新登录');
         unawaited(_reattemptLocalAutoLogin());
         return;
@@ -1754,7 +1751,7 @@ class AppController extends ChangeNotifier {
     try {
       final creds = await _ensureLocalCredentials();
       final status = await api.login(creds.$1, creds.$2);
-      if (_disposed || _api != api) return;
+      if (_disposed || _api != api || _localRequireLogin) return;
       _authStatus = status;
       _lastUsername = creds.$1;
       _localAutoLoginFailed = false;
@@ -1762,7 +1759,7 @@ class AppController extends ChangeNotifier {
       await _enterApp();
       _log.info(ClientLogCategory.auth, '本机会话已自动重新登录');
     } catch (e) {
-      if (_disposed) return;
+      if (_disposed || _api != api || _localRequireLogin) return;
       _localAutoLoginFailed = true;
       _stage = AppStage.needAuth;
       _bootError = '本机账号密码可能已在后台修改，请重新输入本机管理员密码登录';
@@ -4828,6 +4825,7 @@ class AppController extends ChangeNotifier {
     _engineSpectrumSub?.cancel();
     _api?.close();
     unawaited(_localCore?.stop());
+    unawaited(_cache?.close());
     _cacheClient?.close();
     unawaited(_metaCache?.flush());
     unawaited(_engine?.dispose());

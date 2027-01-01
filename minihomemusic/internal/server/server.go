@@ -230,6 +230,11 @@ func NewWithOptions(cfg *config.Store, version string, logger *slog.Logger, opts
 
 func (s *Server) Handler() http.Handler { return s.handler }
 
+// Close releases the player's automatic playback resources without stopping the device.
+func (s *Server) Close() {
+	s.player.Close()
+}
+
 func (s *Server) getLibrary() *library.Library {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -671,6 +676,13 @@ func (s *Server) requestBaseURL(r *http.Request) string {
 	cfg := s.cfg.Get()
 	if cfg.Hostname != "" {
 		return strings.TrimRight(cfg.Hostname, "/")
+	}
+	// Flutter calls the embedded server over loopback. Resolve the speaker's
+	// address at playback time instead of persisting an ephemeral port or IP.
+	if s.localMode && !isLoopbackBind(cfg.Bind) {
+		if base := s.voiceBaseURL(cfg); base != "" {
+			return base
+		}
 	}
 	scheme := "http"
 	if r.TLS != nil {

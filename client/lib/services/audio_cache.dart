@@ -136,6 +136,7 @@ class _DownloadTask {
 
   final String key;
   late Future<CacheResult> future;
+  final abort = Completer<void>();
   final List<_DownloadListener> _listeners = <_DownloadListener>[];
   final List<Uint8List> _chunks = <Uint8List>[];
   int _received = 0;
@@ -150,7 +151,10 @@ class _DownloadTask {
   int? get total => _total;
   String get contentType => _contentType;
 
-  void addListener(CacheProgressCallback? onProgress, CacheChunkCallback? onChunk) {
+  void addListener(
+    CacheProgressCallback? onProgress,
+    CacheChunkCallback? onChunk,
+  ) {
     if (onProgress == null && onChunk == null) return;
     _listeners.add(_DownloadListener(onProgress, onChunk));
   }
@@ -265,6 +269,9 @@ class AudioCache {
 
   int _maxBytes;
   int _epoch = 0;
+  bool _closed = false;
+  int _operations = 0;
+  Completer<void>? _drained;
   Future<void> _persistChain = Future<void>.value();
 
   int get maxBytes => _maxBytes;
@@ -416,11 +423,37 @@ class AudioCache {
     return _persistChain;
   }
 
+  // The HTTP client is shared with cover downloads. Abort just our requests
+  // and drain file writes before another cache opens this directory.
+  Future<void> close() async {
+    _closed = true;
+    _epoch++;
+    for (final task in _inFlight.values) {
+      if (!task.abort.isCompleted) task.abort.complete();
+    }
+    if (_operations > 0) await (_drained ??= Completer<void>()).future;
+    await _persistChain;
+  }
+
+  Future<T> _withSession<T>(Future<T> Function() action) async {
+    _checkOpen();
+    _operations++;
+    try {
+      return await action();
+    } finally {
+      if (--_operations == 0) _drained?.complete();
+    }
+  }
+
+  void _checkOpen() {
+    if (_closed) throw CacheDownloadException('缓存会话已结束', aborted: true);
+  }
+
   Future<CacheResult> ensureCached(
     Track track, {
     CacheProgressCallback? onProgress,
     CacheChunkCallback? onChunk,
-  }) async {
+  }) => _withSession(() async {
     final key = cacheKeyFor(track);
     final existing = _entries[key];
     if (existing != null) {
@@ -464,6 +497,7 @@ class AudioCache {
       }
     }
 
+    _checkOpen();
     final running = _inFlight[key];
     if (running != null) {
       _logger.debug(
@@ -482,7 +516,7 @@ class AudioCache {
       if (identical(_inFlight[key], task)) _inFlight.remove(key);
     });
     return task.future;
-  }
+  });
 
   Future<CacheResult> _downloadAndStore(
     Track track,
@@ -498,6 +532,7 @@ class AudioCache {
       );
       throw CacheDownloadException('歌曲没有可用的音频地址');
     }
+    final headers = Map<String, String>.of(_headersProvider());
     final epoch = _epoch;
     final partFile = _partFile(key);
     final metaFile = _partMetaFile(key);
@@ -517,20 +552,19 @@ class AudioCache {
         track: track,
         key: key,
         uri: resolved,
+        headers: headers,
         partFile: partFile,
         metaFile: metaFile,
         task: task,
         epoch: epoch,
       );
     } on CacheDownloadException catch (e) {
+      _checkOpen();
       if (e.statusCode == 416 && firstAttemptHadPartial) {
         _logger.warn(
           ClientLogCategory.cache,
           '音频续传范围失效，重新下载',
-          fields: <String, Object?>{
-            'track_id': track.id,
-            'title': track.title,
-          },
+          fields: <String, Object?>{'track_id': track.id, 'title': track.title},
         );
         await _deleteIfExists(partFile);
         await _deleteIfExists(metaFile);
@@ -539,6 +573,7 @@ class AudioCache {
             track: track,
             key: key,
             uri: resolved,
+            headers: headers,
             partFile: partFile,
             metaFile: metaFile,
             task: task,
@@ -595,6 +630,7 @@ class AudioCache {
     required Track track,
     required String key,
     required Uri uri,
+    required Map<String, String> headers,
     required File partFile,
     required File metaFile,
     required _DownloadTask task,
@@ -614,8 +650,13 @@ class AudioCache {
       existingBytes = 0;
     }
     if (existingBytes <= 0) await _deleteIfExists(partFile);
-    final request = http.Request('GET', uri);
-    request.headers.addAll(_headersProvider());
+    _checkOpen();
+    final request = http.AbortableRequest(
+      'GET',
+      uri,
+      abortTrigger: task.abort.future,
+    );
+    request.headers.addAll(headers);
     request.headers['Accept-Encoding'] = 'identity';
     if (existingBytes > 0) {
       request.headers['Range'] = 'bytes=$existingBytes-';
@@ -626,20 +667,17 @@ class AudioCache {
       response = await _client
           .send(request)
           .timeout(const Duration(seconds: 45));
+    } on http.RequestAbortedException {
+      throw CacheDownloadException('缓存会话已结束', aborted: true);
     } on TimeoutException {
-      throw CacheDownloadException(
-        '连接音频服务器超时，请稍后重试',
-        network: true,
-      );
+      throw CacheDownloadException('连接音频服务器超时，请稍后重试', network: true);
     } on SocketException {
-      throw CacheDownloadException(
-        '无法连接音频服务器，请检查网络',
-        network: true,
-      );
+      throw CacheDownloadException('无法连接音频服务器，请检查网络', network: true);
     } on http.ClientException {
       throw CacheDownloadException('音频下载失败，请检查网络', network: true);
     }
 
+    _checkOpen();
     var contentType =
         response.headers['content-type'] ?? meta?.contentType ?? '';
     int? total;
@@ -659,6 +697,7 @@ class AudioCache {
           track: track,
           key: key,
           uri: uri,
+          headers: headers,
           partFile: partFile,
           metaFile: metaFile,
           task: task,
@@ -714,8 +753,11 @@ class AudioCache {
       );
     }
 
-    final normalizedContentType =
-        contentType.split(';').first.trim().toLowerCase();
+    final normalizedContentType = contentType
+        .split(';')
+        .first
+        .trim()
+        .toLowerCase();
     if (normalizedContentType == 'text/html' ||
         normalizedContentType == 'application/xhtml+xml' ||
         normalizedContentType == 'application/json' ||
@@ -1003,7 +1045,7 @@ class AudioCache {
     }
   }
 
-  Future<void> setMaxBytes(int value) async {
+  Future<void> setMaxBytes(int value) => _withSession(() async {
     _maxBytes = value < 0 ? unlimitedBytes : value;
     _logger.info(
       ClientLogCategory.cache,
@@ -1014,9 +1056,9 @@ class AudioCache {
       },
     );
     await _evict(protectKey: '', extraProtect: _inFlight.keys.toSet());
-  }
+  });
 
-  Future<void> remove(String key) async {
+  Future<void> remove(String key) => _withSession(() async {
     final entry = _entries.remove(key);
     if (entry == null) return;
     await _deleteIfExists(_entryFile(entry));
@@ -1030,9 +1072,9 @@ class AudioCache {
         'size': entry.size,
       },
     );
-  }
+  });
 
-  Future<void> clear() async {
+  Future<void> clear() => _withSession(() async {
     final removedCount = _entries.length;
     _epoch += 1;
     _entries.clear();
@@ -1063,7 +1105,7 @@ class AudioCache {
       '已清空音频缓存',
       fields: <String, Object?>{'removed_count': removedCount},
     );
-  }
+  });
 
   CacheSnapshot snapshot() {
     final list = _entries.values.toList()

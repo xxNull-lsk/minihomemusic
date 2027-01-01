@@ -307,7 +307,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "echo \"$PRODUCT_NAME.app\" > \"$PROJECT_DIR\"/Flutter/ephemeral/.app_filename && \"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh embed\nCORE_OUT=\"$BUILT_PRODUCTS_DIR/$FRAMEWORKS_FOLDER_PATH/libmhmcore.dylib\"\nmkdir -p \"$(dirname \"$CORE_OUT\")\"\nbash \"$SRCROOT/../scripts/build_go_core.sh\" desktop \"$CORE_OUT\"\nif [ -n \"$EXPANDED_CODE_SIGN_IDENTITY\" ]; then codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$CORE_OUT\"; else codesign --force --sign - \"$CORE_OUT\"; fi\n";
+			shellScript = "set -e\necho \"$PRODUCT_NAME.app\" > \"$PROJECT_DIR\"/Flutter/ephemeral/.app_filename\n\"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh embed\nCORE_OUT=\"$BUILT_PRODUCTS_DIR/$FRAMEWORKS_FOLDER_PATH/libmhmcore.dylib\"\nmkdir -p \"$(dirname \"$CORE_OUT\")\"\nARCHS=\"${ARCHS:?Missing Xcode architectures}\" bash \"$SRCROOT/../scripts/build_go_core.sh\" desktop \"$CORE_OUT\"\ncodesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$CORE_OUT\"\n";
 		};
 		33CC111E2044C6BF0003C045 /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;

@@ -544,7 +544,10 @@ class SettingsView extends StatelessWidget {
   Widget _buildPlaybackCard(BuildContext context) {
     final devices = controller.devices.devices;
     final active = controller.activeTarget;
-    final hostname = controller.settings.hostname.trim();
+    final configuredHost = controller.settings.hostname.trim();
+    final hostname = configuredHost.isEmpty && controller.system.localMode
+        ? controller.system.lanUrls.firstOrNull ?? ''
+        : configuredHost;
     return SectionCard(
       icon: context.appIcons.speaker(),
       title: '播放与输出',

@@ -620,7 +620,9 @@ class _AdminBindingTabState extends State<AdminBindingTab> {
         children: <Widget>[
           AdminField(
             label: '音箱推流主机地址',
-            hint: '小爱音箱需要通过这个地址拉取音频，通常填服务端在家庭局域网中的地址。',
+            hint: app.system.localMode
+                ? '留空时使用当前局域网地址和端口。若旧地址已失效，清空并保存即可恢复自动选择。'
+                : '小爱音箱需要通过这个地址拉取音频，通常填服务端在家庭局域网中的地址。',
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final input = TextField(

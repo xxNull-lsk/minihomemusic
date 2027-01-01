@@ -10,6 +10,7 @@ import 'package:minihomemusic_client/widgets/player_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
+import 'support/page_transition.dart';
 
 Future<void> _pumpUntil(
   WidgetTester tester,
@@ -178,8 +179,7 @@ void main() {
       expect(find.byType(MiniPlayer), findsOneWidget);
 
       await tester.tap(find.byType(MiniPlayer));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await pumpPageTransition(tester, find.byType(NowPlayingPage));
       expect(find.text('正在播放'), findsOneWidget);
       expect(find.byType(NowPlayingPage), findsOneWidget);
       expect(find.text('输出设备'), findsNothing);
@@ -226,14 +226,16 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.text('正在播放'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await pumpPageTransition(tester, find.byType(NowPlayingPage));
       expect(find.byType(NowPlayingPage), findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
 
       await tester.tap(find.byTooltip('收起'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await pumpPageTransition(
+        tester,
+        find.byType(NowPlayingPage),
+        popping: true,
+      );
       expect(find.byType(NowPlayingPage), findsNothing);
       expect(find.byType(NavigationBar), findsOneWidget);
 
