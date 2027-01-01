@@ -1,8 +1,59 @@
 {
   "name": "MiniHomeMusic",
-  "latest_version": "1.0.37",
-  "updated_at": "2026-12-28T16:24:05.628Z",
+  "latest_version": "1.1.38",
+  "updated_at": "2027-01-01T09:05:59.606Z",
   "versions": [
+    {
+      "version": "1.1.38",
+      "tag_name": "v1.1.38",
+      "name": "v1.1.38",
+      "published_at": "2027-01-01T09:05:59.606Z",
+      "notes": "**新增功能**\n- 新增 Android 7.0+ 以及 Linux、Windows、macOS 客户端；无需浏览器即可连接服务器、登录并管理音乐。\n- 首次启动客户端时，可选择「本机独立模式」或「连接远程服务器」。在本机独立模式下，客户端内嵌完整服务，不需要单独部署服务器；两种模式都支持在线播放、离线播放和本地缓存。\n- 客户端支持从本机一次选择多首 mp3、flac、m4a、mp4、m4b、aac、wav、ogg、oga、opus 文件，上传到服务器歌单或未分类根目录；单首最大 512 MB，并显示上传进度、失败原因和失败重试。\n- 新增本地音频缓存管理，支持断点续传，空间不足时自动淘汰较久未用的缓存，并支持查看已缓存歌曲与占用空间、设置缓存上限、单条删除或一键清空。\n- 新增与「本地设置」并列的「后台管理」入口，集中提供账号绑定、本地曲库、下载插件、语音插件、AI 推荐、系统日志、访问与维护七个分类。\n- 账号绑定页支持登录小米账号、查看绑定状态和设备数量；在公网访问时，客户端会提示小爱相关功能仅支持局域网，本地曲库、在线搜歌与浏览器播放仍可正常使用。\n- 本地曲库页支持设置音乐目录与忽略文件夹，并可在更改目录时迁移原音乐目录中的文件。\n- AI 推荐页支持保存 AI 设置、检测连接配置，以及添加、修改和删除 AI 推荐主题。\n- 语音插件页可查看插件介绍、示例指令与配置项，并可根据插件配置列出设备。\n- 在线歌曲支持下载封面和歌词。\n\n**改进与优化**\n- Android 客户端支持后台播放，切到后台后音乐仍可继续播放，并提供播放控制通知。\n- 客户端支持将本地日志导出到下载目录，播放器遇到单曲播放失败时会继续尝试下一首，而不是停止播放。\n- 客户端主题效果与配色得到优化，并新增天气显示。\n- 桌面端窗口与 Linux 客户端任务栏图标、无边框窗口效果得到优化。\n\n**修复**\n- 修复本机独立模式下的服务生命周期、缓存隔离与局域网推流问题。",
+      "assets": [
+        {
+          "name": "minihomemusic-v1.1.38-linux-amd64.tar.gz",
+          "size": 7078352,
+          "sha256": "af22fb430ce00f8fc916bced1880238e32df1c5993579ac108185004a9c5c723",
+          "url": "v1.1.38/minihomemusic-v1.1.38-linux-amd64.tar.gz"
+        },
+        {
+          "name": "minihomemusic-v1.1.38-linux-arm64.tar.gz",
+          "size": 6497411,
+          "sha256": "d31bca8d02b4816e36303214d71ec0dd918f4cb0ae1eb38fa640cd714a2f39bc",
+          "url": "v1.1.38/minihomemusic-v1.1.38-linux-arm64.tar.gz"
+        },
+        {
+          "name": "minihomemusic-v1.1.38-linux-arm.tar.gz",
+          "size": 6675882,
+          "sha256": "7eec7d6189edd0c99f28646f6fd9373c6752a174b0739ab4f9d48ce6d0dc4b0a",
+          "url": "v1.1.38/minihomemusic-v1.1.38-linux-arm.tar.gz"
+        },
+        {
+          "name": "minihomemusic-v1.1.38-darwin-amd64.tar.gz",
+          "size": 7179875,
+          "sha256": "cb290a1d731dbfa9b1ac95fc80f05aa6bb8d7807a2bb073fcfa3ee0e1b074789",
+          "url": "v1.1.38/minihomemusic-v1.1.38-darwin-amd64.tar.gz"
+        },
+        {
+          "name": "minihomemusic-v1.1.38-darwin-arm64.tar.gz",
+          "size": 6743255,
+          "sha256": "8a4bb749b3c2eed73e2f30c462416d5abd725b5426656694e05703e748efd5e3",
+          "url": "v1.1.38/minihomemusic-v1.1.38-darwin-arm64.tar.gz"
+        },
+        {
+          "name": "minihomemusic-v1.1.38-windows-amd64.zip",
+          "size": 7190407,
+          "sha256": "7cf4fca427abaee1073032a65228f9581ba47baf1f0e466d8d1f3ca92dcd6f5a",
+          "url": "v1.1.38/minihomemusic-v1.1.38-windows-amd64.zip"
+        },
+        {
+          "name": "minihomemusic-v1.1.38-windows-arm64.zip",
+          "size": 6529740,
+          "sha256": "fb44b08a9dfa872251c83b58fdc4e892d955937682f608e4168c764d97d48e97",
+          "url": "v1.1.38/minihomemusic-v1.1.38-windows-arm64.zip"
+        }
+      ]
+    },
     {
       "version": "1.0.37",
       "tag_name": "v1.0.37",

@@ -2,5 +2,5 @@
 // --dart-define=CLIENT_VERSION 注入当前版本号。
 const String kClientVersion = String.fromEnvironment(
   'CLIENT_VERSION',
-  defaultValue: '1.0.37',
+  defaultValue: '1.1.38',
 );
