@@ -22,16 +22,11 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 - **清楚的操作记录**：谁登录了、播放了什么、语音指令有没有成功，都记录在系统日志里，还能导出查看。
 - **自动升级**：内置语音插件和程序本身都可以在网页或客户端里检查和升级，升级失败会自动恢复旧版本。
 
-## 宣传视频
-
-| 版本 | 画幅与规格 | 成片 |
-| --- | --- | --- |
-| 横屏版 | 1920×1080 · 30 帧/秒 · 48 秒 | [`promo/date-16x9.mp4`](promo/date-16x9.mp4) |
-| 竖屏版 | 1080×1920 · 30 帧/秒 · 48 秒 | [`promo/date-9x16.mp4`](promo/date-9x16.mp4) |
-
-更多宣传片与制作说明见 [宣传片说明](promo/README.md)。
-
 ## 图片预览
+
+| 横屏操作预览 | 竖屏操作预览 |
+| --- | --- |
+| ![横屏操作预览](promo/date-preview-16x9.gif) | ![竖屏操作预览](promo/date-preview-9x16.gif) |
 
 | 桌面端 · 音乐库 | 桌面端 · 在线搜歌 | 桌面端 · 播放队列 |
 | --- | --- | --- |
@@ -201,7 +196,6 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 | 文档 | 说明 |
 | --- | --- |
 | [文档首页](docs/README.md) | 所有文档的入口和导航 |
-| [宣传片与制作说明](promo/README.md) | 客户端宣传视频成片、制作脚本与重新生成方法 |
 | [Windows 入门教程](docs/getting-started-windows.md) | Windows 电脑从零开始 |
 | [macOS 入门教程](docs/getting-started-macos.md) | Mac 从零开始 |
 | [Linux / 家用服务器入门教程](docs/getting-started-linux.md) | Linux、家用服务器、树莓派从零开始 |

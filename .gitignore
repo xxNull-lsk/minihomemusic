@@ -196,7 +196,7 @@ minihomemusic/web/dist
 !/promo/**/*.py
 !/promo/**/*.sh
 !/promo/**/*.js
-!/promo/date-16x9.mp4
-!/promo/date-9x16.mp4
+!/promo/date-preview-16x9.gif
+!/promo/date-preview-9x16.gif
 /promo/build/
 /promo/out/
