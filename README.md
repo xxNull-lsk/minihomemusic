@@ -24,29 +24,12 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 
 ## 宣传视频
 
-76 秒客户端宣传片，横屏与竖屏两套成片，第 0 帧即完整首页封面。
-
-![MiniHomeMusic 客户端宣传片](promo/out/poster-16x9.png)
-
-| 版本 | 画幅与规格 | 成片 | 封面 |
-| --- | --- | --- | --- |
-| 横屏版 | 1920×1080 · 30 帧/秒 · 76 秒 | `promo/out/minihomemusic-promo-16x9.mp4` | [横版海报](promo/out/poster-16x9.png) |
-| 竖屏版 | 1080×1920 · 30 帧/秒 · 76 秒 | `promo/out/minihomemusic-promo-9x16.mp4` | [竖版海报](promo/out/poster-9x16.png) |
-
-> 两个成片各约 148 MB，超过 GitHub 的单文件上限，因此不纳入 git 仓库（`promo/out/*.mp4` 已写入 `.gitignore`），仓库里只保留海报、校验报告和合成脚本。需要成片时按 [宣传片说明](promo/README.md) 的「重新生成」运行 `promo/tools/render_promo.py --render both` 即可产出到 `promo/out/`。
-
-视频以真实运行的客户端画面为主体，涵盖横屏音乐库与播放队列、在线搜歌、六种天气动画背景快进、黑胶唱片特效、AI 推荐歌单、多输出目标、智能家居语音插件以及多平台支持。逐章节时间线、素材来源、自动校验结果和重新生成方法见 [宣传片说明](promo/README.md) 与 [`promo/out/verify.json`](promo/out/verify.json)。
-
-### 剧情短片 · 把约会搬回家（48 秒）
-
-周五的雨打乱了江边听歌的约定，于是把约会搬回了家：用「夜晚、晚风、城市民谣」做 AI 推荐主题，选中「晚风夜行」，把播放输出切到客厅音箱，再说一句「打开客厅灯」，为两杯热茶点亮一盏灯。
-
 | 版本 | 画幅与规格 | 成片 |
 | --- | --- | --- |
-| 横屏版 | 1920×1080 · 30 帧/秒 · 48 秒 | `promo/date-16x9.mp4` |
-| 竖屏版 | 1080×1920 · 30 帧/秒 · 48 秒 | `promo/date-9x16.mp4` |
+| 横屏版 | 1920×1080 · 30 帧/秒 · 48 秒 | [`promo/date-16x9.mp4`](promo/date-16x9.mp4) |
+| 竖屏版 | 1080×1920 · 30 帧/秒 · 48 秒 | [`promo/date-9x16.mp4`](promo/date-9x16.mp4) |
 
-> 成片不纳入 git 仓库，需要时用 `promo/tools/date_audio.py` 与 `promo/tools/date_film.py` 重新生成（加 `--extended` 可产出 72 秒软件体验版 `promo/out/date-plus-16x9.mp4`、`promo/out/date-plus-9x16.mp4`）。客户端画面来自离线演示，开灯结果为 Home Assistant 语音指令测试与场景插画的剪辑，配乐与音效为原创合成。时间线与制作步骤见 [宣传片说明](promo/README.md)。
+更多宣传片与制作说明见 [宣传片说明](promo/README.md)。
 
 ## 图片预览
 
@@ -218,7 +201,7 @@ MiniHomeMusic 可以装在家里的电脑、存储设备或小盒子上。它会
 | 文档 | 说明 |
 | --- | --- |
 | [文档首页](docs/README.md) | 所有文档的入口和导航 |
-| [宣传片与制作说明](promo/README.md) | 76 秒客户端宣传片与「把约会搬回家」等剧情短片：横屏 / 竖屏成片、海报、时间线与自动校验 |
+| [宣传片与制作说明](promo/README.md) | 客户端宣传视频成片、制作脚本与重新生成方法 |
 | [Windows 入门教程](docs/getting-started-windows.md) | Windows 电脑从零开始 |
 | [macOS 入门教程](docs/getting-started-macos.md) | Mac 从零开始 |
 | [Linux / 家用服务器入门教程](docs/getting-started-linux.md) | Linux、家用服务器、树莓派从零开始 |
