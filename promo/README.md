@@ -1,5 +1,172 @@
 # MiniHomeMusic 客户端宣传片（小家音乐台）
 
+## 剧情篇 · 来我家，听雨吧（66 秒情景模式版）
+
+### 确认原画版
+
+| 人物出镜方式 | 横版 | 竖版 |
+| --- | --- | --- |
+| 全剧情 | `promo/out/rain-portrait-story-16x9.mp4` | `promo/out/rain-portrait-story-9x16.mp4` |
+| 仅双人结尾 | `promo/out/rain-portrait-finale-16x9.mp4` | `promo/out/rain-portrait-finale-9x16.mp4` |
+
+全剧情版从同一张原画分离单人近景，门铃响起时恢复双人原图，最后在听雨模式中随客厅灯光变暗。人物是静态插画，使用镜头运动和转场，不重画表情或动作。单人镜头中男生被遮住的肩袖使用他另一侧的衣料补齐。仅双人结尾版保留前段的软件镜头。
+
+请保留本地透明原画 `promo/out/rain-portrait-cutout.png`（1086×1448，未纳入版本控制）。分离脚本中的轮廓坐标只适用于这张图。准备好下文的客户端抓帧、情景卡片与 `rain-scene.wav` 后，从仓库根目录运行：
+
+```bash
+python3 promo/tools/rain_split.py
+for aspect in 16x9 9x16; do
+  python3 promo/tools/rain_film.py "$aspect" --portrait --together
+  python3 promo/tools/rain_film.py "$aspect" --portrait
+done
+```
+
+### 早期角色版本
+
+| 人物版本 | 横版 | 竖版 |
+| --- | --- | --- |
+| 全剧情版 | `promo/out/rain-together-16x9.mp4` | `promo/out/rain-together-9x16.mp4` |
+| 精修双人结尾版 | `promo/out/rain-refined-16x9.mp4` | `promo/out/rain-refined-9x16.mp4` |
+
+全剧情版从女生撑伞赴约开始，两人分屏互发消息。男生用 AI 歌单选曲、切到客厅音箱、端茶开灯，女生在门铃响后与他挥手相见。两人跟唱、听黑胶，最后依偎在沙发上开启听雨模式。精修双人结尾版沿用此前的软件特写和节奏，只在沙发镜头换用新人物。两版使用同一条 66 秒音轨，人物渲染需要 `rsvg-convert`。
+
+**双人结尾版**：`promo/out/rain-couple-16x9.mp4`、`promo/out/rain-couple-9x16.mp4`。从「雨没停。约会也没取消。」到听雨模式、关帘熄灯和品牌收尾，两位主角始终并肩坐在沙发上。情景卡片和片尾标识移至人物上方。
+
+`promo/out/rain-scene-16x9.mp4`、`promo/out/rain-scene-9x16.mp4` 延续内心独白版。52 秒切入客户端的自定义情景「听雨模式」，展示两个步骤和触发测试回执。57 秒窗帘开始合拢，台灯同时渐暗，雨声随之减弱，最后在闭帘熄灯的客厅收尾。
+
+「听雨模式」是示例配置，不是内置预设。实际功能由小爱语音口令触发，按设置顺序交给语音插件执行；手动触发测试画面来自真实 Flutter 界面和离线模拟回执。灯光和窗帘为动画演示，不是实机响应时序。
+
+先准备下文雨夜版所用素材，随后从仓库根目录运行：
+
+```bash
+(cd client && flutter test integration_test/scene_capture_test.dart -d linux --reporter expanded)
+python3 promo/tools/rain_score.py --scene
+python3 promo/tools/rain_film.py 16x9 --scene
+python3 promo/tools/rain_film.py 9x16 --scene
+# 双人结尾版（已包含情景模式和内心独白）
+python3 promo/tools/rain_film.py 16x9 --couple
+python3 promo/tools/rain_film.py 9x16 --couple
+# 精修双人结尾与全剧情版
+for aspect in 16x9 9x16; do
+  python3 promo/tools/rain_film.py "$aspect" --refined
+  python3 promo/tools/rain_film.py "$aspect" --together
+done
+```
+
+## 剧情篇 · 来我家，听雨吧（56 秒）
+
+**内心独白版**：`promo/out/rain-story-16x9.mp4`、`promo/out/rain-story-9x16.mp4`。六句第一人称字幕交代约会、AI 选歌、共同的回忆、切换客厅音箱、语音开灯和同步歌词。字幕淡入淡出，避开聊天气泡和人物对白，不加旁白。原版的音乐、雨声和镜头时间点保持不变。
+
+`promo/out/rain-16x9.mp4` 与 `promo/out/rain-9x16.mp4` 是同一故事的少字幕剪辑。开场为程序绘制的雨窗与客户端雨天播放页，0.8、1.6、2.4 秒的水滴在 3.2 秒交给第一声琴音。中段从 AI 偏好切到「晚风夜行」歌单、封面，再从设备列表切到客厅音箱。语音插件测试和室内灯光由开关声衔接，门铃后回到歌词、黑胶和两杯茶。
+
+音乐和音效是单独创作的影片声轨，不是播放器内演示曲目的录音，也不代表软件能自动按天气选曲。客户端画面来自离线演示，窗景、设备外观和客厅响应为后期绘制。
+
+先准备下文 72 秒版使用的 `date-ai.png`、客户端抓帧、图标与字体，然后从仓库根目录运行：
+
+```bash
+python3 promo/tools/rain_score.py
+python3 promo/tools/rain_film.py 16x9 --thoughts
+python3 promo/tools/rain_film.py 9x16 --thoughts
+# 不加 --thoughts 则生成原少字幕版
+python3 promo/tools/rain_film.py 16x9
+python3 promo/tools/rain_film.py 9x16
+```
+
+加 `--preview` 可从对应画幅的时间线生成分镜预览，不编码视频。
+
+## 剧情篇 · 把约会搬回家（72 秒软件体验版）
+
+输出 `promo/out/date-plus-16x9.mp4` 和 `promo/out/date-plus-9x16.mp4`，不覆盖 48 秒原版。第 6–45 秒和 50–68 秒共 57 秒为客户端画面。横版从全景推近到具体操作，竖版将全景与操作特写上下排列，AI 编辑页则直接展示完整表单。
+
+| 时间 | 画面 |
+| --- | --- |
+| 0–6 秒 | 雨夜，江边听歌的约定临时改到家里 |
+| 6–23 秒 | 雨天背景、AI 主题偏好、每天 20:00 定时刷新、推荐曲目与手动刷新入口 |
+| 23–36 秒 | 搜索《晚风》现场版、点播、从本机切换到客厅音箱 |
+| 36–50 秒 | Home Assistant 插件、测试开灯指令、显示匹配结果、客厅灯亮、门铃响起 |
+| 50–72 秒 | 从队列重听原版、查看封面和歌词、黑胶慢放、品牌收尾 |
+
+沿用下文的离线客户端抓帧、图标与字体。首次生成时需额外抓取主题编辑页；[采集测试](../client/integration_test/date_capture_test.dart) 用 FakeServer 打开已有主题，不请求 AI 或真实设备。已存在的 `promo/build/date-ai.png` 不会被覆盖。开灯画面是插件测试结果与场景插画的剪辑。
+
+```bash
+mkdir -p promo/build
+(cd client && flutter test integration_test/date_capture_test.dart -d linux --reporter expanded)
+python3 promo/tools/date_audio.py --extended
+python3 promo/tools/date_film.py 16x9 --extended
+python3 promo/tools/date_film.py 9x16 --extended
+```
+
+在视频命令后追加 `--preview` 可以只检查 20 格分镜，不编码成片。
+
+## 剧情篇 · 把约会搬回家（48 秒）
+
+周五的雨打乱了江边听歌的约定。用「夜晚、晚风、城市民谣」做 AI 推荐主题，选中「晚风夜行」，把播放设备切到客厅音箱，再用「打开客厅灯」为两杯热茶点亮一盏灯。
+
+横版 `promo/out/date-16x9.mp4`、竖版 `promo/out/date-9x16.mp4`。人物对白以消息和字幕呈现，配乐与雨声、消息提示、开灯、门铃及茶杯轻碰均为原创合成。客厅为原创插画，客户端操作为离线演示帧，开灯结果来自 Home Assistant 语音指令测试，不是实际家电录像。
+
+准备下文的客户端抓帧、图标与字体后，在仓库根目录运行：
+
+```bash
+python3 promo/tools/date_audio.py
+python3 promo/tools/date_film.py 16x9
+python3 promo/tools/date_film.py 9x16
+```
+
+给任一 `date_film.py` 命令追加 `--preview` 可生成 12 格分镜样张而不编码视频。
+
+## 操作体验系列 · 32 秒和 88 秒
+
+| 主题 | 横屏 1920×1080 | 竖屏 1080×1920 |
+| --- | --- | --- |
+| 听见时间 · 32 秒 | `seasons-16x9.mp4` | `seasons-9x16.mp4` |
+| 回家，有声有光 · 32 秒 | `home-16x9.mp4` | `home-9x16.mp4` |
+| 从一首歌到一个家 · 88 秒 | `journey-16x9.mp4` | `journey-9x16.mp4` |
+
+完整篇 0–4 秒开场，4–28 秒从曲库点播、搜索现场版到 AI 主题和刷新菜单，28–52 秒展示手机播放、客厅音箱与语音指令测试，52–76 秒从队列切到封面、歌词、天气和黑胶，76–84 秒双屏同框，最后 4 秒品牌收尾。两支短片分别聚焦听歌氛围和家庭使用，复用完整篇的操作镜头。客户端运行帧使用离线演示数据，语音插件画面来自测试面板，不是实拍家电联动。
+
+常规配乐 90 BPM。天气段用 135 BPM，每三拍换一次天气；云、雨雪与闪电只在窗口外合成，窗口内直接显示客户端抓帧。黑胶段降至 60 BPM，撤去鼓组，将唱片慢放至八秒，尾音留白。竖版另排操作步骤，不裁切横版。
+
+按下文准备客户端抓帧、封面及 `promo/build/app_icon_512.png` 后，从仓库根目录运行：
+
+```bash
+python3 promo/tools/suite_audio.py
+python3 promo/tools/suite.py 16x9
+python3 promo/tools/suite.py 9x16
+python3 promo/tools/verify_suite.py
+```
+
+六支视频输出到 `promo/out/`。校验脚本检查时长、帧数、音视频规格、响度、黑胶转动角度，并比较六种天气下成片与原始客户端的窗口亮度误差。分镜联系表在 `promo/build/verify/<片名>-<画幅>/`。如仅修改某段分镜，可用 `python3 promo/tools/suite.py 16x9 --chapters weather vinyl` 更新对应章节，再以 `python3 promo/tools/suite.py 16x9 --mux` 复用其他已渲染章节重新合成。
+
+## 32 秒系列短片
+
+每篇都按横屏和竖屏分别排版，使用同一时间线与同一篇配乐。文件在 `promo/out/`，视频和 WAV 在本地生成，不入库。
+
+| 篇名 | 16:9 · 1920×1080 | 9:16 · 1080×1920 |
+| --- | --- | --- |
+| 功能篇 · 想听什么，由你定 | `feature-16x9.mp4` | `feature-9x16.mp4` |
+| 场景篇 · 留一首歌的时间 | `story-16x9.mp4` | `story-9x16.mp4` |
+
+- 功能篇：从专注时刻、周末咖啡、晚风夜行三个主题切入，展示 AI 定时推荐、天气背景、黑胶、多屏共用曲库和客厅音箱。AI 推荐需配置相应服务，片中使用离线演示数据。
+- 场景篇：从晚高峰的车流到回家后的客厅，24 秒处撤去鼓组，让黑胶画面和尾音留出安静的四秒。两篇在 28 秒以同一品牌音型收尾。
+- [分镜和合成](tools/shorts.py) 每 4 秒切镜，[两首原创配乐](tools/score.py) 均为 120 BPM、48 kHz 立体声，纯合成，无外部采样。
+
+在仓库根目录运行。依赖见下方「重新生成」，先完成步骤 1、2 的客户端抓帧；已有 `client/build/promo_raw/` 且横版元数据包含 `ai_playlist`、`output_menu` 和六种天气标记时可以直接执行：
+
+```bash
+mkdir -p promo/build
+rsvg-convert -w 512 -h 512 client/assets/brand/app_icon.svg -o promo/build/app_icon_512.png
+for film in feature story; do
+  python3 promo/tools/score.py "$film" || exit 1
+  for aspect in 16x9 9x16; do
+    python3 promo/tools/shorts.py "$film" "$aspect" || exit 1
+  done
+done
+```
+
+单独检查版式可运行 `python3 promo/tools/shorts.py story 9x16 --preview`，八镜联系表输出到 `promo/build/story-9x16.jpg`。以下时间线、校验报告与海报仅对应原版长片。
+
+## 原版 76 秒长片
+
 76 秒客户端宣传片，横版与竖版两套成片。成片第 0 帧即完整的明亮首页封面（品牌标识 + 真实客户端首页画面 + 五平台徽标），分享出去的视频预览不会黑屏；客户端主画面与全部界面操作序列来自 Flutter 客户端的真实运行帧（离线假数据，无真实账号与网络请求），配合原创封面、原创配乐与后期动效合成。
 
 > **关于窗口形态**：客户端本身是无边框窗口。横屏画面直接呈现抓取到的真实客户端像素，**不添加标题栏、红绿灯、描边或圆角窗口框**，只用柔和投影把画面与背景区分开。竖屏画面外的手机机身只是设备示意，不属于客户端界面。

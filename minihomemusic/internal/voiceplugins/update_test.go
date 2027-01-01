@@ -257,7 +257,7 @@ func TestRestoreDeletedBuiltinPlugins(t *testing.T) {
 		t.Fatalf("RestoreBuiltin: %v", err)
 	}
 	if restored.ID != BuiltinNexhomeID || restored.Enabled || !restored.Builtin ||
-		restored.Version != "1.1.1" || restored.Error != "" {
+		restored.Version != "1.1.2" || restored.Error != "" {
 		t.Fatalf("restored builtin = %+v", restored)
 	}
 	if _, err := os.Stat(m.scriptPath(BuiltinNexhomeID)); err != nil {

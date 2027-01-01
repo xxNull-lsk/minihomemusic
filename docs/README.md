@@ -20,7 +20,7 @@
 | --- | --- |
 | [详细使用指南](usage.md) | 音乐库、歌单、在线搜歌、AI 歌单、系统日志、手机遥控、升级等 |
 | [Android / 桌面客户端图文指南](client-guide.md) | 大量真实客户端截图：连接登录、桌面与手机界面、播放、搜歌、主题天气、缓存、后台管理 |
-| [Android / 桌面客户端（详细说明）](client.md) | Flutter 客户端：Android / Linux / Windows / macOS 直接连接播放，本机音频缓存节省带宽 |
+| [Android / 桌面客户端（详细说明）](client.md) | 客户端支持 Android / Linux / Windows / macOS 直接连接播放，本机音频缓存节省带宽 |
 | [客户端宣传片制作说明](../promo/README.md) | 76 秒客户端宣传片：横屏 / 竖屏成片、海报、时间线与自动校验 |
 | [语音控制与智能家居语音插件](voice-plugins.md) | 语音点歌口令、米家 / Home Assistant / NEXHOME 插件、跨插件设备组与情景模式 |
 | [常见问题](faq.md) | 安装、端口、防火墙、音箱没声音、扫码登录等常见问题 |

@@ -938,7 +938,7 @@ function nexhomeAuthHeaders(cfg) {
   };
 }
 
-function gatewayRaw(ctx, cfg, method, path, payload) {
+function gatewayRaw(ctx, cfg, method, path, payload, retried) {
   const timeoutMS = Number(DEFAULTS.httpTimeoutMs);
   const headers = nexhomeAuthHeaders(cfg);
   headers.Accept = "application/json";
@@ -964,6 +964,11 @@ function gatewayRaw(ctx, cfg, method, path, payload) {
   } catch (err) {
     const message = errorText(err);
     logComm(ctx, "失败 " + requestDesc + " 耗时=" + (Date.now() - startedAt) + "ms 错误=" + message);
+    // 仅重读设备清单，避免重发可能已经生效的控制指令。
+    if (!retried && method === "GET" && path === "/smarthome/devices" && /connection reset by peer/i.test(message)) {
+      logComm(ctx, "连接被重置，重试读取设备清单一次");
+      return gatewayRaw(ctx, cfg, method, path, payload, true);
+    }
     throw new Error("无法连接 NEXHOME 网关：" + message);
   }
   const elapsed = Date.now() - startedAt;
@@ -2945,7 +2950,7 @@ function matchDynamicQuery(ctx, query) {
 
 module.exports = {
   name: "NEXHOME 语音控制",
-  version: "1.1.1",
+  version: "1.1.2",
   author: "MiniHomeMusic",
   description: "直接通过局域网控制 NEXHOME 网关里的灯光、空调、地暖、窗帘、新风、传感器等设备，支持设备别名、设备组、情景模式和按房间批量控制",
   help: {
